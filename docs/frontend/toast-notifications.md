@@ -1,0 +1,3 @@
+# Dashboard notifications
+
+There is one Sonner toaster at the root layout, rendered by `GlobalToaster`. Feature code calls `notify` from `src/lib/notifications.ts`. The service exposes success, error, warning, info, loading, promise, update, dismiss, and fromError. Default durations are 3.5, 7, 6, and 4.5 seconds; loading persists. At most three toasts are visible. A key deduplicates repeats within 1.8 seconds. Use `fromError` for API failures: it maps status codes to safe messages and includes only a sanitized correlation ID. Keep field validation inline. Only show completion after the backend confirms completion; current Phase 04 mutations are metadata operations, not pipeline runs.

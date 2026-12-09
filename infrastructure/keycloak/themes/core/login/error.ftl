@@ -1,0 +1,28 @@
+<#import "template.ftl" as layout>
+<#import "components/auth-error.ftl" as authError>
+<#assign restartHref="">
+<#if client?? && client.baseUrl?has_content>
+    <#assign restartHref=client.baseUrl?remove_ending("/") + "/api/auth/login?returnTo=%2F">
+</#if>
+<@layout.registrationLayout displayTitle=false displayMessage=false; section>
+    <#if section = "form">
+        <#assign summary=(message.summary!'')?lower_case>
+        <#if summary?contains("restart login cookie")>
+            <@authError.page
+                heading=msg("authRestartHeading")
+                description=msg("authRestartDescription")
+                primaryLabel=msg("authRestartAction")
+                primaryHref=restartHref
+                icon="cookie"
+                guidance=msg("authRestartCookieGuidance") />
+        <#else>
+            <@authError.page
+                heading=msg("authErrorHeading")
+                description=msg("authErrorDescription")
+                primaryLabel=msg("authErrorAction")
+                primaryHref=restartHref
+                icon="alert"
+                guidance=msg("authErrorGuidance") />
+        </#if>
+    </#if>
+</@layout.registrationLayout>

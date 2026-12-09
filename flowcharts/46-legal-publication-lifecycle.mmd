@@ -1,0 +1,9 @@
+flowchart TD
+  Audit[Repository and operational audit] --> Facts{Owner confirms facts?}
+  Facts -->|No| Pending[Pending legal approval]
+  Facts -->|Yes| Counsel[Qualified legal review]
+  Counsel --> Approved{Final text and metadata approved?}
+  Approved -->|No| Pending
+  Approved -->|Yes| Future[Future publication implementation]
+  Future --> Verify[Verify version, hash, access and acceptance]
+  Verify --> Publish[Publish approved version]

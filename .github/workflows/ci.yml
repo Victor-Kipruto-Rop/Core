@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ["main", "develop"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.26"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10.27.0"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: "pnpm"
+      - run: uv sync --locked --all-packages
+      - run: pnpm install --frozen-lockfile
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - run: uv run pytest
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @platform/dashboard exec playwright install --with-deps chromium
+      - run: pnpm --filter @platform/dashboard brand:assets
+      - run: make brand-check
+      - run: pnpm build
+      - run: pnpm test:e2e
+      - run: docker compose config

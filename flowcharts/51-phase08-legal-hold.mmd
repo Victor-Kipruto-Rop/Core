@@ -1,0 +1,9 @@
+flowchart LR
+  Manager[Owner or administrator] --> Hold[Place or release hold with reason]
+  Hold --> Record[Workspace hold record and audit event]
+  Delete[Storage manager requests deletion] --> Lock[Lock workspace object row]
+  Lock --> Active{Active hold?}
+  Active -- Yes --> Deny[Reject deletion]
+  Active -- No --> Restrictions[Check dataset and retention restrictions]
+  Restrictions --> Provider[Delete provider object]
+  Provider --> Metadata[Mark object deleted]

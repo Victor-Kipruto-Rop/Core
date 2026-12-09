@@ -1,0 +1,390 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "./client";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function response(data: unknown): Response {
+  return new Response(
+    JSON.stringify({ data, meta: { request_id: "request-1" } }),
+    {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    },
+  );
+}
+
+describe("connector operation API client", () => {
+  it("uses the workspace-scoped endpoints and keeps preview and sync payload shapes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ success: true, sample_count: 2 }))
+      .mockResolvedValueOnce(response({ streams: [] }))
+      .mockResolvedValueOnce(response({ records: [{ id: 7 }], count: 1 }))
+      .mockResolvedValueOnce(response({ id: "run-1", status: "succeeded" }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.testDataSource("workspace/id", "source id");
+    const discovered = await api.discoverDataSource(
+      "workspace/id",
+      "source id",
+    );
+    const preview = await api.previewDataSource("workspace/id", "source id", {
+      stream: "users",
+      limit: 12,
+    });
+
+    await api.syncDataSource("workspace/id", "source id", {
+      mode: "incremental",
+      batch_size: 80,
+    });
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/backend/workspaces/workspace%2Fid/data-sources/source%20id/test",
+      "/api/backend/workspaces/workspace%2Fid/data-sources/source%20id/discover",
+      "/api/backend/workspaces/workspace%2Fid/data-sources/source%20id/preview?limit=12&stream=users",
+      "/api/backend/workspaces/workspace%2Fid/data-sources/source%20id/sync",
+    ]);
+    expect(discovered.data.streams).toEqual([]);
+    expect(preview.data.records).toEqual([{ id: 7 }]);
+    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
+      mode: "incremental",
+      batch_size: 80,
+    });
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBeUndefined();
+  });
+
+  it("preserves backend list envelopes for runs, batches, checkpoints and raw files", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response([]));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const runs = await api.ingestionRuns("workspace", "source");
+    const batches = await api.ingestionBatches(
+      "workspace",
+      "source",
+      "run/id",
+      { pageSize: 50 },
+    );
+    const checkpoints = await api.dataSourceCheckpoints("workspace", "source");
+    const files = await api.rawFiles("workspace", "source");
+
+    expect(runs.data).toEqual([]);
+    expect(batches.data).toEqual([]);
+    expect(checkpoints.data).toEqual([]);
+    expect(files.data).toEqual([]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/backend/workspaces/workspace/data-sources/source/runs?page=1&page_size=20",
+      "/api/backend/workspaces/workspace/data-sources/source/runs/run%2Fid/batches?page=1&page_size=50",
+      "/api/backend/workspaces/workspace/data-sources/source/checkpoints",
+      "/api/backend/workspaces/workspace/data-sources/source/files?page=1&page_size=20",
+    ]);
+  });
+
+  it("uses the source-and-run path for detail, cancel and retry", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ id: "run-1", status: "failed" }))
+      .mockResolvedValueOnce(response({ id: "run-1", status: "cancelled" }))
+      .mockResolvedValueOnce(response({ id: "run-2", status: "running" }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.ingestionRun("workspace", "source", "run/one");
+    await api.cancelIngestionRun("workspace", "source", "run/one");
+    await api.retryIngestionRun("workspace", "source", "run/one");
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      [
+        "/api/backend/workspaces/workspace/data-sources/source/runs/run%2Fone",
+        undefined,
+      ],
+      [
+        "/api/backend/workspaces/workspace/data-sources/source/runs/run%2Fone/cancel",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/data-sources/source/runs/run%2Fone/retry",
+        "POST",
+      ],
+    ]);
+  });
+
+  it("sends the signed inbound webhook headers without inventing a status route", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        response({ accepted: true, duplicate: false, receipt_id: "receipt-1" }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const result = await api.receiveWebhook(
+      "workspace",
+      "source",
+      { event: "created" },
+      { idempotencyKey: "event-1", signature: "sha256=signature" },
+    );
+
+    expect(result.data).toEqual({
+      accepted: true,
+      duplicate: false,
+      receipt_id: "receipt-1",
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace/data-sources/source/webhook",
+    );
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("Idempotency-Key")).toBe("event-1");
+    expect(headers.get("X-Webhook-Signature")).toBe("sha256=signature");
+  });
+});
+
+describe("workspace invitation API client", () => {
+  it("uses the preview and acceptance endpoints with token bodies", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          status: "pending",
+          email: "member@example.test",
+          workspace_name: "Analytics",
+          role_name: "Analyst",
+          invited_by: "Workspace owner",
+          expires_at: "2026-07-01T00:00:00Z",
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          workspace_id: "workspace-1",
+          status: "accepted",
+          already_accepted: false,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.invitationPreview("invite-token");
+    await api.acceptInvitation("invite-token");
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      ["/api/backend/invitations/preview", "POST"],
+      ["/api/backend/invitations/accept", "POST"],
+    ]);
+    expect(
+      fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body))),
+    ).toEqual([{ token: "invite-token" }, { token: "invite-token" }]);
+  });
+});
+
+describe("pipeline orchestration API client", () => {
+  it("uses workspace-scoped schedule and occurrence endpoints", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({ id: "schedule-1" }))
+      .mockResolvedValueOnce(response({ id: "schedule-1" }))
+      .mockResolvedValueOnce(response([]));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+    const payload = {
+      cron_expression: "*/15 * * * *",
+      timezone: "Africa/Nairobi",
+      enabled: true,
+      misfire_policy: "latest" as const,
+      overlap_policy: "queue" as const,
+      max_catch_up: 5,
+      execution_parameters: {},
+    };
+
+    await api.pipelineSchedules("workspace", "pipeline");
+    await api.createPipelineSchedule("workspace", "pipeline", payload);
+    await api.updatePipelineSchedule("workspace", "pipeline", "schedule", {
+      enabled: false,
+    });
+    await api.pipelineScheduleOccurrences("workspace", "pipeline", "schedule");
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline/schedules",
+        undefined,
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline/schedules",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline/schedules/schedule",
+        "PATCH",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline/schedules/schedule/occurrences?page=1&page_size=25",
+        undefined,
+      ],
+    ]);
+  });
+
+  it("uses versioned workspace paths and submission idempotency headers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          valid: true,
+          errors: [],
+          warnings: [],
+          execution_order: ["start", "end"],
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          pipeline: { id: "pipeline-1" },
+          version: { id: "version-1" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          id: "run-1",
+          status: "queued",
+          pipeline_version_id: "version-1",
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          id: "run-1",
+          status: "running",
+          cancellation_requested: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          id: "run-2",
+          status: "queued",
+          pipeline_version_id: "version-1",
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.validatePipeline("workspace", "pipeline-1");
+    await api.publishPipeline("workspace", "pipeline-1");
+    await api.runPipeline(
+      "workspace",
+      "pipeline-1",
+      { parameters: {} },
+      "submission-1",
+    );
+    await api.cancelPipelineRun("workspace", "run-1");
+    await api.replayPipelineRun("workspace", "run-1", "replay-1");
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/validate",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/publish",
+        "POST",
+      ],
+      ["/api/backend/workspaces/workspace/pipelines/pipeline-1/run", "POST"],
+      ["/api/backend/workspaces/workspace/pipeline-runs/run-1/cancel", "POST"],
+      ["/api/backend/workspaces/workspace/pipeline-runs/run-1/replay", "POST"],
+    ]);
+    expect(
+      new Headers(fetchMock.mock.calls[2]?.[1]?.headers).get("Idempotency-Key"),
+    ).toBe("submission-1");
+    expect(
+      new Headers(fetchMock.mock.calls[4]?.[1]?.headers).get("Idempotency-Key"),
+    ).toBe("replay-1");
+  });
+
+  it("uses workspace-scoped lifecycle and version restoration routes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ id: "pipeline-1", status: "paused" }))
+      .mockResolvedValueOnce(
+        response({ id: "pipeline-1", status: "published" }),
+      )
+      .mockResolvedValueOnce(response({ id: "pipeline-1", status: "archived" }))
+      .mockResolvedValueOnce(
+        response({ id: "pipeline-1", status: "published" }),
+      )
+      .mockResolvedValueOnce(response({ id: "pipeline-2", status: "draft" }))
+      .mockResolvedValueOnce(response({ id: "version-2", version_number: 2 }))
+      .mockResolvedValueOnce(
+        response({
+          base_version_id: "version-1",
+          base_version_number: 1,
+          target_version_id: "version-2",
+          target_version_number: 2,
+          identical: false,
+          changed_paths: ["$.nodes[0].config"],
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.pausePipeline("workspace", "pipeline-1");
+    await api.resumePipeline("workspace", "pipeline-1");
+    await api.archivePipeline("workspace", "pipeline-1");
+    await api.restorePipeline("workspace", "pipeline-1");
+    await api.duplicatePipeline("workspace", "pipeline-1", {
+      name: "Copy",
+      description: null,
+    });
+    await api.restorePipelineVersion("workspace", "pipeline-1", "version-1");
+    await api.comparePipelineVersions(
+      "workspace",
+      "pipeline-1",
+      "version-1",
+      "version-2",
+    );
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      ["/api/backend/workspaces/workspace/pipelines/pipeline-1/pause", "POST"],
+      ["/api/backend/workspaces/workspace/pipelines/pipeline-1/resume", "POST"],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/archive",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/restore",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/duplicate",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/versions/version-1/restore",
+        "POST",
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline-1/versions/compare?base_version_id=version-1&target_version_id=version-2",
+        undefined,
+      ],
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[4]?.[1]?.body))).toEqual({
+      name: "Copy",
+      description: null,
+    });
+  });
+});

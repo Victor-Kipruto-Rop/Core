@@ -1,0 +1,10 @@
+# Interactive dashboard demonstration
+
+Open `/demo` for the public, browser-local example dashboard. The [reference page](https://sites.google.com/view/coreenterprisedataopsragplatfo/full-page-embed) guided the dense visual layout, grouped navigation, activity charts, and resource tables. Project branding and existing authenticated workspace routes are retained.
+
+The shell includes workspace selection, search, dark/light theme, responsive navigation, notifications, and overview cards. Example resources can be searched, sorted, viewed in a table or grid, created, edited, duplicated, and removed. Focused interactions include a seven-step data source wizard, local pipeline canvas, deterministic pipeline runs that add related alerts and logs, local dataset preview, lineage view, AI playground response, monitoring charts, audit trail, and settings. These are simulations: their state is stored in browser local storage and seeded with demonstration data. The header and pages label this explicitly. Reset demo restores the initial state.
+
+Use `/w/{workspaceSlug}` for API-backed platform functionality. Its shell and overview now use the same visual design and theme as `/demo`; the live overview draws available metrics, activity, and runs from authorized APIs. Future-phase cards are visibly unavailable and planned navigation entries are disabled. The demo provider and storage are not shared with those routes. The demo does not accept or store real credentials, run connectors or pipelines, query an AI model, or report live service health. Future phase functions shown in the demo navigation remain generic example views until their backend implementations exist.
+
+Implementation: `apps/dashboard/src/features/demo/`, with routes under `apps/dashboard/src/app/demo/`. Browser coverage lives in `apps/dashboard/tests/e2e/demo.spec.ts`. See [ADR-018](../architecture/decisions/ADR-018-isolated-dashboard-demonstration.md) and the [flow](../../flowcharts/17-phase04-isolated-dashboard-demo.md).
+

@@ -1,0 +1,403 @@
+name: data-platform
+
+networks:
+  frontend:
+  internal:
+    internal: true
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
+  raw-data:
+  mysql-data:
+  mongodb-data:
+  qdrant-data:
+  keycloak-postgres-data:
+  dagster-data:
+
+services:
+  postgres:
+    image: postgres:16
+    profiles: ["infrastructure", "full"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-data_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-data_platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-development-only}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    profiles: ["infrastructure", "full"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql:
+    image: mysql:8.4
+    profiles: ["connectors", "full"]
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-data_platform}
+      MYSQL_USER: ${MYSQL_USER:-data_platform}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-development-only}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-development-only}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  mongodb:
+    image: mongo:8
+    profiles: ["connectors", "full"]
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGODB_DATABASE:-data_platform}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGODB_USER:-data_platform}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_PASSWORD:-development-only}
+    ports:
+      - "127.0.0.1:${MONGODB_PORT:-27017}:27017"
+    volumes:
+      - mongodb-data:/data/db
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' mongodb://$${MONGO_INITDB_ROOT_USERNAME}:$${MONGO_INITDB_ROOT_PASSWORD}@127.0.0.1:27017/admin"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  keycloak-postgres:
+    image: postgres:16
+    profiles: ["identity", "full"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${KEYCLOAK_DB:-keycloak}
+      POSTGRES_USER: ${KEYCLOAK_DB_USER:-keycloak}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-development-only}
+    volumes:
+      - keycloak-postgres-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3.5
+    profiles: ["identity", "full"]
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL_HOST: keycloak-postgres
+      KC_DB_URL_DATABASE: ${KEYCLOAK_DB:-keycloak}
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:-keycloak}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-development-only}
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-localhost}
+      KC_PROXY_HEADERS: xforwarded
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-development-only}
+    volumes:
+      - ./infrastructure/keycloak/data-platform-realm.json:/opt/keycloak/data/import/data-platform-realm.json:ro
+      - ./infrastructure/keycloak/themes/core:/opt/keycloak/themes/core:ro
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"
+    depends_on:
+      keycloak-postgres:
+        condition: service_healthy
+    networks:
+      - frontend
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.21.8
+    profiles: ["identity", "full"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    networks:
+      - frontend
+
+  minio:
+    image: data-platform-minio:RELEASE.2025-10-15T17-29-55Z
+    build:
+      context: .
+      dockerfile: infrastructure/minio/Dockerfile
+    profiles: ["infrastructure", "full"]
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-data-platform}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-development-only}
+    ports:
+      - "127.0.0.1:${S3_PORT:-9000}:9000"
+      - "127.0.0.1:${S3_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --output /dev/null http://127.0.0.1:9000/minio/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    profiles: ["infrastructure", "full"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+      - "127.0.0.1:${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks:
+      - internal
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "grep -Eq ':18BD ' /proc/net/tcp /proc/net/tcp6"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: data-platform-api:local
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["full"]
+    restart: unless-stopped
+    init: true
+    environment:
+      APP_NAME: ${APP_NAME:-Core API}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      APP_ENV: ${APP_ENV:-development}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      API_BASE_URL: ${API_BASE_URL:-http://localhost:8000}
+      ORCHESTRATION_MAX_PARALLEL_TASKS: ${ORCHESTRATION_MAX_PARALLEL_TASKS:-8}
+      ORCHESTRATION_MAX_PARALLEL_RUNS: ${ORCHESTRATION_MAX_PARALLEL_RUNS:-16}
+      ORCHESTRATION_TASK_TIMEOUT_SECONDS: ${ORCHESTRATION_TASK_TIMEOUT_SECONDS:-300}
+      ORCHESTRATION_MAX_ATTEMPTS: ${ORCHESTRATION_MAX_ATTEMPTS:-3}
+      ORCHESTRATION_RETRY_BACKOFF_SECONDS: ${ORCHESTRATION_RETRY_BACKOFF_SECONDS:-5}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-data_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-data_platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-development-only}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL_DOCKER:-http://minio:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-data-platform}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-development-only}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-data-platform}
+      RAW_STORAGE_BACKEND: ${RAW_STORAGE_BACKEND:-local}
+      RAW_STORAGE_PATH: /workspace/data/raw
+      SMTP_HOST: ${SMTP_HOST_DOCKER:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@data-platform.local}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3001}
+      QDRANT_URL: http://qdrant:6333
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      CREDENTIAL_ENCRYPTION_PROVIDER: ${CREDENTIAL_ENCRYPTION_PROVIDER:-fernet}
+      CREDENTIAL_KMS_KEY_ID: ${CREDENTIAL_KMS_KEY_ID:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/data-platform}
+      OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-data-platform-api}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      API_KEY_DIGEST_SECRET: ${API_KEY_DIGEST_SECRET:-development-only-api-key-secret}
+    volumes:
+      - raw-data:/workspace/data/raw
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    networks:
+      - frontend
+      - internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  dashboard:
+    image: data-platform-dashboard:local
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_APP_ENV: ${NEXT_PUBLIC_APP_ENV:-development}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+        NEXT_PUBLIC_KEYCLOAK_ISSUER: ${NEXT_PUBLIC_KEYCLOAK_ISSUER:-http://localhost:8080/realms/data-platform}
+    profiles: ["full"]
+    restart: unless-stopped
+    init: true
+    environment:
+      API_BASE_URL: http://api:8000
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+      NEXT_PUBLIC_APP_ENV: ${NEXT_PUBLIC_APP_ENV:-development}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_KEYCLOAK_ISSUER: ${NEXT_PUBLIC_KEYCLOAK_ISSUER:-http://localhost:8080/realms/data-platform}
+      OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - frontend
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["full"]
+    restart: unless-stopped
+    init: true
+    command:
+      [
+        "/workspace/.venv/bin/celery",
+        "-A",
+        "platform_api.tasks.celery_app:celery_app",
+        "worker",
+        "--loglevel=info",
+        "--pool=threads",
+        "--concurrency=8",
+        "--prefetch-multiplier=1",
+      ]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-data_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-data_platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-development-only}
+      DATABASE_POOL_SIZE: 0
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ORCHESTRATION_MAX_PARALLEL_TASKS: ${ORCHESTRATION_MAX_PARALLEL_TASKS:-8}
+      ORCHESTRATION_MAX_PARALLEL_RUNS: ${ORCHESTRATION_MAX_PARALLEL_RUNS:-16}
+      ORCHESTRATION_TASK_TIMEOUT_SECONDS: ${ORCHESTRATION_TASK_TIMEOUT_SECONDS:-300}
+      ORCHESTRATION_MAX_ATTEMPTS: ${ORCHESTRATION_MAX_ATTEMPTS:-3}
+      ORCHESTRATION_RETRY_BACKOFF_SECONDS: ${ORCHESTRATION_RETRY_BACKOFF_SECONDS:-5}
+      DAGSTER_HOME: /workspace/data/dagster
+      QDRANT_URL: http://qdrant:6333
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL_DOCKER:-http://minio:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-data-platform}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-development-only}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-data-platform}
+      RAW_STORAGE_BACKEND: ${RAW_STORAGE_BACKEND:-local}
+      RAW_STORAGE_PATH: /workspace/data/raw
+    volumes:
+      - raw-data:/workspace/data/raw
+      - dagster-data:/workspace/data/dagster
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["full"]
+    restart: unless-stopped
+    init: true
+    command:
+      [
+        "/workspace/.venv/bin/celery",
+        "-A",
+        "platform_api.tasks.celery_app:celery_app",
+        "beat",
+        "--loglevel=info",
+        "--schedule=/tmp/celerybeat-schedule",
+      ]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-data_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-data_platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-development-only}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DAGSTER_HOME: /workspace/data/dagster
+      QDRANT_URL: http://qdrant:6333
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-data-platform}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-development-only}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal
+    volumes:
+      - dagster-data:/workspace/data/dagster

@@ -1,0 +1,11 @@
+flowchart TD
+  ThemeProvider[Root theme provider] --> Preference[Read persisted theme preference]
+  Preference --> Mode{Selected mode}
+  Mode -->|Light| Light[Resolve light semantic variables]
+  Mode -->|Dark| Dark[Resolve dark semantic variables]
+  Mode -->|System| System[Resolve operating-system preference]
+  System --> Light
+  System --> Dark
+  Light --> Components[Shared components consume semantic tokens]
+  Dark --> Components
+  Components --> Status[Use semantic status colors and text labels]

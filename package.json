@@ -1,0 +1,18 @@
+{
+  "name": "unified-data-platform",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.27.0",
+  "engines": {
+    "node": ">=22.14.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "lint": "pnpm --filter @platform/dashboard lint",
+    "typecheck": "pnpm --filter @platform/dashboard typecheck",
+    "test": "pnpm --filter @platform/dashboard test",
+    "test:e2e": "pnpm --filter @platform/dashboard test:e2e",
+    "build": "pnpm --filter @platform/dashboard build",
+    "dev": "pnpm --filter @platform/dashboard dev"
+  }
+}

@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections.abc import AsyncIterator, Mapping
+from datetime import datetime
+from typing import Any, cast
+
+from platform_shared import get_settings
+from pydantic import Field
+
+from .base import (
+    BaseConnector,
+    ConnectorCapabilities,
+    ConnectorConfig,
+    ConnectorError,
+    ConnectorResult,
+    ExtractContext,
+    FieldDefinition,
+    StreamDefinition,
+)
+from .primitives import RetryPolicy
+from .security import validate_remote_url
+
+MAX_S3_OBJECT_BYTES = 16 * 1024 * 1024
+
+
+class S3Config(ConnectorConfig):
+    bucket: str = Field(min_length=3, max_length=255)
+    prefix: str = Field(default="", max_length=1024)
+    endpoint_url: str | None = Field(default=None, max_length=2048)
+    region: str | None = Field(default=None, max_length=64)
+    page_size: int = Field(default=100, ge=1, le=1000)
+
+
+class S3Connector(BaseConnector[S3Config]):
+    key = "s3"
+    name = "S3-compatible storage"
+    category = "cloud_storage"
+    config_model = S3Config
+    capabilities = ConnectorCapabilities(incremental=False, pagination=True, files=True)
+
+    def __init__(
+        self,
+        config: Mapping[str, Any],
+        credential: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(config, credential)
+        self.retry_policy = RetryPolicy()
+
+    def _client(self) -> Any:
+        try:
+            import boto3
+        except ImportError as exc:
+            raise ConnectorError(
+                "DEPENDENCY_UNAVAILABLE", "The S3 client is not installed."
+            ) from exc
+        settings = get_settings()
+        endpoint = self.config.endpoint_url or settings.s3_endpoint_url
+        access_key = self.credential.get("access_key") or settings.s3_access_key.get_secret_value()
+        secret_key = self.credential.get("secret_key") or settings.s3_secret_key.get_secret_value()
+        if not isinstance(access_key, str) or not isinstance(secret_key, str):
+            raise ConnectorError(
+                "CREDENTIAL_REQUIRED", "S3-compatible storage credentials are required."
+            )
+        boto3_module = cast(Any, boto3)
+        client: Any = boto3_module.client(
+            "s3",
+            endpoint_url=endpoint,
+            region_name=self.config.region or settings.s3_region,
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+        )
+        return client
+
+    async def _validate_endpoint(self) -> None:
+        settings = get_settings()
+        endpoint = self.config.endpoint_url or settings.s3_endpoint_url
+        await validate_remote_url(
+            endpoint,
+            allow_private=endpoint == settings.s3_endpoint_url or settings.app_env == "testing",
+        )
+
+    async def _list(
+        self,
+        checkpoint: Mapping[str, object],
+        *,
+        max_keys: int | None = None,
+    ) -> tuple[list[Mapping[str, object]], dict[str, object], bool]:
+        await self._validate_endpoint()
+        client = self._client()
+        kwargs: dict[str, Any] = {
+            "Bucket": self.config.bucket,
+            "Prefix": self.config.prefix,
+            "MaxKeys": max_keys or self.config.page_size,
+        }
+        token = checkpoint.get("continuation_token")
+        if token:
+            kwargs["ContinuationToken"] = token
+
+        async def list_once() -> Mapping[str, Any]:
+            try:
+                return cast(
+                    Mapping[str, Any],
+                    await asyncio.to_thread(client.list_objects_v2, **kwargs),
+                )
+            except Exception as exc:
+                raise ConnectorError(
+                    "S3_ERROR", "The object storage request failed.", retryable=True
+                ) from exc
+
+        try:
+            response = await self.retry_policy.run(list_once)
+        finally:
+            client.close()
+        objects = cast(list[Mapping[str, Any]], response.get("Contents", []))
+        records: list[Mapping[str, object]] = [
+            {
+                "key": item["Key"],
+                "size": item["Size"],
+                "etag": str(item["ETag"]).strip('"'),
+                "last_modified": item["LastModified"].isoformat()
+                if isinstance(item.get("LastModified"), datetime)
+                else None,
+            }
+            for item in objects
+        ]
+        next_checkpoint: dict[str, object] = {}
+        if response.get("IsTruncated") and response.get("NextContinuationToken"):
+            next_checkpoint["continuation_token"] = response["NextContinuationToken"]
+        return records, next_checkpoint, bool(next_checkpoint)
+
+    async def test_connection(self) -> ConnectorResult:
+        await self._validate_endpoint()
+        client = self._client()
+
+        async def head_bucket() -> None:
+            try:
+                await asyncio.to_thread(client.head_bucket, Bucket=self.config.bucket)
+            except Exception as exc:
+                raise ConnectorError(
+                    "CONNECTION_FAILED",
+                    "The object storage bucket is unavailable.",
+                    retryable=True,
+                ) from exc
+
+        try:
+            await self.retry_policy.run(head_bucket)
+        finally:
+            client.close()
+        return ConnectorResult(())
+
+    async def discover(self) -> tuple[StreamDefinition, ...]:
+        records, _, _ = await self._list({})
+        fields = (
+            FieldDefinition("key", "string", False),
+            FieldDefinition("size", "integer", False),
+            FieldDefinition("etag", "string"),
+            FieldDefinition("last_modified", "string"),
+        )
+        return (
+            StreamDefinition(
+                self.config.prefix or self.config.bucket,
+                fields,
+                ("key",),
+                "last_modified",
+                {"sample_count": len(records)},
+            ),
+        )
+
+    async def preview(self, stream: str | None, limit: int) -> ConnectorResult:
+        del stream
+        records, checkpoint, has_more = await self._list({})
+        return ConnectorResult(tuple(records[:limit]), checkpoint, has_more)
+
+    async def extract(self, context: ExtractContext) -> AsyncIterator[ConnectorResult]:
+        await self._validate_endpoint()
+        client = self._client()
+        checkpoint = dict(context.checkpoint)
+        emitted = 0
+        try:
+            while context.limit is None or emitted < context.limit:
+                if context.cancellation_requested:
+                    raise ConnectorError("CANCELLED", "The ingestion run was cancelled.")
+                records, next_checkpoint, has_more = await self._list(checkpoint, max_keys=1)
+                if not records:
+                    return
+                materialized: list[Mapping[str, object]] = []
+                for record in records:
+                    object_key = str(record["key"])
+
+                    async def read_object(key: str = object_key) -> bytes:
+                        body: Any = None
+                        try:
+                            response = await asyncio.to_thread(
+                                client.get_object,
+                                Bucket=self.config.bucket,
+                                Key=key,
+                            )
+                            body = response["Body"]
+                            return await asyncio.to_thread(body.read, MAX_S3_OBJECT_BYTES + 1)
+                        except Exception as exc:
+                            raise ConnectorError(
+                                "S3_READ_FAILED",
+                                "An object could not be read.",
+                                retryable=True,
+                            ) from exc
+                        finally:
+                            if body is not None:
+                                await asyncio.to_thread(body.close)
+
+                    body = await self.retry_policy.run(read_object)
+                    if len(body) > MAX_S3_OBJECT_BYTES:
+                        raise ConnectorError(
+                            "S3_OBJECT_TOO_LARGE",
+                            "Object exceeds the 16 MiB ingestion limit.",
+                        )
+                    materialized.append(
+                        {**record, "content_base64": base64.b64encode(body).decode("ascii")}
+                    )
+                emitted += len(materialized)
+                yield ConnectorResult(tuple(materialized), next_checkpoint, has_more)
+                if not has_more:
+                    return
+                checkpoint = next_checkpoint
+        finally:
+            client.close()

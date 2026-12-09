@@ -1,0 +1,9 @@
+services:
+  api:
+    volumes:
+      - ./apps/api/src:/workspace/apps/api/src:ro
+      - ./packages/shared/src:/workspace/packages/shared/src:ro
+      - ./packages/schemas/src:/workspace/packages/schemas/src:ro
+    command: ["uv", "run", "--package", "platform-api", "python", "-m", "platform_api"]
+    environment:
+      APP_DEBUG: "true"

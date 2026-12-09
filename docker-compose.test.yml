@@ -1,0 +1,9 @@
+services:
+  postgres:
+    ports: []
+  redis:
+    ports: []
+  minio:
+    ports: []
+  qdrant:
+    ports: []

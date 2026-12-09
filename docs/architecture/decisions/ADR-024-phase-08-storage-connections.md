@@ -1,0 +1,7 @@
+# ADR-024: Workspace storage connection metadata and bucket probes
+
+- Status: Accepted for the Phase 08 connection slice; full provider management remains open.
+- Context: The existing ingestion S3 destination uses platform environment settings. Workspace-managed storage needs a durable connection record and an access check without copying secrets into that record.
+- Decision: Store provider, endpoint, region, bucket, prefix, and an existing encrypted workspace credential ID in `storage_connections`. Creation records `configured` and `unknown` health. A separate permission-checked test resolves the credential at use time, validates the endpoint, and calls `HeadBucket` in a bounded worker pool. No bucket is created or modified by the test. MinIO can use platform credentials in local development; AWS S3 may use the SDK workload identity chain; R2 requires a scoped credential reference.
+- Security: Every query includes workspace ID. API responses contain only credential IDs. The connection test refuses private network endpoints outside allowed local MinIO and configured connector host policy. Cloud provider behavior remains unverified without isolated resources.
+- Limits: The connection is not yet selectable as a workspace ingestion destination. Rotation, default selection, migration, object operations, and provider capability reporting remain open. A healthy bucket probe proves access, not all read/write permissions.

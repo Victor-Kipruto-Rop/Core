@@ -1,0 +1,33 @@
+name: Docker Build
+
+on:
+  pull_request:
+  push:
+    branches: ["main", "develop"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config
+      - run: docker compose --profile full build api worker dashboard
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: data-platform-api:local
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: data-platform-dashboard:local
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
