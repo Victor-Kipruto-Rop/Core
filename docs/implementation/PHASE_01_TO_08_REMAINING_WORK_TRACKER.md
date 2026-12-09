@@ -13,13 +13,13 @@ Audit date: 2026-12-08. This tracks work and evidence still needed for the first
 
 | Check | Latest recorded result | Completion implication |
 | --- | --- | --- |
-| In-network Python regression | 200 passed; coverage 56.82% against 70% | Behavioral suite passes; coverage gate remains open |
+| In-network Python regression | 304 passed, 7 host-infrastructure skips; coverage 57.37% against 70% | Behavioral suite passes; coverage gate remains open |
 | In-network integration | `make test-integration`: 7 passed, including MinIO and S3 raw-store roundtrip | Local MinIO is verified; AWS/R2 are not |
 | Dashboard quality and browser suite | 73 unit tests; lint, typecheck and production image build passed; 30 browser tests passed, 30 live-dependent tests skipped | Phase 08 browser workflows remain unverified |
 | Compose configuration | `docker compose config --quiet` passed during this audit | Configuration validation only |
 | Repository Ruff | `uv run ruff check .` and `uv run ruff format --check .` pass with a writable temporary uv cache | Quality gate passed locally |
 | Repository Pyright | `uv run pyright`: 0 errors with a writable temporary uv cache | Quality gate passed locally |
-| Git history | This workspace has no usable Git metadata | History, hooks, and secret-commit audit cannot be completed here |
+| Git history | Baseline Git repository initialized with commit `ba899ea`; no prior remote/history was available | Local hooks, status, log and secret-pattern audit are now usable; remote CI/history remains unavailable |
 
 Sources: [implementation tracker](IMPLEMENTATION_TRACKER.md), [Phase 08 report](PHASE_08_COMPLETION_REPORT.md), and [Phase 01 report](PHASE_01_COMPLETION_REPORT.md).
 
@@ -35,8 +35,8 @@ Source: [specification](PHASE_01_REPOSITORY.md) and [completion report](PHASE_01
 
 - [ ] **P01-01 · Engineering:** Rerun live application startup, `/health/ready`, dependency readiness, and dashboard-to-API browser checks at desktop and mobile sizes. **Done when:** all required responses and screenshots are recorded against the current stack.
 - [ ] **P01-02 · Engineering:** Verify persistent-volume continuity and an isolated restore/restart path without deleting existing data. **Done when:** before/after data checks and the restore procedure are recorded.
-- [ ] **P01-03 · Engineering/environment:** Run the full Phase 01 quality, build, integration, Mermaid syntax, and hook matrix in a workspace with Git metadata. **Done when:** every required check passes and remote CI run evidence is linked; keep the item open while any required check is blocked.
-- [ ] **P01-04 · Engineering/environment:** Recover or provide Git metadata for history, status, hook, and committed-secret checks. **Done when:** these checks execute and their results are recorded without exposing secrets.
+- [ ] **P01-03 · Engineering/environment:** Run the full Phase 01 quality, build, integration, Mermaid syntax, and hook matrix in a workspace with Git metadata. **Done when:** every required check passes and remote CI run evidence is linked; keep the item open while remote CI is blocked.
+- [x] **P01-04 · Engineering/environment:** Recover or provide Git metadata for history, status, hook, and committed-secret checks. **Evidence:** baseline repository initialized at commit `ba899ea`; status/log pass and a common-secret pattern scan found no private-key/AWS credential signatures.
 
 ## Phase 02 — backend platform
 
@@ -49,7 +49,7 @@ Source: [specification](PHASE_02_BACKEND.md) and [completion report](PHASE_02_CO
 
 Sources: [specification](PHASE_03_AUTHENTICATION.md), [authentication audit](../authentication/AUTHENTICATION_AUDIT.md), and [completion report](PHASE_03_COMPLETION_REPORT.md). Status: **local flows implemented; external and recovery acceptance open**. Local password login, registration, TOTP, recovery codes, invitation delivery through Mailpit, and auth viewport/accessibility evidence are already recorded.
 
-- [ ] **P03-01 · External:** Verify authorized Google and GitHub sign-in callbacks, cancellation, provider outage/error handling, account linking, and duplicate-email behavior with disposable authorized accounts. **Done when:** each provider path has a recorded browser/API result; test accounts are disposed of according to the agreed plan.
+- [ ] **P03-01 · External:** Verify authorized Google and GitHub sign-in callbacks, cancellation, provider outage/error handling, account linking, and duplicate-email behavior with disposable authorized accounts. **Done when:** each provider path has a recorded browser/API result; test accounts are disposed of according to the agreed plan. Local redirect verification passes and the Google page currently displayed PesaGuard branding rather than Core, so callback completion is not claimed.
 - [ ] **P03-02 · Owner/external:** Confirm Google OAuth app name/branding and registered callback configuration. **Done when:** the intended app identity and production callback are confirmed by the account owner.
 - [ ] **P03-03 · External:** Configure production SMTP and authenticated sender domain, then test registration, recovery, and invitation delivery to authorized inboxes. **Done when:** real delivery, failure handling, and sender authentication are evidenced without storing credentials in reports.
 - [ ] **P03-04 · Engineering:** Reproduce the historical expired-action/`KC_RESTART` failure and verify fresh sign-in recovery, expired password/email links, and multi-tab behavior. **Done when:** a browser trace and successful return to an authenticated dashboard are recorded.
