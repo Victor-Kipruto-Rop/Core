@@ -615,6 +615,10 @@ a {
   color: var(--auth-input-error-text);
 }
 
+.pf-v5-c-helper-text__item.pf-m-error .pf-v5-c-helper-text__item-text {
+  color: var(--auth-input-error-text);
+}
+
 .pf-v5-c-form-control.pf-m-error {
   border-color: var(--auth-input-error-border);
 }
@@ -1018,6 +1022,13 @@ a {
   color: var(--auth-text);
   font-size: 13px;
   font-weight: 550;
+}
+
+.core-otp-error {
+  margin: -8px 0 16px;
+  color: var(--auth-input-error-text);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .core-otp-inputs {

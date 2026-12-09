@@ -2,8 +2,8 @@
 
 **Core**
 
-Version: 1.0.0  
-Effective date: [Approved effective date]  
+Version: 1.0.0
+Effective date: [Approved effective date]
 Last updated: [Approved publication date]
 
 ## 1. Introduction

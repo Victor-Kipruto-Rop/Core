@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+from typing import TypeGuard, cast
 from urllib.parse import quote
 
 from configure_identity_providers import (
@@ -17,21 +18,58 @@ ACTION = "CONFIGURE_RECOVERY_AUTHN_CODES"
 AUTHENTICATOR = "auth-recovery-authn-code-form"
 ROOT_FLOW = "core-browser"
 FLOW = "core-browser Browser - Conditional OTP"
+MFA_ENROLLMENT_EVENT = "UPDATE_TOTP"
+
+
+def is_string_keyed_object(value: object) -> TypeGuard[dict[str, object]]:
+    if not isinstance(value, dict):
+        return False
+    # JSON object keys are unknown until validated below.
+    raw_value = cast(dict[object, object], value)
+    return all(isinstance(key, str) for key in raw_value)
+
+
+def is_object_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def json_object(value: object, label: str) -> dict[str, object]:
+    if not is_string_keyed_object(value):
+        raise RuntimeError(f"Keycloak returned an invalid {label} object")
+    return value
 
 
 def objects(value: object, label: str) -> list[dict[str, object]]:
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+    if not is_object_list(value):
         raise RuntimeError(f"Keycloak returned an invalid {label} list")
-    return value
+    return [json_object(item, label) for item in value]
+
+
+def string_list(value: object, label: str) -> list[str]:
+    if value is None:
+        return []
+    if not is_object_list(value):
+        raise RuntimeError(f"Keycloak returned invalid {label}")
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise RuntimeError(f"Keycloak returned invalid {label}")
+        result.append(item)
+    return result
 
 
 def configure(base_url: str, realm: str, token: str) -> None:
     realm_url = f"{base_url}/admin/realms/{quote(realm, safe='')}"
     root = f"{realm_url}/authentication"
-    info = request_json(f"{base_url}/admin/serverinfo", access_token=token)
-    if not isinstance(info, dict) or not isinstance(info.get("systemInfo"), dict):
+    info = json_object(
+        request_json(f"{base_url}/admin/serverinfo", access_token=token),
+        "server information",
+    )
+    system_info = json_object(info.get("systemInfo"), "system information")
+    version_value = system_info.get("version")
+    if not isinstance(version_value, str):
         raise RuntimeError("Keycloak did not return server version information")
-    version = str(info["systemInfo"].get("version", ""))
+    version = version_value
     try:
         major, minor = (int(part) for part in version.split(".")[:2])
     except ValueError as error:
@@ -118,16 +156,21 @@ def configure(base_url: str, realm: str, token: str) -> None:
                 payload={**execution, "requirement": "ALTERNATIVE"},
                 access_token=token,
             )
-    realm_config = request_json(realm_url, access_token=token)
-    if not isinstance(realm_config, dict):
-        raise RuntimeError("Keycloak did not return realm configuration")
+    realm_config = json_object(request_json(realm_url, access_token=token), "realm configuration")
+    event_types = string_list(realm_config.get("enabledEventTypes"), "event-type settings")
+    desired_event_types = list(dict.fromkeys([*event_types, MFA_ENROLLMENT_EVENT]))
+    updates: dict[str, object] = {}
     if realm_config.get("browserFlow") != ROOT_FLOW:
-        request_json(
-            realm_url,
-            method="PUT",
-            payload={"browserFlow": ROOT_FLOW},
-            access_token=token,
-        )
+        updates["browserFlow"] = ROOT_FLOW
+    if realm_config.get("eventsEnabled") is not True or event_types != desired_event_types:
+        updates["eventsEnabled"] = True
+        updates["enabledEventTypes"] = desired_event_types
+    if realm_config.get("adminEventsEnabled") is not True:
+        updates["adminEventsEnabled"] = True
+    if realm_config.get("adminEventsDetailsEnabled") is not False:
+        updates["adminEventsDetailsEnabled"] = False
+    if updates:
+        request_json(realm_url, method="PUT", payload=updates, access_token=token)
     print("Keycloak recovery-code action and MFA alternatives configured.")
 
 

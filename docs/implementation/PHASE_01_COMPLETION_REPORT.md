@@ -1,6 +1,6 @@
 # Phase 01 Completion Report
 
-## Current reconciliation — 2026-12-08
+## Current reconciliation: 2026-12-08
 
 The blocked matrix below is a historical environment snapshot. A later local
 run reports a ready API with healthy PostgreSQL, Redis, MinIO and Qdrant, a

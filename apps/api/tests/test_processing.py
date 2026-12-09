@@ -18,7 +18,9 @@ from platform_api.processing.contracts import (
     TransformationContract,
     compile_transform_contract,
 )
+from platform_api.processing.profiling import profile_records
 from platform_api.processing.runtime import process_records
+from platform_api.processing.schema import infer_record_schema
 
 
 def test_processing_contract_rejects_unknown_transform() -> None:
@@ -68,6 +70,108 @@ def test_quality_rules_split_valid_and_invalid_rows() -> None:
         "email_address:email",
         "age:min",
     ]
+
+
+def test_schema_inference_describes_observed_fields_without_record_values() -> None:
+    schema = infer_record_schema(
+        [
+            {"id": 1, "profile": {"name": "Ada"}, "score": 1.5},
+            {"id": 2, "profile": {"name": None}, "score": 2},
+        ]
+    )
+
+    assert schema == {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer"},
+            "profile": {
+                "type": "object",
+                "properties": {"name": {"type": ["null", "string"]}},
+                "required": ["name"],
+            },
+            "score": {"type": "number"},
+        },
+        "required": ["id", "profile", "score"],
+    }
+
+
+def test_schema_inference_returns_an_empty_object_schema_for_no_records() -> None:
+    assert infer_record_schema([]) == {
+        "type": "object",
+        "properties": {},
+        "required": [],
+    }
+
+
+def test_schema_inference_merges_numeric_types_and_empty_array_items() -> None:
+    schema = infer_record_schema(
+        [
+            {"amount": 1, "tags": []},
+            {"amount": 1.5, "tags": ["priority"]},
+        ]
+    )
+
+    assert schema == {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number"},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["amount", "tags"],
+    }
+
+
+def test_profile_reports_column_counts_without_exposing_record_values() -> None:
+    profile = profile_records(
+        [
+            {"email": "person@example.test", "age": 31, "file_name": "report.csv"},
+            {"email": None},
+            {"age": 32},
+        ]
+    )
+
+    assert profile == {
+        "profile_version": 1,
+        "record_count": 3,
+        "column_count": 3,
+        "columns": [
+            {
+                "name": "age",
+                "schema": {"type": "integer"},
+                "missing_count": 1,
+                "null_count": 0,
+                "non_null_count": 2,
+                "observed_types": ["integer"],
+                "suggested_classification": None,
+                "classification_reason": None,
+                "classification_review_required": False,
+            },
+            {
+                "name": "email",
+                "schema": {"type": ["null", "string"]},
+                "missing_count": 1,
+                "null_count": 1,
+                "non_null_count": 1,
+                "observed_types": ["string"],
+                "suggested_classification": "restricted",
+                "classification_reason": "Field name matches a personal-data identifier.",
+                "classification_review_required": True,
+            },
+            {
+                "name": "file_name",
+                "schema": {"type": "string"},
+                "missing_count": 2,
+                "null_count": 0,
+                "non_null_count": 1,
+                "observed_types": ["string"],
+                "suggested_classification": None,
+                "classification_reason": None,
+                "classification_review_required": False,
+            },
+        ],
+    }
+    assert "person@example.test" not in str(profile)
+    assert "report.csv" not in str(profile)
 
 
 def test_processing_contract_compiles_deterministically() -> None:
@@ -159,6 +263,7 @@ async def test_processing_dataset_version_checksum_matches_parquet_object(
     )
 
     version = next(row for row in session.rows if isinstance(row, DatasetVersion))
+    dataset = next(row for row in session.rows if isinstance(row, Dataset))
     parquet_bytes = (tmp_path / version.storage_uri).read_bytes()
     assert version.checksum == hashlib.sha256(parquet_bytes).hexdigest()
     manifest = json.loads((tmp_path / version.manifest_reference).read_text())
@@ -168,6 +273,22 @@ async def test_processing_dataset_version_checksum_matches_parquet_object(
     assert manifest["objects"][0]["checksum_sha256"] == version.checksum
     assert parquet.read_table(tmp_path / version.storage_uri).to_pylist() == [
         {"email": "valid@example.test"}
+    ]
+    assert dataset.schema_definition == version.schema_definition
+    assert dataset.schema_definition["properties"] == {"email": {"type": "string"}}
+    assert version.profile_summary["record_count"] == 1
+    assert version.profile_summary["columns"] == [
+        {
+            "name": "email",
+            "schema": {"type": "string"},
+            "missing_count": 0,
+            "null_count": 0,
+            "non_null_count": 1,
+            "observed_types": ["string"],
+            "suggested_classification": "restricted",
+            "classification_reason": "Field name matches a personal-data identifier.",
+            "classification_review_required": True,
+        }
     ]
     assert response["data"]["valid_record_count"] == 1
     assert response["data"]["quarantine_record_count"] == 1

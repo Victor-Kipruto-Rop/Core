@@ -35,4 +35,3 @@ The [live overview screenshot](../frontend/screenshots/live-overview-desktop.png
 Browser verification uses a fresh localhost development server and a dedicated `.next-e2e` directory. A prior attempt to run `next start` against the repository's standalone output returned HTTP 400 for static assets; this was a test-server configuration issue, not accepted as a passing result. CI now builds before the browser suite, and the separate browser directory prevents build-artifact mixing.
 
 The final standard `.next` build compiled but lost files during standalone tracing while the shared build directory was in use. Repeating the build in `.next-final` passed. The dedicated build output is ignored by `.gitignore`.
-

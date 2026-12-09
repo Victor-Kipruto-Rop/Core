@@ -1,4 +1,4 @@
-# Local S3 image assessment — 2026-12-08
+# Local S3 image assessment: 2026-12-08
 
 ## Current state
 

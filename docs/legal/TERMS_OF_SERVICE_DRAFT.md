@@ -1,4 +1,4 @@
-# Terms of Service — owner review draft
+# Terms of Service: owner review draft
 
 **Unpublished. Not effective. Do not request acceptance of this draft.** No
 operator, governing law, effective date, liability terms or approved version

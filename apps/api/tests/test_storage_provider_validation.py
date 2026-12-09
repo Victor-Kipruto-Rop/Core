@@ -4,11 +4,13 @@ from io import BytesIO
 import pytest
 from platform_api.storage.providers import (
     StorageConfigurationError,
+    StorageConnectionError,
     StorageSettings,
     delete_storage_object,
     put_storage_object,
     read_storage_object,
     resolve_storage_credentials,
+    verify_storage_object,
 )
 
 
@@ -145,3 +147,73 @@ async def test_provider_object_put_read_delete_round_trip(
         "workspaces/workspace/documents/file.bin",
     )
     assert client.deleted
+
+
+@pytest.mark.asyncio
+async def test_provider_object_integrity_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import platform_api.storage.providers as providers
+
+    client = RecordingStorageClient()
+    client.body = b"payload"
+    monkeypatch.setattr(providers, "_object_client", lambda _settings: client)
+    settings = StorageSettings(
+        "minio",
+        "http://minio:9000",
+        "us-east-1",
+        "test-bucket",
+        "fixture",
+        "fixture",
+    )
+    await verify_storage_object(
+        settings,
+        "workspaces/workspace/documents/file.bin",
+        len(client.body),
+        hashlib.sha256(client.body).hexdigest(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_provider_object_integrity_mismatch_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import platform_api.storage.providers as providers
+
+    client = RecordingStorageClient()
+    client.body = b"payload"
+    monkeypatch.setattr(providers, "_object_client", lambda _settings: client)
+    settings = StorageSettings(
+        "minio",
+        "http://minio:9000",
+        "us-east-1",
+        "test-bucket",
+        "fixture",
+        "fixture",
+    )
+    with pytest.raises(StorageConnectionError, match="integrity"):
+        await verify_storage_object(
+            settings,
+            "workspaces/workspace/documents/file.bin",
+            len(client.body),
+            "0" * 64,
+        )
+
+
+@pytest.mark.asyncio
+async def test_provider_object_integrity_rejects_invalid_key() -> None:
+    settings = StorageSettings(
+        "minio",
+        "http://minio:9000",
+        "us-east-1",
+        "test-bucket",
+        "fixture",
+        "fixture",
+    )
+    with pytest.raises(StorageConfigurationError, match="workspace-scoped"):
+        await verify_storage_object(
+            settings,
+            "documents/file.bin",
+            7,
+            "a" * 64,
+        )

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from .branding import BRAND
 
 request_correlation_id: ContextVar[str | None] = ContextVar("request_correlation_id", default=None)
+request_workspace_id: ContextVar[str | None] = ContextVar("request_workspace_id", default=None)
 
 
 class PlatformFormatter(logging.Formatter):
@@ -33,6 +34,7 @@ class PlatformFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         timestamp = datetime.now(UTC).isoformat()
         correlation_id = getattr(record, "correlation_id", None) or request_correlation_id.get()
+        workspace_id = request_workspace_id.get()
         message = self._redact(record.getMessage())
         exception = self._redact(self.formatException(record.exc_info)) if record.exc_info else None
         if self.json_mode:
@@ -46,12 +48,16 @@ class PlatformFormatter(logging.Formatter):
             }
             if correlation_id:
                 payload["correlation_id"] = correlation_id
+            if workspace_id:
+                payload["workspace_id"] = workspace_id
             if exception:
                 payload["exception"] = exception
             return json.dumps(payload)
         prefix = f"{timestamp} {record.levelname} {self.app_name} {self.app_env}"
         if correlation_id:
             prefix += f" correlation_id={correlation_id}"
+        if workspace_id:
+            prefix += f" workspace_id={workspace_id}"
         return f"{prefix} {record.name}: {message}" + (f"\n{exception}" if exception else "")
 
 

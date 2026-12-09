@@ -6,7 +6,7 @@ from email.message import EmailMessage
 from platform_shared import get_settings
 
 
-def _send_smtp(message: EmailMessage) -> None:
+def send_smtp(message: EmailMessage) -> None:
     settings = get_settings()
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
         if settings.smtp_use_tls:
@@ -15,6 +15,10 @@ def _send_smtp(message: EmailMessage) -> None:
             password = settings.smtp_password.get_secret_value() if settings.smtp_password else ""
             smtp.login(settings.smtp_username, password)
         smtp.send_message(message)
+
+
+def _send_smtp(message: EmailMessage) -> None:
+    send_smtp(message)
 
 
 async def send_workspace_invitation(
@@ -57,7 +61,7 @@ async def send_workspace_invitation(
 </div>""",
             subtype="html",
         )
-        await asyncio.to_thread(_send_smtp, message)
+        await asyncio.to_thread(send_smtp, message)
         return True
     except (OSError, smtplib.SMTPException):
         return False

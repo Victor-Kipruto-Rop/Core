@@ -32,6 +32,17 @@ dependencies = [
   "duckdb==2.0.1",
   "dagster-celery==0.27.16",
   "dagster-postgres==0.27.16",
+  "prometheus-client==0.26.0",
+  "opentelemetry-api==1.46.1",
+  "opentelemetry-sdk==1.46.1",
+  "opentelemetry-exporter-otlp-proto-grpc==1.46.1",
+  "opentelemetry-instrumentation-fastapi==0.67b1",
+  "opentelemetry-instrumentation-sqlalchemy==0.67b1",
+  "opentelemetry-instrumentation-httpx==0.67b1",
+  "opentelemetry-instrumentation-redis==0.67b1",
+  "opentelemetry-instrumentation-celery==0.67b1",
+  "litellm==1.95.1",
+  "llama-index-core==0.14.26",
 ]
 
 [build-system]

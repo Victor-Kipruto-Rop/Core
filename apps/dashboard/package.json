@@ -32,6 +32,7 @@
     "react-hook-form": "7.93.0",
     "react-markdown": "10.1.0",
     "recharts": "3.5.1",
+    "redis": "5.8.2",
     "remark-gfm": "4.0.1",
     "sonner": "2.0.8",
     "zod": "4.6.7",

@@ -1,4 +1,4 @@
-# Core storage — Phase 08 in progress
+# Core storage: Phase 08 in progress
 
 The current Phase 08 slice adds server-built Bronze keys and a selectable raw-object destination to the Phase 05 ingestion path. The local destination remains the default. The pinned local MinIO service and S3 adapter pass isolated live tests; set `RAW_STORAGE_BACKEND=s3` only after the configured bucket and credentials are provisioned and the relevant workflow is verified. In Compose, `S3_ENDPOINT_URL_DOCKER` sets the API and worker endpoint; the default is `http://minio:9000`. AWS and R2 live resources are described in the [test resource template](CLOUD_TEST_RESOURCE_TEMPLATE.md) and remain unavailable.
 

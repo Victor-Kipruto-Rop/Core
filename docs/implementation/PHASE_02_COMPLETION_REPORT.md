@@ -1,6 +1,6 @@
 # Phase 02 Completion Report
 
-## Current reconciliation — 2026-12-08
+## Current reconciliation: 2026-12-08
 
 The MinIO registry blocker recorded below is historical. Local MinIO now runs
 from a pinned official-source build, and its authenticated object operations

@@ -1,0 +1,350 @@
+.monitoring-page {
+  display: grid;
+  gap: 24px;
+}
+
+.monitoring-nav {
+  display: flex;
+  gap: 22px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+  scrollbar-width: thin;
+}
+
+.monitoring-nav a {
+  display: inline-flex;
+  min-height: 42px;
+  flex: 0 0 auto;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted-foreground);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.monitoring-nav a:hover,
+.monitoring-nav a:focus-visible {
+  color: var(--color-foreground);
+}
+
+.monitoring-nav a:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
+}
+
+.monitoring-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.58fr);
+  align-items: stretch;
+  gap: 24px;
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-secondary);
+  color: var(--color-secondary-foreground);
+}
+
+.monitoring-hero-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+.monitoring-hero-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+}
+
+.monitoring-hero h2 {
+  margin: 4px 0 6px;
+  font-size: clamp(38px, 6vw, 64px);
+  font-weight: 620;
+  letter-spacing: -0.065em;
+  line-height: 1;
+}
+
+.monitoring-hero p {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--color-muted-foreground);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.monitoring-hero .monitoring-kicker {
+  color: var(--color-foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.monitoring-hero-measure {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding-left: 24px;
+  border-left: 1px solid var(--color-border);
+}
+
+.monitoring-hero-measure span {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+
+.monitoring-hero-measure strong {
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+
+.monitoring-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 22px;
+}
+
+.monitoring-ledger {
+  display: grid;
+}
+
+.monitoring-metric-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px 18px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.monitoring-metric-line:last-child {
+  border-bottom: 0;
+}
+
+.monitoring-metric-line > span {
+  color: var(--color-secondary-foreground);
+  font-size: 13px;
+}
+
+.monitoring-metric-line > strong {
+  color: var(--color-foreground);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.monitoring-metric-line > small {
+  grid-column: 1 / -1;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+
+.monitoring-footnote,
+.monitoring-section-note,
+.monitoring-platform-notice {
+  margin: 0;
+  color: var(--color-muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.monitoring-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.monitoring-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.monitoring-table th,
+.monitoring-table td {
+  min-width: 110px;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.monitoring-table thead th {
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.monitoring-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.monitoring-table tbody th {
+  color: var(--color-foreground);
+  font-weight: 550;
+}
+
+.monitoring-row-subtitle {
+  display: block;
+  max-width: 42ch;
+  margin-top: 5px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.monitoring-mono,
+.monitoring-log-entry pre {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.monitoring-period,
+.monitoring-log-filters label {
+  display: grid;
+  gap: 5px;
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+}
+
+.monitoring-period select,
+.monitoring-log-filters select,
+.monitoring-log-filters input {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font: inherit;
+  font-size: 13px;
+}
+
+.monitoring-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.monitoring-log-filters label {
+  min-width: 180px;
+}
+
+.monitoring-log-stream {
+  display: grid;
+}
+
+.monitoring-log-entry {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.25fr) minmax(0, 1fr);
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.monitoring-log-entry:last-child {
+  border-bottom: 0;
+}
+
+.monitoring-log-entry time {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+
+.monitoring-log-entry pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.monitoring-infrastructure-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 28px;
+}
+
+.monitoring-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.monitoring-silence-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.monitoring-silence-row:last-child {
+  border-bottom: 0;
+}
+
+.monitoring-silence-row p {
+  margin: 5px 0;
+  color: var(--color-secondary-foreground);
+  font-size: 13px;
+}
+
+.monitoring-silence-row small {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .monitoring-hero,
+  .monitoring-overview-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .monitoring-hero-measure {
+    padding: 18px 0 0;
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
+  }
+
+  .monitoring-infrastructure-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .monitoring-log-entry {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .monitoring-silence-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 480px) {
+  .monitoring-hero {
+    padding: 20px;
+  }
+
+  .monitoring-hero-copy {
+    gap: 12px;
+  }
+
+  .monitoring-infrastructure-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .monitoring-log-filters,
+  .monitoring-log-filters label {
+    width: 100%;
+  }
+}

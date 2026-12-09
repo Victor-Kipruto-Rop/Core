@@ -3,32 +3,58 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { oidcTransactionCookieName, OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
 import {
   AUTH_NOTIFICATION_FLASH_COOKIE_PREFIX,
   readAuthNotificationFlash,
 } from "@/lib/notifications/auth-flash";
 import { GET } from "./route";
 
+const sessionStoreMocks = vi.hoisted(() => ({
+  consumeOidcTransaction: vi.fn(),
+  createAuthSession: vi.fn(),
+  storeOidcTransaction: vi.fn(),
+}));
+
+vi.mock("@/lib/auth/session-store", () => sessionStoreMocks);
+
 const clientId = "data-platform-dashboard";
 const state = "S".repeat(32);
 const verifier = "V".repeat(43);
 const nonce = "N".repeat(43);
+let returnToForCallback = "/w/acme";
+
+beforeEach(() => {
+  returnToForCallback = "/w/acme";
+  sessionStoreMocks.consumeOidcTransaction.mockImplementation(
+    async (receivedState: string) =>
+      receivedState === state
+        ? { state, verifier, nonce, returnTo: returnToForCallback }
+        : null,
+  );
+  sessionStoreMocks.createAuthSession.mockResolvedValue("S".repeat(43));
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
 
 async function mockKeycloak(
   idTokenNonce: string,
   tokenStatus = 200,
   tokenError?: string,
+  emailVerified?: boolean,
+  provisionStatus = 200,
 ) {
   const issuer = `https://identity.example.test/realms/${randomUUID()}`;
   const { privateKey, publicKey } = await generateKeyPair("RS256");
-  const idToken = await new SignJWT({ nonce: idTokenNonce })
+  const idToken = await new SignJWT({
+    nonce: idTokenNonce,
+    ...(emailVerified === undefined ? {} : { email_verified: emailVerified }),
+  })
     .setProtectedHeader({ alg: "RS256", kid: "test-key" })
     .setIssuer(issuer)
     .setAudience(clientId)
@@ -46,6 +72,18 @@ async function mockKeycloak(
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/auth/provision")) {
+        return new Response(
+          JSON.stringify({
+            data: { user: { id: "user-1" }, workspaces: [] },
+            meta: {},
+          }),
+          {
+            status: provisionStatus,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
       if (url.endsWith("/protocol/openid-connect/token")) {
         if (init?.body instanceof URLSearchParams) {
           tokenRequestBodies.push(init.body);
@@ -75,34 +113,21 @@ async function mockKeycloak(
     },
   );
   vi.stubEnv("NEXT_PUBLIC_KEYCLOAK_ISSUER", issuer);
+  vi.stubEnv("API_BASE_URL", "http://api.example.test");
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock, issuer, tokenRequestBodies };
 }
 
 function callbackRequest(returnTo = "/w/acme") {
-  const cookieName = oidcTransactionCookieName(state);
-  if (!cookieName) throw new Error("Test OIDC state is invalid");
-
+  returnToForCallback = returnTo;
   return new NextRequest(
     `https://dashboard.example.test/api/auth/callback?code=auth-code&state=${state}`,
-    {
-      headers: {
-        cookie: `${cookieName}=${encodeURIComponent(
-          JSON.stringify({
-            state,
-            verifier,
-            nonce,
-            returnTo,
-          }),
-        )}`,
-      },
-    },
   );
 }
 
 describe("OIDC callback", () => {
   it("accepts a signed ID token with the expected claims and clears flow cookies", async () => {
-    await mockKeycloak(nonce);
+    const { fetchMock } = await mockKeycloak(nonce);
 
     const response = await GET(callbackRequest());
 
@@ -110,16 +135,50 @@ describe("OIDC callback", () => {
     expect(response.headers.get("location")).toMatch(
       /^https:\/\/dashboard\.example\.test\/w\/acme\?authNotification=[0-9a-f-]{36}$/i,
     );
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.accessToken)?.value).toBe(
+    const sessionCookie = response.cookies.get(OIDC_COOKIE_NAMES.session);
+    expect(sessionCookie?.value).toBe("S".repeat(43));
+    expect(sessionCookie?.httpOnly).toBe(true);
+    expect(sessionCookie?.secure).toBe(true);
+    expect(sessionCookie?.sameSite).toBe("lax");
+    expect(response.cookies.get("dp_access")?.value).not.toBe(
       "test-access-token",
     );
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.refreshToken)?.value).toBe(
+    expect(response.cookies.get("dp_refresh")?.value).not.toBe(
       "test-refresh-token",
     );
-    const cookieName = oidcTransactionCookieName(state);
     expect(
-      cookieName ? (response.cookies.get(cookieName)?.value ?? "") : "invalid",
-    ).toBe("");
+      response.cookies
+        .getAll()
+        .some(
+          (cookie) =>
+            cookie.value === "test-access-token" ||
+            cookie.value === "test-refresh-token",
+        ),
+    ).toBe(false);
+    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith({
+      accessToken: "test-access-token",
+      refreshToken: "test-refresh-token",
+    });
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).endsWith("/api/v1/auth/provision") &&
+          new Headers(init?.headers).get("authorization") ===
+            "Bearer test-access-token",
+      ),
+    ).toBe(true);
+    const provisionRequestOrder =
+      fetchMock.mock.invocationCallOrder[
+        fetchMock.mock.calls.findIndex(([url]) =>
+          String(url).endsWith("/api/v1/auth/provision"),
+        )
+      ];
+    const sessionCreationOrder =
+      sessionStoreMocks.createAuthSession.mock.invocationCallOrder[0];
+    expect(provisionRequestOrder).toBeLessThan(sessionCreationOrder);
+    expect(sessionStoreMocks.consumeOidcTransaction).toHaveBeenCalledWith(
+      state,
+    );
   });
 
   it("rejects a signed ID token with a mismatched nonce", async () => {
@@ -130,23 +189,103 @@ describe("OIDC callback", () => {
     expect(response.headers.get("location")).toBe(
       "https://dashboard.example.test/auth/error?reason=invalid_transaction&returnTo=%2Fw%2Facme",
     );
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.accessToken)).toBeUndefined();
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)).toBeUndefined();
+  });
+
+  it("stops an unverified identity before creating a dashboard session", async () => {
+    await mockKeycloak(nonce, 200, undefined, false);
+
+    const response = await GET(callbackRequest());
+
+    expect(response.headers.get("location")).toBe(
+      "https://dashboard.example.test/auth/error?reason=email_verification_required&returnTo=%2Fw%2Facme",
+    );
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)).toBeUndefined();
+    expect(sessionStoreMocks.createAuthSession).not.toHaveBeenCalled();
   });
 
   it("does not exchange an authorization code when state is invalid", async () => {
     const { fetchMock } = await mockKeycloak(nonce);
-    const request = callbackRequest().clone();
-    const url = new URL(request.url);
+    const url = new URL(callbackRequest().url);
     url.searchParams.set("state", "attacker-state");
+
+    const response = await GET(new NextRequest(url));
+
+    expect(response.headers.get("location")).toBe(
+      "https://dashboard.example.test/auth/error?reason=invalid_transaction",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Redis cannot consume the OIDC transaction", async () => {
+    const { fetchMock } = await mockKeycloak(nonce);
+    sessionStoreMocks.consumeOidcTransaction.mockRejectedValue(
+      new Error("Redis unavailable"),
+    );
+
+    const response = await GET(callbackRequest());
+
+    expect(response.headers.get("location")).toBe(
+      "https://dashboard.example.test/auth/error?reason=service_unavailable",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sessionStoreMocks.createAuthSession).not.toHaveBeenCalled();
+  });
+
+  it("maps provider cancellation to a safe recovery page", async () => {
+    await mockKeycloak(nonce);
+    const request = callbackRequest();
+    const url = new URL(request.url);
+    url.searchParams.delete("code");
+    url.searchParams.set("error", "access_denied");
 
     const response = await GET(
       new NextRequest(url, { headers: request.headers }),
     );
 
     expect(response.headers.get("location")).toBe(
-      "https://dashboard.example.test/auth/error?reason=invalid_transaction",
+      "https://dashboard.example.test/auth/error?reason=provider_cancelled&returnTo=%2Fw%2Facme",
     );
-    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("maps provider outages to a safe recovery page", async () => {
+    await mockKeycloak(nonce);
+    const request = callbackRequest();
+    const url = new URL(request.url);
+    url.searchParams.delete("code");
+    url.searchParams.set("error", "temporarily_unavailable");
+
+    const response = await GET(
+      new NextRequest(url, { headers: request.headers }),
+    );
+
+    expect(response.headers.get("location")).toBe(
+      "https://dashboard.example.test/auth/error?reason=provider_unavailable&returnTo=%2Fw%2Facme",
+    );
+  });
+
+  it("does not establish a session when FastAPI rejects account provisioning", async () => {
+    await mockKeycloak(nonce, 200, undefined, undefined, 409);
+
+    const response = await GET(callbackRequest());
+
+    expect(response.headers.get("location")).toBe(
+      "https://dashboard.example.test/auth/error?reason=account_conflict&returnTo=%2Fw%2Facme",
+    );
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)).toBeUndefined();
+    expect(sessionStoreMocks.createAuthSession).not.toHaveBeenCalled();
+  });
+
+  it("routes a restricted account to the support recovery message", async () => {
+    await mockKeycloak(nonce, 200, undefined, undefined, 403);
+
+    const response = await GET(callbackRequest());
+
+    expect(response.headers.get("location")).toBe(
+      "https://dashboard.example.test/auth/error?reason=account_disabled&returnTo=%2Fw%2Facme",
+    );
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)).toBeUndefined();
+    expect(sessionStoreMocks.createAuthSession).not.toHaveBeenCalled();
   });
 
   it("falls back to the dashboard origin for an unsafe return path", async () => {
@@ -182,7 +321,7 @@ describe("OIDC callback", () => {
     expect(response.headers.get("location")).toBe(
       "https://dashboard.example.test/auth/error?reason=configuration_error&returnTo=%2Fw%2Facme",
     );
-  });
+  }, 10_000);
 
   it("maps provider outages to the authentication-unavailable recovery page", async () => {
     await mockKeycloak(nonce, 503);

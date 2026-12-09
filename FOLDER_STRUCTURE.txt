@@ -1,4 +1,4 @@
-# CORE V1 — PHASE 07: COMPLETE DATA PROCESSING, ETL/ELT, TRANSFORMATION AND DATA QUALITY ENGINE
+# CORE V1, PHASE 07: COMPLETE DATA PROCESSING, ETL/ELT, TRANSFORMATION AND DATA QUALITY ENGINE
 
 ## 1. Primary implementation directive
 
@@ -3841,77 +3841,77 @@ Use deterministic fixtures.
 
 Execute every workflow against controlled real infrastructure.
 
-### Workflow A — CSV cleaning
+### Workflow A: CSV cleaning
 
 Ingest CSV, persist Bronze data, discover schema, create transformation, preview, publish, execute through Dagster and verify Silver output.
 
-### Workflow B — API normalization
+### Workflow B: API normalization
 
 Ingest actual controlled API data, flatten nested JSON, normalize fields, convert types and verify processed output.
 
-### Workflow C — Database processing
+### Workflow C: Database processing
 
 Extract records from a controlled database, process them and verify durable dataset publication.
 
-### Workflow D — Deduplication
+### Workflow D: Deduplication
 
 Process controlled duplicate records and independently verify deterministic retained records.
 
-### Workflow E — Quality validation
+### Workflow E: Quality validation
 
 Configure actual quality rules and verify evaluated, passed and failed counts.
 
-### Workflow F — Quality publication gate
+### Workflow F: Quality publication gate
 
 Execute a dataset with critical quality failures and verify publication is blocked.
 
-### Workflow G — Quarantine
+### Workflow G: Quarantine
 
 Persist invalid records, inspect authorized records, correct, revalidate, reprocess and verify resolution history.
 
-### Workflow H — Schema drift
+### Workflow H: Schema drift
 
 Process an initial schema, introduce compatible and breaking changes, and verify configured policies.
 
-### Workflow I — Aggregation
+### Workflow I: Aggregation
 
 Calculate actual aggregates and verify against independently calculated expected values.
 
-### Workflow J — Dataset joins
+### Workflow J: Dataset joins
 
 Join authorized datasets and verify output cardinality, null behavior and duplicate handling.
 
-### Workflow K — Privacy
+### Workflow K: Privacy
 
 Apply masking and pseudonymization and verify unauthorized users cannot inspect original values.
 
-### Workflow L — Incremental processing
+### Workflow L: Incremental processing
 
 Process an initial version, ingest additional records, execute incremental processing and verify checkpoint correctness.
 
-### Workflow M — Cancellation
+### Workflow M: Cancellation
 
 Cancel a running processing job and verify actual terminal state and output cleanup.
 
-### Workflow N — Retry
+### Workflow N: Retry
 
 Retry a failed processing job and verify duplicate publication is prevented.
 
-### Workflow O — Storage failure recovery
+### Workflow O: Storage failure recovery
 
 Interrupt object storage during output persistence and verify incomplete datasets are not published.
 
-### Workflow P — Worker failure recovery
+### Workflow P: Worker failure recovery
 
 Terminate a processing worker during execution and verify safe recovery.
 
-### Workflow Q — Workspace isolation
+### Workflow Q: Workspace isolation
 
 Attempt unauthorized previews, transformations, joins, processing execution and quarantine inspection across workspaces.
 
 Verify all prohibited operations are rejected.
 
-### Workflow R — Full frontend workflow
+### Workflow R: Full frontend workflow
 
 Using the actual dashboard:
 

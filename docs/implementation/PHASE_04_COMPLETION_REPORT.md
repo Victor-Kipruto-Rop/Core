@@ -31,6 +31,9 @@ routes and authorized Google/GitHub provider paths remains open.
   paginated/searchable resource endpoints, permission-aware summary counts and
   metadata response fields used by the dashboard.
 - Focused workspace authorization/pagination and dashboard entry-state tests.
+- Authenticated workspace entry now resolves pending invitations before routing,
+  accepts invitations only for the verified invited identity, and routes new
+  memberships through persisted onboarding.
 - Dashboard pagination/search contracts reconciled with API response envelopes.
 - Compose-only API service URL set to `http://api:8000`; local development
   continues to use `http://localhost:8000`.
@@ -133,3 +136,74 @@ The separate `/demo` route has a reference-inspired visual redesign and browser-
 ## Live dashboard visual parity extension
 
 The authenticated workspace shell and overview now use the demo's visual design with real API data. Planned sections remain disabled. See the [visual parity report](PHASE_04_LIVE_VISUAL_PARITY_REPORT.md).
+
+## Workspace entry and onboarding extension
+
+The dashboard entry checks active memberships and invitations for the
+authenticated, verified identity. Pending invitation listings do not return
+email-link tokens, and acceptance revalidates the identity, invitation status
+and expiry, workspace availability, and role scope in the API. Token-based
+email acceptance remains supported. Invitation acceptance is audited.
+
+Onboarding state belongs to each workspace membership. Existing memberships
+are backfilled as complete to preserve current routing; newly created owner
+and invited memberships begin incomplete. The dashboard routes incomplete
+memberships through a setup-to-dashboard step, and completion is
+persisted and audited by the API. The client gate is not an authorization
+boundary; workspace membership and permissions remain server-authoritative.
+See [ADR-028](../architecture/decisions/ADR-028-workspace-entry-invitations-and-onboarding.md)
+and [flow 23](../../flowcharts/23-phase03-workspace-entry-and-invitations.md).
+
+Verification for this extension:
+
+- The focused API invitation, onboarding, and workspace-access suite passed:
+  28 tests.
+- The complete dashboard unit suite passed in single-worker mode: 24 files,
+  93 tests. Dashboard lint and TypeScript checking passed; the production build
+  also passed during this extension's verification.
+- The complete Chromium `dashboard.spec.ts` browser spec passed: 8 tests,
+  including pending-invitation acceptance, persisted onboarding completion, and
+  workspace overview routing. API responses were deterministic fixtures; this
+  verifies browser behavior, not live-provider or production authentication.
+- Ruff lint/format and Pyright passed for the API workspace.
+- The local Compose database advanced online to migration
+  `c1d2e3f4a5b6`; all 7 existing memberships received completion timestamps.
+- Offline SQL rendering remains unsupported by the pre-existing
+  `c9d8e7f6a5b4` migration, which uses a live database bind. The actual online
+  Compose migration completed successfully.
+
+## Owner workspace provisioning extension
+
+New workspace owners now continue through a resumable setup wizard. The
+required sync preference is saved server-side and used by new-source forms;
+team invitation and source setup are optional but require explicit decisions.
+Sources are persisted before connection testing, marked connected only after a
+successful API test, and remain pending after failures for retry or skip.
+The review step asks the API to validate workspace profile, owner membership,
+preferences, team decision, and source verification before the audited
+membership completion operation can succeed. Workspace settings updates
+preserve the reserved setup state. Invited-member onboarding is unchanged.
+
+The wizard can open the data-source page while setup is incomplete only via
+the owner-only `onboarding=1` path. Credential attachment requires
+`credentials.use` in the API and UI. See [ADR-029](../architecture/decisions/ADR-029-owner-workspace-provisioning.md)
+and [flow 24](../../flowcharts/24-phase04-workspace-provisioning.md).
+
+Verification on 2026-12-09:
+
+- `uv run pytest`: 402 passed, 8 infrastructure-dependent tests skipped, and
+  70.58% total coverage (above the 70% gate). The skipped checks require
+  unavailable local PostgreSQL, MySQL, MongoDB, Redis, MinIO, or Qdrant.
+- `uv run pyright`, and focused Ruff lint/format checks for the changed API
+  modules and tests: passed.
+- Dashboard lint and typecheck passed; the complete unit suite passed with
+  100 tests across 24 files; the production build passed.
+- The owner provisioning Playwright acceptance passed in Chromium. It verifies
+  the preference save, explicit invitation skip, source creation and successful
+  connection test, readiness, completion, and dashboard entry. The browser test
+  uses deterministic API fixtures; the final dashboard layout has no horizontal
+  overflow at 390px or 1440px.
+
+This evidence verifies the local implementation, not live external-provider
+callbacks or authenticated production acceptance. Those remain tracked as
+external Phase 03/04 work.

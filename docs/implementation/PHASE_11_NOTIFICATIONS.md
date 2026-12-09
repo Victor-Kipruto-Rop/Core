@@ -1,10 +1,24 @@
-# Phase 11: Notifications
-- Objective: Add operational notification delivery.
-- Scope: Email, Slack/webhooks and durable notification state.
-- Dependencies: Monitoring and pipeline run status.
-- Planned deliverables: Notification templates and retry behavior.
-- Architecture references: System architecture.
-- Testing: Provider contracts and retry/failure handling.
-- Acceptance: Delivery and failure states are explicit.
-- Definition of done: Implemented and verified.
-- Status: Not started.
+# Phase 11: Notifications and alerting
+
+**Status: IN_PROGRESS.** The persistent inbox, outbox integrations, channel configuration/delivery foundations, preference APIs, settings UI, SSE, daily/weekly digest grouping, and parallel Alertmanager notification-alert lifecycle are implemented. Isolated PostgreSQL has the notification migrations through `f1g2h3i4j5k6` and its notification query indexes. A local authenticated browser workflow previously verified preference/channel management and the inbox empty state. Phase 11 is not accepted: external provider delivery, fresh event materialization, custom rule/escalation, authenticated browser streaming, tenant/failure acceptance, retention, and production load remain unverified or incomplete. See the [checklist](PHASE_11_CHECKLIST.md), [test report](PHASE_11_TEST_REPORT.md), and [completion report](PHASE_11_COMPLETION_REPORT.md).
+
+## Architecture
+
+The existing PostgreSQL outbox and Celery publisher process registered events into recipient-scoped `notifications` rows. Only static, reviewed templates are rendered. Notification write failures keep an event retryable and do not stop pipeline dispatch. The inbox API enforces workspace context and user membership. The dashboard reads it through the existing authenticated backend proxy. An authenticated SSE endpoint uses a PostgreSQL insert trigger to publish workspace/user identifiers through `LISTEN/NOTIFY`; the dashboard bell invalidates inbox queries on a refresh event. API, proxy, UI, and live database-trigger checks pass, but authenticated browser streaming and populated inbox acceptance remain unverified. Toasts remain transient UI feedback.
+
+SMTP, Slack incoming webhooks, and signed generic webhooks have adapter implementations. Workspace channels, delivery history, preferences, and retry operations have workspace APIs; the dashboard settings screen exposes channel setup, testing/disablement, preferences, and recent delivery attempts to authorized roles. Channel endpoint URLs and signing material are encrypted together. Delivery attempts are claimed with leases, retried with bounded exponential delay, and dead-lettered after the configured attempt count. Provider acceptance is not evidence that a person received the message.
+
+The emitter-backed registry currently covers workspace creation, pipeline run success/failure/cancellation, workspace member addition/removal, and processing completion/failure. Other template registry entries do not imply that their domain emitters exist. Due daily/weekly delivery rows are grouped by workspace, recipient, channel, and frequency into one static digest message; focused tests verify daily/weekly labels and grouped worker acceptance. Live digest provider/failure acceptance, event coverage beyond existing emitters, end-user delivery, and provider reliability remain unverified.
+
+The current webhook guard requires HTTPS, an allowlisted hostname, public DNS results, and no redirects. The production request connects to a validated public IP while preserving the original hostname for TLS SNI and certificate verification; focused tests cover that pinning behavior. A controlled runtime rebinding test and provider acceptance remain open. Migration `d4e5f6a7b8c9` adds the notification-management permission to eligible system roles. Phase 10 Alertmanager synchronization now creates/updates/resolves a parallel Phase 11 `NotificationAlert` record; platform acknowledge, silence, and unsilence update it too. Custom Prometheus rule evaluation and escalation policies remain pending. The SSE migration is applied and the trigger is live-tested; authenticated browser streaming remains pending.
+
+## Prerequisites and boundaries
+
+Phase 10 remains in progress. Isolated PostgreSQL was upgraded through `e5f6a7b8c9d0` and reports healthy dependencies; downgrade was intentionally not run. A live database insert confirmed the trigger emits the expected workspace/user signal, but no authenticated browser stream was available in the current session. A local Keycloak/OIDC session previously verified preference create/remove, email channel create/test/disable, and the inbox empty state. An isolated Mailpit captured the browser test message; this does not verify an external provider. The synthetic account was email-verified administratively; normal email-verification flow remains unverified. The refreshed scheduler found no due outbox events, so fresh event materialization is still pending. No cross-workspace, alert lifecycle, authenticated browser SSE, load, or controlled failure/recovery acceptance is claimed.
+
+## References
+
+- [System architecture](../../flowcharts/01-system-architecture.mmd)
+- [Notification architecture](../../flowcharts/62-phase11-notification-architecture.mmd)
+- [ADR-007 observability](../architecture/decisions/ADR-007-observability-strategy.md)
+- [ADR-032 notification inbox](../architecture/decisions/ADR-032-phase-11-notification-inbox.md)

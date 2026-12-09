@@ -20,4 +20,3 @@ flowchart TD
   BFF --> API[Authorized platform API]
   Demo[Public demo shell] --> Local[Browser-local example state]
 ```
-

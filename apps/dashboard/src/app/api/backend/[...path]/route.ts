@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import {
+  getPublicAppOrigin,
+  OIDC_COOKIE_NAMES,
+  secureAuthCookie,
+} from "@/lib/auth/oidc";
+import {
+  deleteAuthSession,
+  readAuthSession,
+  updateAuthSession,
+} from "@/lib/auth/session-store";
+import type { AuthSession } from "@/lib/auth/session-store";
+import { refreshOidcSession } from "@/lib/auth/token-refresh";
 
 type RouteContext = { params: Promise<{ path: string[] }> };
 
@@ -16,61 +28,18 @@ const SAFE_ERRORS: Record<number, string> = {
   503: "The service is temporarily unavailable.",
 };
 
-async function refreshSession(
-  refreshToken: string,
-  origin: string,
-): Promise<{ accessToken: string; refreshToken: string } | null> {
-  const issuer = process.env.NEXT_PUBLIC_KEYCLOAK_ISSUER?.replace(/\/+$/, "");
-  if (!issuer) return null;
-
-  try {
-    const tokenResponse = await fetch(
-      `${issuer}/protocol/openid-connect/token`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "refresh_token",
-          client_id: "data-platform-dashboard",
-          refresh_token: refreshToken,
-          redirect_uri: `${origin}/api/auth/callback`,
-        }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (!tokenResponse.ok) return null;
-    const tokens = (await tokenResponse.json()) as {
-      access_token?: string;
-      refresh_token?: string;
-    };
-    if (!tokens.access_token) return null;
-    return {
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token ?? refreshToken,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function applyRefreshedSession(
+function applySessionCookie(
   response: NextResponse,
-  session: { accessToken: string; refreshToken: string } | null,
+  sessionId: string | null,
+  expired: boolean,
+  appOrigin: string,
 ): NextResponse {
-  if (!session) return response;
-  response.cookies.set("dp_access", session.accessToken, {
+  if (!sessionId && !expired) return response;
+  response.cookies.set(OIDC_COOKIE_NAMES.session, sessionId ?? "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: secureAuthCookie(appOrigin),
     sameSite: "lax",
-    maxAge: 300,
-    path: "/",
-  });
-  response.cookies.set("dp_refresh", session.refreshToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 1800,
+    maxAge: expired ? 0 : 1800,
     path: "/",
   });
   return response;
@@ -89,6 +58,12 @@ async function forward(
     path[2] === "storage" &&
     path[3] === "objects" &&
     path[5] === "stream";
+  const notificationStream =
+    method === "GET" &&
+    path.length === 4 &&
+    path[0] === "workspaces" &&
+    path[2] === "notifications" &&
+    path[3] === "stream";
   const publicInvitationPreview =
     method === "POST" && path.join("/") === "invitations/preview";
   if (
@@ -105,17 +80,15 @@ async function forward(
     return NextResponse.json({ message: "Invalid API path." }, { status: 400 });
   }
 
-  if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) {
+  if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) {
     return NextResponse.json(
       { message: "Method not allowed." },
       { status: 405 },
     );
   }
 
-  if (
-    method !== "GET" &&
-    request.headers.get("origin") !== request.nextUrl.origin
-  ) {
+  const appOrigin = getPublicAppOrigin(request) ?? request.nextUrl.origin;
+  if (method !== "GET" && request.headers.get("origin") !== appOrigin) {
     return NextResponse.json(
       { message: "Request origin is not allowed." },
       { status: 403 },
@@ -126,8 +99,27 @@ async function forward(
     request.headers
       .get("x-correlation-id")
       ?.match(/^[A-Za-z0-9._-]{1,128}$/)?.[0] ?? randomUUID();
-  const session = await cookies();
-  const accessToken = session.get("dp_access")?.value;
+  const cookieStore = await cookies();
+  const sessionId = cookieStore.get(OIDC_COOKIE_NAMES.session)?.value ?? null;
+  let authSession: AuthSession | null = null;
+  if (sessionId) {
+    try {
+      authSession = await readAuthSession(sessionId);
+    } catch {
+      return NextResponse.json(
+        {
+          error: {
+            code: "AUTHENTICATION_STORE_UNAVAILABLE",
+            message: SAFE_ERRORS[503],
+            details: [],
+          },
+          meta: { request_id: correlationId },
+        },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+  const accessToken = authSession?.accessToken;
   const appEnvironment =
     process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
 
@@ -136,16 +128,21 @@ async function forward(
     appEnvironment !== "development" &&
     !publicInvitationPreview
   ) {
-    return NextResponse.json(
-      {
-        error: {
-          code: "AUTHENTICATION_REQUIRED",
-          message: SAFE_ERRORS[401],
-          details: [],
+    return applySessionCookie(
+      NextResponse.json(
+        {
+          error: {
+            code: "AUTHENTICATION_REQUIRED",
+            message: SAFE_ERRORS[401],
+            details: [],
+          },
+          meta: { request_id: correlationId },
         },
-        meta: { request_id: correlationId },
-      },
-      { status: 401, headers: { "Cache-Control": "no-store" } },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      ),
+      null,
+      sessionId !== null,
+      appOrigin,
     );
   }
 
@@ -180,8 +177,8 @@ async function forward(
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
   let upstream: Response;
-  let refreshedSession: { accessToken: string; refreshToken: string } | null =
-    null;
+  let refreshedSessionId: string | null = null;
+  let expiredSession = false;
   const requestBody =
     method === "GET" ? undefined : await request.arrayBuffer();
   try {
@@ -191,7 +188,9 @@ async function forward(
       body: requestBody,
       cache: "no-store",
       redirect: "manual",
-      signal: AbortSignal.timeout(storageStream ? 300_000 : 15_000),
+      signal: AbortSignal.timeout(
+        storageStream || notificationStream ? 300_000 : 15_000,
+      ),
     });
   } catch {
     return NextResponse.json(
@@ -208,23 +207,87 @@ async function forward(
   }
 
   if (upstream.status === 401) {
-    const refreshToken = session.get("dp_refresh")?.value;
-    if (refreshToken) {
-      const refreshed = await refreshSession(
-        refreshToken,
-        request.nextUrl.origin,
-      );
-      if (refreshed) {
-        refreshedSession = refreshed;
-        headers.set("Authorization", `Bearer ${refreshed.accessToken}`);
-        upstream = await fetch(upstreamUrl, {
-          method,
-          headers,
-          body: requestBody,
-          cache: "no-store",
-          redirect: "manual",
-          signal: AbortSignal.timeout(storageStream ? 300_000 : 15_000),
-        }).catch(() => upstream);
+    if (sessionId && authSession) {
+      const refreshed = await refreshOidcSession(authSession);
+      if (refreshed.status === "unavailable") {
+        return NextResponse.json(
+          {
+            error: {
+              code: "AUTHENTICATION_SERVICE_UNAVAILABLE",
+              message: SAFE_ERRORS[503],
+              details: [],
+            },
+            meta: { request_id: correlationId },
+          },
+          { status: 503, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      if (refreshed.status === "invalid_response") {
+        return NextResponse.json(
+          {
+            error: {
+              code: "AUTHENTICATION_INVALID_RESPONSE",
+              message: SAFE_ERRORS[503],
+              details: [],
+            },
+            meta: { request_id: correlationId },
+          },
+          { status: 502, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      if (refreshed.status === "expired") {
+        try {
+          await deleteAuthSession(sessionId);
+          expiredSession = true;
+        } catch {
+          return NextResponse.json(
+            {
+              error: {
+                code: "AUTHENTICATION_STORE_UNAVAILABLE",
+                message: SAFE_ERRORS[503],
+                details: [],
+              },
+              meta: { request_id: correlationId },
+            },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+      } else {
+        try {
+          const saved = await updateAuthSession(sessionId, refreshed.session);
+          if (!saved) {
+            expiredSession = true;
+          } else {
+            authSession = refreshed.session;
+            refreshedSessionId = sessionId;
+            headers.set(
+              "Authorization",
+              `Bearer ${refreshed.session.accessToken}`,
+            );
+            upstream = await fetch(upstreamUrl, {
+              method,
+              headers,
+              body: requestBody,
+              cache: "no-store",
+              redirect: "manual",
+              signal: AbortSignal.timeout(
+                storageStream || notificationStream ? 300_000 : 15_000,
+              ),
+            }).catch(() => upstream);
+          }
+        } catch {
+          return NextResponse.json(
+            {
+              error: {
+                code: "AUTHENTICATION_STORE_UNAVAILABLE",
+                message: SAFE_ERRORS[503],
+                details: [],
+              },
+              meta: { request_id: correlationId },
+            },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
       }
     }
   }
@@ -238,9 +301,11 @@ async function forward(
     responseHeaders.set("X-Correlation-ID", upstreamRequestId);
 
   if (upstream.status === 204) {
-    return applyRefreshedSession(
+    return applySessionCookie(
       new NextResponse(null, { status: 204, headers: responseHeaders }),
-      refreshedSession,
+      refreshedSessionId,
+      expiredSession,
+      appOrigin,
     );
   }
 
@@ -251,9 +316,14 @@ async function forward(
       storageStream &&
       upstream.ok &&
       upstreamContentType.includes("application/octet-stream")
+    ) &&
+    !(
+      notificationStream &&
+      upstream.ok &&
+      upstreamContentType.includes("text/event-stream")
     )
   ) {
-    return applyRefreshedSession(
+    return applySessionCookie(
       NextResponse.json(
         {
           error: {
@@ -265,12 +335,37 @@ async function forward(
         },
         { status: 502, headers: responseHeaders },
       ),
-      refreshedSession,
+      refreshedSessionId,
+      expiredSession,
+      appOrigin,
     );
   }
 
   if (!upstream.ok) {
-    return applyRefreshedSession(
+    let upstreamPayload: unknown = null;
+    if (upstreamContentType.includes("application/json")) {
+      try {
+        upstreamPayload = await upstream.json();
+      } catch {
+        upstreamPayload = null;
+      }
+    }
+    if (
+      typeof upstreamPayload === "object" &&
+      upstreamPayload !== null &&
+      "error" in upstreamPayload
+    ) {
+      return applySessionCookie(
+        NextResponse.json(upstreamPayload, {
+          status: upstream.status,
+          headers: responseHeaders,
+        }),
+        refreshedSessionId,
+        expiredSession,
+        appOrigin,
+      );
+    }
+    return applySessionCookie(
       NextResponse.json(
         {
           error: {
@@ -284,7 +379,28 @@ async function forward(
         },
         { status: upstream.status, headers: responseHeaders },
       ),
-      refreshedSession,
+      refreshedSessionId,
+      expiredSession,
+      appOrigin,
+    );
+  }
+
+  if (
+    notificationStream &&
+    upstream.body &&
+    upstreamContentType.includes("text/event-stream")
+  ) {
+    responseHeaders.set("Content-Type", "text/event-stream; charset=utf-8");
+    responseHeaders.set("Cache-Control", "no-cache, no-transform");
+    responseHeaders.set("X-Accel-Buffering", "no");
+    return applySessionCookie(
+      new NextResponse(upstream.body, {
+        status: upstream.status,
+        headers: responseHeaders,
+      }),
+      refreshedSessionId,
+      expiredSession,
+      appOrigin,
     );
   }
 
@@ -297,26 +413,31 @@ async function forward(
     responseHeaders.set("X-Content-Type-Options", "nosniff");
     const disposition = upstream.headers.get("content-disposition");
     if (disposition) responseHeaders.set("Content-Disposition", disposition);
-    return applyRefreshedSession(
+    return applySessionCookie(
       new NextResponse(upstream.body, {
         status: upstream.status,
         headers: responseHeaders,
       }),
-      refreshedSession,
+      refreshedSessionId,
+      expiredSession,
+      appOrigin,
     );
   }
 
   responseHeaders.set("Content-Type", "application/json; charset=utf-8");
-  return applyRefreshedSession(
+  return applySessionCookie(
     new NextResponse(await upstream.text(), {
       status: upstream.status,
       headers: responseHeaders,
     }),
-    refreshedSession,
+    refreshedSessionId,
+    expiredSession,
+    appOrigin,
   );
 }
 
 export const GET = forward;
 export const POST = forward;
+export const PUT = forward;
 export const PATCH = forward;
 export const DELETE = forward;

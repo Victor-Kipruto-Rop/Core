@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: Core operations
+    orgId: 1
+    folder: Core operations
+    type: file
+    disableDeletion: true
+    editable: false
+    updateIntervalSeconds: 60
+    options:
+      path: /var/lib/grafana/dashboards

@@ -6,6 +6,7 @@ from platform_shared.logging import (
     PlatformFormatter,
     configure_logging,
     request_correlation_id,
+    request_workspace_id,
 )
 
 
@@ -14,6 +15,7 @@ def test_json_logs_include_context_and_redact_credentials() -> None:
         "platform-api", "testing", json_mode=True, secrets=("private-password",)
     )
     token = request_correlation_id.set("request-123")
+    workspace_token = request_workspace_id.set("workspace-456")
     try:
         record = logging.LogRecord(
             "platform_api", logging.ERROR, __file__, 1, "failed for %s", ("private-password",), None
@@ -21,10 +23,12 @@ def test_json_logs_include_context_and_redact_credentials() -> None:
         payload = json.loads(formatter.format(record))
     finally:
         request_correlation_id.reset(token)
+        request_workspace_id.reset(workspace_token)
 
     assert payload["service"] == "platform-api"
     assert payload["environment"] == "testing"
     assert payload["correlation_id"] == "request-123"
+    assert payload["workspace_id"] == "workspace-456"
     assert payload["message"] == "failed for [REDACTED]"
 
 

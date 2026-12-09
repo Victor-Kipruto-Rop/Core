@@ -1,8 +1,15 @@
-# Phase 08 completion report — IN_PROGRESS
+# Phase 08 completion report: IN_PROGRESS
 
 ## Decision
 
 Phase 08 is **not complete**. The Bronze ingestion, local MinIO, workspace connection metadata, and small file transfer slices are implemented, but mandatory storage lifecycle capabilities remain open. The capability statuses below use the Phase 08 brief's status labels.
+
+On 2026-12-09, storage connection updates gained a `credentials.use` check before attaching a
+workspace credential. They also reject changing bucket, endpoint, region, or prefix when active
+objects or dataset versions already reference the connection. Concurrent reference-creation races
+still need an isolated transaction test. Five focused cases passed for permission denial, default selection,
+and the referenced-object guard. The strict local Compose integration suite passed 8/8, including the new Dagster S3
+handoff check; this does not verify AWS/R2 rotation, migration, rollback, or old-object readability.
 
 ## Initial audit and architecture
 
@@ -25,6 +32,15 @@ The [storage audit](../storage/STORAGE_ARCHITECTURE_AUDIT.md) records the initia
 Existing raw manifests continue to identify legacy local keys. No object or volume was migrated.
 
 ## 2026-12-08 expanded implementation slice
+
+On 2026-12-09, storage reconciliation gained provider head/checksum verification:
+a reconciliation run now reports metadata integrity plus provider availability or
+integrity discrepancies. Retention execution gained a dry-run-by-default endpoint
+that excludes active legal holds and dataset-referenced objects; non-dry-run
+deletion also verifies workspace writable state and provider result. The dashboard
+direct-upload form gained an explicit abort/cancel control backed by `AbortSignal`.
+These are implementation improvements, not claims of live AWS/R2 or provider-WORM
+acceptance.
 
 The storage metadata migration and permission migration are installed and no
 model/migration drift is detected. Storage connection update, default selection,

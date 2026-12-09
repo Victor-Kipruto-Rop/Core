@@ -226,7 +226,7 @@ export function ProcessingPage({ workspaceSlug }: { workspaceSlug: string }) {
           <span className="mono">
             {row.original.output_checksum
               ? row.original.output_checksum.slice(0, 12)
-              : "—"}
+              : "N/A"}
           </span>
         ),
       },

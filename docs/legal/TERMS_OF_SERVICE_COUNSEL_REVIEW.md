@@ -1,4 +1,4 @@
-# Core Terms of Service — owner and counsel review draft
+# Core Terms of Service: owner and counsel review draft
 
 **Not published. Not effective. Not offered for acceptance.** The public `/terms` route must remain status-only. No approved version, effective date, or acceptance record exists.
 

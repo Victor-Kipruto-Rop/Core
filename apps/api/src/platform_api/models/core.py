@@ -61,3 +61,4 @@ class WorkspaceMembership(Base, UUIDMixin, TimestampMixin):
     )
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     authorization_version: Mapped[int] = mapped_column(default=1, nullable=False)
+    onboarding_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

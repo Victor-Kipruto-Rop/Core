@@ -1,4 +1,4 @@
-# Privacy Policy — owner review draft
+# Privacy Policy: owner review draft
 
 **Unpublished. Not effective. Do not display as an agreement or use for
 registration acknowledgment.** Operator identity, jurisdiction, processing

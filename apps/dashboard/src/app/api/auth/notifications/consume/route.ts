@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
+import { readAuthSession } from "@/lib/auth/session-store";
 import {
   authNotificationFlashCookieName,
   AUTH_NOTIFICATION_FLASH_PATH,
@@ -49,9 +50,21 @@ export async function POST(request: NextRequest) {
       : null;
   if (!cookieName) return response(null, null);
 
+  let accessToken: string | undefined;
+  const sessionId = request.cookies.get(OIDC_COOKIE_NAMES.session)?.value;
+  if (sessionId) {
+    try {
+      accessToken = (await readAuthSession(sessionId))?.accessToken;
+    } catch {
+      return NextResponse.json(
+        { error: "AUTHENTICATION_SERVICE_UNAVAILABLE" },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
   const notification = readAuthNotificationFlash(
     request.cookies.get(cookieName)?.value,
-    request.cookies.get(OIDC_COOKIE_NAMES.accessToken)?.value,
+    accessToken,
   );
   return response(notification, cookieName);
 }

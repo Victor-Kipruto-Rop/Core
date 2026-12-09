@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 // Credential-bearing browser sessions must not be persisted in artifacts.
 test.use({ trace: "off", screenshot: "off" });
 
-test("exchanges a real Keycloak authorization code for a session", async ({
+test("provisions a user and creates an opaque Redis-backed session", async ({
   page,
   context,
 }) => {
@@ -32,6 +32,7 @@ test("exchanges a real Keycloak authorization code for a session", async ({
   const cookieNames = new Set(
     (await context.cookies()).map(({ name }) => name),
   );
-  expect(cookieNames.has("dp_access")).toBe(true);
-  expect(cookieNames.has("dp_refresh")).toBe(true);
+  expect(cookieNames.has("dp_session")).toBe(true);
+  expect(cookieNames.has("dp_access")).toBe(false);
+  expect(cookieNames.has("dp_refresh")).toBe(false);
 });

@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.routing import APIRoute
+from platform_api.api.v1.endpoints.workspaces import get_workspace_access
 from platform_api.api.v1.router import router as api_router
 from platform_api.core.auth import Principal
 from platform_api.core.workspace_context import (
@@ -111,6 +112,23 @@ async def test_workspace_permission_requires_a_seeded_role_permission() -> None:
     with pytest.raises(HTTPException) as error:
         await require_workspace_permission("datasets.delete")(context)
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_workspace_access_reports_membership_onboarding_state() -> None:
+    workspace_id = uuid4()
+    context = WorkspaceContext(
+        principal=Principal("user-1", "user", "subject", "issuer", None, None),
+        workspace=SimpleNamespace(id=workspace_id),
+        membership=SimpleNamespace(onboarding_completed_at=None),
+        role=SimpleNamespace(key="owner"),
+        permissions=frozenset({"workspace.read"}),
+        correlation_id="request-id",
+    )
+
+    response = await get_workspace_access(workspace_id, context)
+
+    assert response["data"]["onboarding_completed"] is False
 
 
 @pytest.mark.asyncio

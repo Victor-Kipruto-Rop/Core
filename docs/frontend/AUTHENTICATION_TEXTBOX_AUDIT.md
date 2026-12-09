@@ -1,4 +1,4 @@
-# Authentication textbox audit — 2026-12-08
+# Authentication textbox audit: 2026-12-08
 
 Status: **IN_PROGRESS**. Local disposable-account auth and the responsive
 matrix pass; external-provider and password-manager verification remain open.

@@ -4,8 +4,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -16,9 +17,15 @@ import {
   ErrorState,
   LoadingState,
 } from "@/components/ui/feedback";
+import { errorMessage } from "@/lib/api/errors";
 import { Page, PageHeader } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { api, type Connector, type DataSource } from "@/lib/api/client";
+import {
+  api,
+  type Connector,
+  type CredentialMetadata,
+  type DataSource,
+} from "@/lib/api/client";
 import { connectorSyncModes, isConnectorExecutable } from "@/lib/connectors";
 import { formatDate } from "@/lib/format";
 import { notify } from "@/lib/notifications";
@@ -29,6 +36,7 @@ import { SourceOperationsDrawer } from "./source-operations-drawer";
 const sourceSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters.").max(255),
   connector_id: z.string().min(1, "Choose an executable connector."),
+  credential_id: z.string().optional(),
   description: z.string().max(1000).optional(),
   sync_mode: z.enum(["full_refresh", "incremental", "streaming"]),
   configuration: z
@@ -52,14 +60,22 @@ type SourceForm = z.infer<typeof sourceSchema>;
 
 export function SourceFormFields({
   connectors,
+  credentials = [],
   source,
   pending,
+  defaultSyncMode = "full_refresh",
+  requireConnectionTest = false,
+  canUseCredentials = true,
   onCancel,
   onSubmit,
 }: {
   connectors: Connector[];
+  credentials?: CredentialMetadata[];
   source?: DataSource;
   pending: boolean;
+  defaultSyncMode?: SourceForm["sync_mode"];
+  requireConnectionTest?: boolean;
+  canUseCredentials?: boolean;
   onCancel: () => void;
   onSubmit: (values: SourceForm) => void;
 }) {
@@ -68,8 +84,9 @@ export function SourceFormFields({
     defaultValues: {
       name: source?.name ?? "",
       connector_id: source?.connector_id ?? "",
+      credential_id: source?.credential_id ?? "",
       description: source?.description ?? "",
-      sync_mode: source?.sync_mode ?? "full_refresh",
+      sync_mode: source?.sync_mode ?? defaultSyncMode,
       configuration: JSON.stringify(source?.configuration ?? {}, null, 2),
     },
   });
@@ -77,10 +94,20 @@ export function SourceFormFields({
   const selectedConnector = connectors.find(
     (connector) => connector.id === selectedConnectorId,
   );
-  const executableConnectors = connectors.filter(isConnectorExecutable);
+  const canTestConnector = (connector: Connector) =>
+    connector.capabilities.test === true &&
+    connector.capabilities.webhooks !== true;
+  const selectableConnectors = connectors.filter(
+    (connector) =>
+      isConnectorExecutable(connector) &&
+      (!requireConnectionTest || canTestConnector(connector)),
+  );
   const syncModes: DataSource["sync_mode"][] =
     connectorSyncModes(selectedConnector);
-  if (!selectedConnector) syncModes.push("full_refresh");
+  if (!selectedConnector) {
+    syncModes.push("full_refresh");
+    if (!syncModes.includes(defaultSyncMode)) syncModes.push(defaultSyncMode);
+  }
   if (source && !syncModes.includes(source.sync_mode)) {
     syncModes.push(source.sync_mode);
   }
@@ -133,16 +160,20 @@ export function SourceFormFields({
           <option value="">Select an executable connector</option>
           {connectors.map((connector) => {
             const executable = isConnectorExecutable(connector);
+            const testable =
+              !requireConnectionTest || canTestConnector(connector);
             return (
               <option
-                disabled={!executable}
+                disabled={!executable || !testable}
                 key={connector.id}
                 value={connector.id}
               >
                 {connector.name} ·{" "}
                 {executable
-                  ? connector.status
-                  : `${connector.status} — not executable`}
+                  ? testable
+                    ? connector.status
+                    : `${connector.status}; connection test unavailable`
+                  : `${connector.status}; not executable`}
               </option>
             );
           })}
@@ -155,12 +186,35 @@ export function SourceFormFields({
         {source && (
           <small>Connector type cannot be changed after creation.</small>
         )}
-        {!source && executableConnectors.length === 0 && (
+        {!source && selectableConnectors.length === 0 && (
           <small role="alert">
-            No executable connectors are available. Planned entries cannot be
-            selected.
+            {requireConnectionTest
+              ? "No executable connector with connection testing is available."
+              : "No executable connectors are available. Planned entries cannot be selected."}
           </small>
         )}
+      </label>
+      <label className="form-field">
+        <span>Workspace credential</span>
+        <select
+          disabled={Boolean(source) || !canUseCredentials}
+          {...form.register("credential_id")}
+        >
+          <option value="">No credential</option>
+          {canUseCredentials &&
+            credentials
+              .filter((credential) => credential.status === "active")
+              .map((credential) => (
+                <option key={credential.id} value={credential.id}>
+                  {credential.name} · {credential.credential_type}
+                </option>
+              ))}
+        </select>
+        <small>
+          {canUseCredentials
+            ? "Credentials are encrypted by the API and are never shown again after creation."
+            : "Your workspace role cannot attach stored credentials to a source."}
+        </small>
       </label>
       <label className="form-field">
         <span>Description</span>
@@ -245,7 +299,8 @@ export function SourceFormFields({
           disabled={
             pending ||
             (!source &&
-              (!selectedConnector || !isConnectorExecutable(selectedConnector)))
+              (!selectedConnector ||
+                !selectableConnectors.includes(selectedConnector)))
           }
           type="submit"
         >
@@ -257,10 +312,21 @@ export function SourceFormFields({
 }
 
 export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+  const { workspace, permissions, accessQuery } =
+    useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const searchFromUrl = searchParams.get("search") ?? "";
+  const onboardingMode =
+    searchParams.get("onboarding") === "1" &&
+    accessQuery.data?.role === "owner";
+  const canCreateSources = permissions.has("data_sources.create");
+  const canUseCredentials =
+    permissions.has("credentials.use") &&
+    permissions.has("credentials.read_metadata");
+  const onboardingSourceId = searchParams.get("source_id");
+  const onboardingOpened = useRef(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState(searchFromUrl);
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -268,6 +334,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
   const [editing, setEditing] = useState<DataSource>();
   const [operating, setOperating] = useState<DataSource>();
   const [deleting, setDeleting] = useState<DataSource>();
+  const [onboardingError, setOnboardingError] = useState<string>();
 
   useEffect(() => {
     setSearch(searchFromUrl);
@@ -294,11 +361,67 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
     },
     enabled: Boolean(workspace && permissions.has("data_sources.read")),
   });
+  const onboardingSourceQuery = useQuery({
+    queryKey: queryKeys.dataSource(
+      workspace?.id ?? workspaceSlug,
+      onboardingSourceId ?? "",
+    ),
+    queryFn: async ({ signal }) => {
+      if (!workspace || !onboardingSourceId)
+        throw new Error("The saved data source is unavailable.");
+      return api.dataSource(workspace.id, onboardingSourceId, signal);
+    },
+    enabled: Boolean(onboardingMode && workspace && onboardingSourceId),
+  });
   const connectorsQuery = useQuery({
     queryKey: queryKeys.connectors,
     queryFn: ({ signal }) => api.connectors(signal),
     enabled: Boolean(workspace && permissions.has("data_sources.read")),
   });
+  const setupQuery = useQuery({
+    queryKey: queryKeys.workspaceOnboarding(workspace?.id ?? workspaceSlug),
+    queryFn: async ({ signal }) => {
+      if (!workspace) throw new Error("Workspace not found");
+      return (await api.workspaceOnboarding(workspace.id, signal)).data;
+    },
+    enabled: Boolean(workspace && canCreateSources),
+  });
+  const credentialsQuery = useQuery({
+    queryKey: queryKeys.credentialMetadata(workspace?.id ?? workspaceSlug),
+    queryFn: async ({ signal }) => {
+      if (!workspace) throw new Error("Workspace not found");
+      return api.credentialMetadata(workspace.id, signal);
+    },
+    enabled: Boolean(workspace && canUseCredentials),
+  });
+
+  useEffect(() => {
+    if (!onboardingMode || onboardingOpened.current) return;
+    if (onboardingSourceId) {
+      if (onboardingSourceQuery.isPending) return;
+      onboardingOpened.current = true;
+      if (onboardingSourceQuery.data) {
+        setOperating(onboardingSourceQuery.data.data);
+      } else {
+        setOnboardingError(
+          onboardingSourceQuery.error
+            ? `The saved data source could not be loaded: ${errorMessage(onboardingSourceQuery.error)}`
+            : "The saved data source could not be found. Resume setup or choose to skip this step.",
+        );
+      }
+      return;
+    }
+    if (connectorsQuery.isPending) return;
+    onboardingOpened.current = true;
+    setFormDrawerOpen(true);
+  }, [
+    connectorsQuery.isPending,
+    onboardingMode,
+    onboardingSourceId,
+    onboardingSourceQuery.data,
+    onboardingSourceQuery.error,
+    onboardingSourceQuery.isPending,
+  ]);
 
   const invalidateSources = async () => {
     if (!workspace) return;
@@ -316,6 +439,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
       if (!workspace) throw new Error("Workspace not found");
       return api.createDataSource(workspace.id, {
         connector_id: values.connector_id,
+        credential_id: values.credential_id || null,
         name: values.name,
         description: values.description || null,
         sync_mode: values.sync_mode,
@@ -329,10 +453,56 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
       notify.success("Data source created.");
       setFormDrawerOpen(false);
       setOperating(response.data);
+      if (onboardingMode && workspace) {
+        try {
+          const setup = await api.updateWorkspaceOnboardingStep(workspace.id, {
+            step: "source",
+            status: "pending",
+            source_id: response.data.id,
+          });
+          queryClient.setQueryData(
+            queryKeys.workspaceOnboarding(workspace.id),
+            setup.data,
+          );
+        } catch (error) {
+          setOnboardingError(
+            `Source saved, but setup could not record it: ${errorMessage(error)}`,
+          );
+        }
+      }
       await invalidateSources();
     },
     onError: (error) => notify.fromError(error),
   });
+
+  const handleOnboardingTestSuccess = async () => {
+    if (!onboardingMode || !workspace || !operating) return;
+    setOnboardingError(undefined);
+    try {
+      const setup = await api.updateWorkspaceOnboardingStep(workspace.id, {
+        step: "source",
+        status: "connected",
+        source_id: operating.id,
+      });
+      queryClient.setQueryData(
+        queryKeys.workspaceOnboarding(workspace.id),
+        setup.data,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.workspaceReadiness(workspace.id),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.access(workspace.id),
+        }),
+      ]);
+      router.replace(`/w/${encodeURIComponent(workspaceSlug)}/onboarding`);
+    } catch (error) {
+      setOnboardingError(
+        `Connection test passed, but setup could not be updated: ${errorMessage(error)}`,
+      );
+    }
+  };
   const updateMutation = useMutation({
     mutationFn: (values: SourceForm) => {
       if (!workspace || !editing)
@@ -507,6 +677,31 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           </>
         }
       />
+      {onboardingMode && (
+        <section className="inline-alert" aria-label="Workspace setup">
+          <p>
+            Add and test a source to complete this optional setup step. Your
+            workspace&apos;s preferred sync mode is preselected where supported.
+          </p>
+          <Link
+            className="text-button"
+            href={`/w/${encodeURIComponent(workspaceSlug)}/onboarding`}
+          >
+            Back to workspace setup
+          </Link>
+        </section>
+      )}
+      {onboardingError && (
+        <div className="inline-alert error-alert" role="alert">
+          {onboardingError}
+        </div>
+      )}
+      {canCreateSources && setupQuery.isError && (
+        <ErrorState
+          error={setupQuery.error}
+          onRetry={() => void setupQuery.refetch()}
+        />
+      )}
       {connectorsQuery.isError && (
         <ErrorState
           error={connectorsQuery.error}
@@ -561,7 +756,21 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
         open={formDrawerOpen}
         title={editing ? "Edit data source" : "New data source"}
       >
-        {connectorsQuery.isPending ? (
+        {canCreateSources && setupQuery.isPending ? (
+          <LoadingState label="Loading workspace setup preferences" />
+        ) : canCreateSources && setupQuery.isError ? (
+          <ErrorState
+            error={setupQuery.error}
+            onRetry={() => void setupQuery.refetch()}
+          />
+        ) : canUseCredentials && credentialsQuery.isPending ? (
+          <LoadingState label="Loading workspace credentials" />
+        ) : canUseCredentials && credentialsQuery.isError ? (
+          <ErrorState
+            error={credentialsQuery.error}
+            onRetry={() => void credentialsQuery.refetch()}
+          />
+        ) : connectorsQuery.isPending ? (
           <LoadingState label="Loading registered connectors" />
         ) : connectorsQuery.isError ? (
           <ErrorState
@@ -576,12 +785,18 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
         ) : (
           <SourceFormFields
             connectors={connectorsQuery.data}
+            credentials={credentialsQuery.data ?? []}
+            defaultSyncMode={
+              setupQuery.data?.preferences.default_sync_mode ?? "full_refresh"
+            }
             onCancel={() => setFormDrawerOpen(false)}
             onSubmit={(values) => {
               if (editing) updateMutation.mutate(values);
               else createMutation.mutate(values);
             }}
             pending={createMutation.isPending || updateMutation.isPending}
+            requireConnectionTest={onboardingMode}
+            canUseCredentials={canUseCredentials}
             source={editing}
           />
         )}
@@ -601,6 +816,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
               : "success"
         }
         onRetryConnector={() => void connectorsQuery.refetch()}
+        onTestSuccess={handleOnboardingTestSuccess}
         onOpenChange={(open) => {
           if (!open) setOperating(undefined);
         }}

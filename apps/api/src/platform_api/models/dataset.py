@@ -4,12 +4,13 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     CheckConstraint,
+    Computed,
     ForeignKey,
     Index,
     String,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..database.base import Base, TimestampMixin, UUIDMixin
@@ -20,6 +21,7 @@ class Dataset(Base, UUIDMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("workspace_id", "name", name="uq_dataset_workspace_name"),
         Index("ix_dataset_workspace_status", "workspace_id", "status"),
+        Index("ix_datasets_catalog_search", "catalog_search_vector", postgresql_using="gin"),
     )
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
@@ -29,6 +31,19 @@ class Dataset(Base, UUIDMixin, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(String(1000))
+    business_domain: Mapped[str | None] = mapped_column(String(255))
+    catalog_tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    catalog_search_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple', coalesce(name, '') || ' ' || "
+            "coalesce(description, '') || ' ' || coalesce(business_domain, '') || ' ' || "
+            "coalesce(catalog_tags::text, '') || ' ' || "
+            "coalesce(schema_definition::text, ''))",
+            persisted=True,
+        ),
+        nullable=False,
+    )
     dataset_type: Mapped[str] = mapped_column(String(32), default="tabular", nullable=False)
     storage_layer: Mapped[str] = mapped_column(String(32), nullable=False)
     storage_uri: Mapped[str | None] = mapped_column(String(1000))
@@ -61,6 +76,7 @@ class DatasetVersion(Base, UUIDMixin, TimestampMixin):
     )
     storage_uri: Mapped[str | None] = mapped_column(String(1000))
     schema_definition: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
+    profile_summary: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
     checksum: Mapped[str | None] = mapped_column(String(128))
     record_count: Mapped[int | None] = mapped_column(BigInteger)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)

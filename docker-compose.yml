@@ -4,6 +4,9 @@ networks:
   frontend:
   internal:
     internal: true
+  auth_sessions:
+    internal: true
+  provider_egress:
 
 volumes:
   postgres-data:
@@ -13,8 +16,14 @@ volumes:
   mysql-data:
   mongodb-data:
   qdrant-data:
+  ollama-data:
   keycloak-postgres-data:
   dagster-data:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+  tempo-data:
+  alertmanager-data:
 
 services:
   postgres:
@@ -48,6 +57,7 @@ services:
       - redis-data:/data
     networks:
       - internal
+      - auth_sessions
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -114,7 +124,10 @@ services:
       retries: 10
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.3.5
+    image: core-keycloak:26.3.5
+    build:
+      context: .
+      dockerfile: infrastructure/keycloak/Dockerfile
     profiles: ["identity", "full"]
     restart: unless-stopped
     command: ["start-dev", "--import-realm"]
@@ -200,6 +213,22 @@ services:
       timeout: 5s
       retries: 10
 
+  ollama:
+    image: ollama/ollama:0.12.6
+    profiles: ["full"]
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+    networks:
+      - internal
+      - provider_egress
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
   api:
     image: data-platform-api:local
     build:
@@ -214,6 +243,19 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_DEBUG: ${APP_DEBUG:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      METRICS_ENABLED: "true"
+      METRICS_HOST: "0.0.0.0"
+      METRICS_PORT: "9100"
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: data-platform-api
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://otel-collector:4318
+      OTEL_TRACE_SAMPLE_RATIO: ${OTEL_TRACE_SAMPLE_RATIO:-0.1}
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      TEMPO_URL: http://tempo:3200
+      ALERTMANAGER_URL: http://alertmanager:9093
+      PLATFORM_ADMIN_SUBJECTS: ${PLATFORM_ADMIN_SUBJECTS:-}
       API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
       API_BASE_URL: ${API_BASE_URL:-http://localhost:8000}
       ORCHESTRATION_MAX_PARALLEL_TASKS: ${ORCHESTRATION_MAX_PARALLEL_TASKS:-8}
@@ -243,6 +285,16 @@ services:
       SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
       DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3001}
       QDRANT_URL: http://qdrant:6333
+      EMBEDDING_OPENAI_API_KEY: ${EMBEDDING_OPENAI_API_KEY:-}
+      EMBEDDING_OLLAMA_URL: ${EMBEDDING_OLLAMA_URL_DOCKER:-http://ollama:11434}
+      RAG_LLM_PROVIDER: ${RAG_LLM_PROVIDER:-}
+      RAG_LLM_MODEL: ${RAG_LLM_MODEL:-}
+      RAG_LLM_OPENAI_API_KEY: ${RAG_LLM_OPENAI_API_KEY:-}
+      RAG_LLM_OLLAMA_URL: ${RAG_LLM_OLLAMA_URL_DOCKER:-http://ollama:11434}
+      RAG_LLM_EXTERNAL_AUTHORIZED: ${RAG_LLM_EXTERNAL_AUTHORIZED:-false}
+      RAG_LLM_TIMEOUT_SECONDS: ${RAG_LLM_TIMEOUT_SECONDS:-30}
+      RAG_LLM_MAX_RETRIES: ${RAG_LLM_MAX_RETRIES:-2}
+      RAG_LLM_MAX_OUTPUT_TOKENS: ${RAG_LLM_MAX_OUTPUT_TOKENS:-2048}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       CREDENTIAL_ENCRYPTION_PROVIDER: ${CREDENTIAL_ENCRYPTION_PROVIDER:-fernet}
       CREDENTIAL_KMS_KEY_ID: ${CREDENTIAL_KMS_KEY_ID:-}
@@ -268,6 +320,8 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_healthy
+      ollama:
+        condition: service_healthy
     networks:
       - frontend
       - internal
@@ -291,19 +345,24 @@ services:
     restart: unless-stopped
     init: true
     environment:
+      HOSTNAME: 0.0.0.0
       API_BASE_URL: http://api:8000
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
       NEXT_PUBLIC_APP_ENV: ${NEXT_PUBLIC_APP_ENV:-development}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       NEXT_PUBLIC_KEYCLOAK_ISSUER: ${NEXT_PUBLIC_KEYCLOAK_ISSUER:-http://localhost:8080/realms/data-platform}
       OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "127.0.0.1:${DASHBOARD_PORT:-3000}:3000"
     depends_on:
       api:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - frontend
+      - auth_sessions
 
   worker:
     build:
@@ -327,6 +386,14 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_VERSION: ${APP_VERSION:-0.1.0}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      METRICS_ENABLED: "true"
+      METRICS_HOST: "0.0.0.0"
+      WORKER_METRICS_PORT: "9101"
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: data-platform-worker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://otel-collector:4318
+      OTEL_TRACE_SAMPLE_RATIO: ${OTEL_TRACE_SAMPLE_RATIO:-0.1}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_DB: ${POSTGRES_DB:-data_platform}
@@ -342,6 +409,16 @@ services:
       ORCHESTRATION_RETRY_BACKOFF_SECONDS: ${ORCHESTRATION_RETRY_BACKOFF_SECONDS:-5}
       DAGSTER_HOME: /workspace/data/dagster
       QDRANT_URL: http://qdrant:6333
+      EMBEDDING_OPENAI_API_KEY: ${EMBEDDING_OPENAI_API_KEY:-}
+      EMBEDDING_OLLAMA_URL: ${EMBEDDING_OLLAMA_URL_DOCKER:-http://ollama:11434}
+      RAG_LLM_PROVIDER: ${RAG_LLM_PROVIDER:-}
+      RAG_LLM_MODEL: ${RAG_LLM_MODEL:-}
+      RAG_LLM_OPENAI_API_KEY: ${RAG_LLM_OPENAI_API_KEY:-}
+      RAG_LLM_OLLAMA_URL: ${RAG_LLM_OLLAMA_URL_DOCKER:-http://ollama:11434}
+      RAG_LLM_EXTERNAL_AUTHORIZED: ${RAG_LLM_EXTERNAL_AUTHORIZED:-false}
+      RAG_LLM_TIMEOUT_SECONDS: ${RAG_LLM_TIMEOUT_SECONDS:-30}
+      RAG_LLM_MAX_RETRIES: ${RAG_LLM_MAX_RETRIES:-2}
+      RAG_LLM_MAX_OUTPUT_TOKENS: ${RAG_LLM_MAX_OUTPUT_TOKENS:-2048}
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL_DOCKER:-http://minio:9000}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-data-platform}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-development-only}
@@ -357,8 +434,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      ollama:
+        condition: service_healthy
     networks:
       - internal
+      - provider_egress
 
   scheduler:
     build:
@@ -380,6 +460,14 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_VERSION: ${APP_VERSION:-0.1.0}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      METRICS_ENABLED: "true"
+      METRICS_HOST: "0.0.0.0"
+      SCHEDULER_METRICS_PORT: "9102"
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: data-platform-scheduler
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://otel-collector:4318
+      OTEL_TRACE_SAMPLE_RATIO: ${OTEL_TRACE_SAMPLE_RATIO:-0.1}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_DB: ${POSTGRES_DB:-data_platform}
@@ -401,3 +489,186 @@ services:
       - internal
     volumes:
       - dagster-data:/workspace/data/dagster
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    profiles: ["full"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --web.listen-address=0.0.0.0:9090
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./infrastructure/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/observability/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - alertmanager
+      - postgres-exporter
+      - redis-exporter
+      - node-exporter
+      - cadvisor
+    networks:
+      - internal
+    mem_limit: 512m
+    cpus: 1.0
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-development-only}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:${GRAFANA_PORT:-3002}/
+      GF_LOG_MODE: console
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3002}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    networks:
+      - frontend
+      - internal
+    mem_limit: 256m
+    cpus: 0.5
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    profiles: ["full"]
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infrastructure/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - loki
+      - tempo
+    networks:
+      - internal
+    mem_limit: 256m
+    cpus: 0.5
+
+  loki:
+    image: grafana/loki:3.3.2
+    profiles: ["full"]
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/config.yaml"]
+    volumes:
+      - ./infrastructure/observability/loki-config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    networks:
+      - internal
+    mem_limit: 512m
+    cpus: 0.5
+
+  tempo:
+    image: grafana/tempo:2.7.1
+    profiles: ["full"]
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/config.yaml"]
+    volumes:
+      - ./infrastructure/observability/tempo-config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+    networks:
+      - internal
+    mem_limit: 512m
+    cpus: 0.5
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    profiles: ["full"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --data.retention=120h
+      - --web.listen-address=0.0.0.0:9093
+    volumes:
+      - ./infrastructure/observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    networks:
+      - internal
+    mem_limit: 128m
+    cpus: 0.25
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-data_platform}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:-data_platform}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:-development-only}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    mem_limit: 128m
+    cpus: 0.25
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    profiles: ["full"]
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - internal
+    mem_limit: 64m
+    cpus: 0.25
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    profiles: ["full"]
+    restart: unless-stopped
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host/root
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+    networks:
+      - internal
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.25
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    profiles: ["full"]
+    restart: unless-stopped
+    command:
+      - --housekeeping_interval=30s
+      - --docker_only=true
+      - --store_container_labels=false
+      - --disable_metrics=percpu,cpuset,hugetlb,referenced_memory,resctrl,tcp,udp,process
+    volumes:
+      - /:/rootfs:ro,rslave
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    networks:
+      - internal
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5

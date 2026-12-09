@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import cast
@@ -41,6 +42,9 @@ class PublisherSession:
 
     async def __aexit__(self, *_: object) -> None:
         return None
+
+    def begin_nested(self) -> PublisherSession:
+        return self
 
     async def scalars(self, _statement: object) -> Rows:
         return Rows(next(self.scalars_results))
@@ -128,6 +132,13 @@ async def test_publisher_commits_event_triggered_run_before_broker_dispatch(
         "execute_pipeline_run_task",
         Task(),
     )
+
+    async def dispatch_in_test(
+        function: Callable[..., None], *, args: list[str], task_id: str
+    ) -> None:
+        function(args=args, task_id=task_id)
+
+    monkeypatch.setattr(outbox.asyncio, "to_thread", dispatch_in_test)
 
     result = await outbox.publish_pending_events()
 

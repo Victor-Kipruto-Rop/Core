@@ -1,0 +1,19 @@
+flowchart LR
+    api[FastAPI] -->|bounded metrics| prometheus[(Prometheus)]
+    worker[Celery worker and scheduler] -->|bounded metrics| prometheus
+    exporters[PostgreSQL, Redis, host, and container exporters] --> prometheus
+    api -->|OTLP logs and traces| collector[OpenTelemetry Collector]
+    worker -->|OTLP logs and traces| collector
+    collector -->|structured logs| loki[(Loki)]
+    collector -->|traces| tempo[(Tempo)]
+    prometheus --> alerts[Alertmanager]
+    grafana[Grafana] --> prometheus
+    grafana --> loki
+    grafana --> tempo
+
+    dashboard[Monitoring dashboard] -->|authorized API| monitoring[Monitoring API]
+    monitoring -->|workspace records| database[(PostgreSQL)]
+    monitoring -->|workspace-filtered logs| loki
+    monitoring -->|workspace-filtered traces| tempo
+    monitoring -->|platform-admin only| prometheus
+    monitoring -->|platform-admin only| alerts

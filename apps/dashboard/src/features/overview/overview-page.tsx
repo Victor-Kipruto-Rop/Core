@@ -31,7 +31,7 @@ function Metric({
     <Link className="metric-card" href={href}>
       <span className="metric-top">{label}</span>
       <strong className="metric-value">
-        {value == null ? "—" : value.toLocaleString()}
+        {value == null ? "Not available" : value.toLocaleString()}
       </strong>
       <span className="metric-footnote">
         {value == null ? "Restricted" : "Current workspace total"}
@@ -46,7 +46,7 @@ function UnavailableMetric({ label }: { label: string }) {
       aria-label={`${label}: not available in this phase`}
     >
       <span className="metric-top">{label}</span>
-      <strong className="metric-value">—</strong>
+      <strong className="metric-value">Not available</strong>
       <span className="metric-footnote">Not available in this phase</span>
     </div>
   );

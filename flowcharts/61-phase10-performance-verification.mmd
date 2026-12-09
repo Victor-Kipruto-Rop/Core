@@ -1,0 +1,13 @@
+flowchart LR
+    input[Deterministic synthetic records] --> sizes[10k, 100k, and 1m workloads]
+    sizes --> baseline[Uninstrumented processing]
+    sizes --> measured[Processing with Celery metrics]
+    baseline --> compare[Compare p95 latency and CPU time]
+    measured --> compare
+    sizes --> memory[Peak process RSS]
+    measured --> cardinality[Metric series and label audit]
+    compare --> gate{Latency and overhead thresholds}
+    memory --> gate
+    cardinality --> gate
+    gate -->|pass| evidence[Record measured evidence]
+    gate -->|fail| investigate[Investigate and repeat]

@@ -54,6 +54,7 @@ from ....storage.providers import (
     read_storage_object,
     resolve_storage_credentials,
     upload_multipart_part,
+    verify_storage_object,
 )
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/storage/connections", tags=["storage"])
@@ -281,6 +282,25 @@ async def update_storage_connection(
         prefix = values["base_prefix"]
         if isinstance(prefix, str) and (prefix.startswith("/") or ".." in prefix.split("/")):
             raise HTTPException(status_code=422, detail="Invalid storage base prefix")
+    location_fields = {"endpoint", "region", "bucket", "base_prefix"}
+    if any(field in values and values[field] != getattr(row, field) for field in location_fields):
+        referenced_object = await session.scalar(
+            select(StorageObject.id).where(
+                StorageObject.connection_id == connection_id,
+                StorageObject.deleted_at.is_(None),
+            )
+        )
+        referenced_version = await session.scalar(
+            select(DatasetVersion.id).where(
+                DatasetVersion.storage_connection_id == connection_id,
+                DatasetVersion.publication_status != "DELETED",
+            )
+        )
+        if referenced_object is not None or referenced_version is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage location cannot change while objects or versions reference it",
+            )
     if payload.name is not None:
         duplicate = await session.scalar(
             select(StorageConnection).where(
@@ -292,6 +312,8 @@ async def update_storage_connection(
         if duplicate is not None:
             raise HTTPException(status_code=409, detail="Storage connection name already exists")
     if payload.credential_id is not None:
+        if "credentials.use" not in context.permissions:
+            raise HTTPException(status_code=403, detail="Credential use permission required")
         credential = await session.scalar(
             select(Credential).where(
                 Credential.id == payload.credential_id,
@@ -480,6 +502,7 @@ class StorageObjectUpload(BaseModel):
     content_type: str = Field(default="application/octet-stream", max_length=255)
     content_base64: str = Field(min_length=1, max_length=7_000_000)
     idempotency_key: str = Field(min_length=1, max_length=255)
+    external_embedding_allowed: bool = False
 
 
 @storage_router.post("/uploads", status_code=201)
@@ -585,6 +608,7 @@ async def create_storage_upload(
         byte_size=written.byte_size,
         checksum_sha256=written.checksum_sha256,
         status="committed",
+        metadata_={"external_embedding_allowed": payload.external_embedding_allowed},
     )
     session.add(row)
     await session.flush()
@@ -601,7 +625,11 @@ async def create_storage_upload(
             outcome="success",
             request_id=context.correlation_id,
             change_summary=f"Uploaded {row.object_key}",
-            metadata_={"byte_size": row.byte_size, "storage_layer": row.storage_layer},
+            metadata_={
+                "byte_size": row.byte_size,
+                "storage_layer": row.storage_layer,
+                "external_embedding_allowed": payload.external_embedding_allowed,
+            },
             created_at=datetime.now(UTC),
         )
     )
@@ -1480,6 +1508,119 @@ async def activate_retention_policy(
     }
 
 
+@storage_router.post("/retention-policies/{policy_id}/execute")
+async def execute_retention_policy(
+    policy_id: UUID,
+    dry_run: bool = True,
+    context: WorkspaceContext = Depends(require_workspace_permission("storage.connections.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    policy = await session.scalar(
+        select(StorageRetentionPolicy).where(
+            StorageRetentionPolicy.id == policy_id,
+            StorageRetentionPolicy.workspace_id == context.workspace.id,
+        )
+    )
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Retention policy not found")
+    if policy.status != "active":
+        raise HTTPException(status_code=409, detail="Retention policy is not active")
+
+    cutoff = datetime.now(UTC) - timedelta(days=policy.retention_days)
+    rows = list(
+        (
+            await session.execute(
+                select(StorageObject)
+                .where(
+                    StorageObject.workspace_id == context.workspace.id,
+                    StorageObject.storage_layer == policy.storage_layer,
+                    StorageObject.deleted_at.is_(None),
+                    StorageObject.created_at < cutoff,
+                )
+                .order_by(StorageObject.created_at)
+            )
+        ).scalars()
+    )
+    eligible: list[dict[str, object]] = []
+    retained: list[dict[str, object]] = []
+    for row in rows:
+        hold = await session.scalar(
+            select(StorageLegalHold.id).where(
+                StorageLegalHold.workspace_id == context.workspace.id,
+                StorageLegalHold.object_id == row.id,
+                StorageLegalHold.status == "active",
+            )
+        )
+        if hold is not None:
+            retained.append({"object_id": str(row.id), "reason": "active_legal_hold"})
+            continue
+        if row.dataset_id is not None or row.dataset_version_id is not None:
+            retained.append({"object_id": str(row.id), "reason": "dataset_reference"})
+            continue
+        eligible.append({"object_id": str(row.id), "object_key": row.object_key})
+
+    deleted = 0
+    if not dry_run:
+        for item in eligible:
+            row = await session.scalar(
+                select(StorageObject).where(
+                    StorageObject.id == UUID(str(item["object_id"])),
+                    StorageObject.workspace_id == context.workspace.id,
+                    StorageObject.deleted_at.is_(None),
+                )
+            )
+            if row is None:
+                continue
+            connection = await _connection(session, context.workspace.id, row.connection_id)
+            if not connection.write_enabled:
+                retained.append({"object_id": str(row.id), "reason": "provider_not_writable"})
+                continue
+            try:
+                credential = await resolve_credential(
+                    session,
+                    context.workspace.id,
+                    connection.credential_id,
+                )
+                provider_settings = resolve_storage_credentials(
+                    provider=cast(ProviderKey, connection.provider),
+                    endpoint=connection.endpoint,
+                    region=connection.region,
+                    bucket=connection.bucket,
+                    credential=credential,
+                )
+                await delete_storage_object(provider_settings, row.object_key)
+            except (
+                HTTPException,
+                StorageConfigurationError,
+                StorageConnectionError,
+                ConnectorError,
+            ) as exc:
+                retained.append(
+                    {
+                        "object_id": str(row.id),
+                        "reason": "provider_delete_failed",
+                        "detail": str(exc),
+                    }
+                )
+                continue
+            row.deleted_at = datetime.now(UTC)
+            row.status = "deleted"
+            deleted += 1
+        await session.commit()
+
+    return {
+        "data": {
+            "policy_id": str(policy.id),
+            "dry_run": dry_run,
+            "cutoff": cutoff.isoformat(),
+            "eligible_count": len(eligible),
+            "deleted_count": deleted,
+            "retained": retained,
+        },
+        "meta": {"request_id": context.correlation_id},
+    }
+
+
 @storage_router.post("/reconciliation-runs", status_code=201)
 async def create_reconciliation_run(
     context: WorkspaceContext = Depends(require_workspace_permission("storage.connections.manage")),
@@ -1512,6 +1653,40 @@ async def create_reconciliation_run(
                 {
                     "object_id": str(obj.id),
                     "issue": "metadata_integrity",
+                }
+            )
+            continue
+        try:
+            connection = await _connection(session, context.workspace.id, obj.connection_id)
+            credential = await resolve_credential(
+                session,
+                context.workspace.id,
+                connection.credential_id,
+            )
+            provider_settings = resolve_storage_credentials(
+                provider=cast(ProviderKey, connection.provider),
+                endpoint=connection.endpoint,
+                region=connection.region,
+                bucket=connection.bucket,
+                credential=credential,
+            )
+            await verify_storage_object(
+                provider_settings,
+                obj.object_key,
+                obj.byte_size,
+                obj.checksum_sha256,
+            )
+        except (
+            HTTPException,
+            StorageConfigurationError,
+            StorageConnectionError,
+            ConnectorError,
+        ) as exc:
+            discrepancies.append(
+                {
+                    "object_id": str(obj.id),
+                    "issue": "provider_verification_failed",
+                    "detail": str(exc),
                 }
             )
     row.details = discrepancies

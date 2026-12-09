@@ -35,7 +35,7 @@
       </span>
       <span class="core-notice-copy">
         <strong>${notificationTitle}</strong>
-        <span>${kcSanitize(providerMessage.summary)?no_esc}</span>
+        <span<#if notificationType = "error"> id="kc-auth-notice-message"</#if>>${kcSanitize(providerMessage.summary)?no_esc}</span>
       </span>
       <button aria-label="${msg("authNoticeDismiss")}" class="core-notice-dismiss" data-dismiss-notice type="button">×</button>
     </div>

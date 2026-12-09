@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = f"{BRAND.name} API"
-    app_description: str = f"API for {BRAND.name} — {BRAND.descriptor}."
+    app_description: str = f"API for {BRAND.name}: {BRAND.descriptor}."
     app_version: str = "0.1.0"
     app_env: str = Field(
         default="development",
@@ -59,10 +59,32 @@ class Settings(BaseSettings):
     connector_allowed_hosts: Annotated[list[str], NoDecode] = []
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: SecretStr | None = None
+    embedding_openai_api_key: SecretStr | None = None
+    embedding_ollama_url: str = "http://localhost:11434"
+    rag_llm_provider: Literal["openai", "ollama"] | None = None
+    rag_llm_model: str | None = Field(default=None, min_length=1, max_length=255)
+    rag_llm_openai_api_key: SecretStr | None = None
+    rag_llm_ollama_url: str = "http://localhost:11434"
+    rag_llm_external_authorized: bool = False
+    rag_llm_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    rag_llm_max_retries: int = Field(default=2, ge=0, le=5)
+    rag_llm_max_output_tokens: int = Field(default=2048, ge=1, le=32768)
 
     otel_enabled: bool = False
     otel_service_name: str = "data-platform-api"
     otel_exporter_otlp_endpoint: str | None = None
+    otel_exporter_otlp_logs_endpoint: str | None = None
+    otel_trace_sample_ratio: float = Field(default=0.1, ge=0, le=1)
+    metrics_enabled: bool = False
+    metrics_host: str = "127.0.0.1"
+    metrics_port: int = Field(default=9100, ge=1, le=65535)
+    worker_metrics_port: int = Field(default=9101, ge=1, le=65535)
+    scheduler_metrics_port: int = Field(default=9102, ge=1, le=65535)
+    prometheus_url: str | None = None
+    loki_url: str | None = None
+    tempo_url: str | None = None
+    alertmanager_url: str | None = None
+    platform_admin_subjects: Annotated[list[str], NoDecode] = []
     admin_api_enabled: bool = False
     oidc_issuer: str | None = None
     oidc_server_issuer: str | None = None
@@ -78,6 +100,9 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_from: str = "no-reply@data-platform.local"
     smtp_use_tls: bool = False
+    notification_webhook_allowed_hosts: Annotated[list[str], NoDecode] = []
+    notification_delivery_max_attempts: int = Field(default=5, ge=1, le=20)
+    notification_delivery_lock_seconds: int = Field(default=120, ge=30, le=900)
     credential_encryption_key: SecretStr | None = None
     credential_encryption_provider: str = Field(
         default="fernet",
@@ -91,6 +116,14 @@ class Settings(BaseSettings):
     orchestration_task_timeout_seconds: int = Field(default=300, ge=1, le=86400)
     orchestration_max_attempts: int = Field(default=3, ge=1, le=10)
     orchestration_retry_backoff_seconds: int = Field(default=5, ge=0, le=3600)
+    orchestration_execution_mode: Literal["single_host", "distributed"] = "single_host"
+    dagster_s3_bucket: str | None = None
+    dagster_postgres_db: str = Field(
+        default="data_platform_dagster", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$"
+    )
+    dagster_postgres_sslmode: Literal[
+        "disable", "prefer", "require", "verify-ca", "verify-full"
+    ] = "prefer"
 
     @field_validator("api_cors_origins", mode="before")
     @classmethod
@@ -106,8 +139,81 @@ class Settings(BaseSettings):
             return [host.strip().lower() for host in value.split(",") if host.strip()]
         return value
 
+    @field_validator("platform_admin_subjects", mode="before")
+    @classmethod
+    def parse_platform_admin_subjects(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [subject.strip() for subject in value.split(",") if subject.strip()]
+        return value
+
+    @field_validator("rag_llm_provider", "rag_llm_model", mode="before")
+    @classmethod
+    def parse_optional_rag_value(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("rag_llm_ollama_url")
+    @classmethod
+    def validate_rag_ollama_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(
+                "RAG_LLM_OLLAMA_URL must be absolute HTTP(S) without embedded credentials"
+            )
+        return value.rstrip("/")
+
+    @field_validator("notification_webhook_allowed_hosts", mode="before")
+    @classmethod
+    def parse_notification_webhook_allowed_hosts(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [host.strip().lower() for host in value.split(",") if host.strip()]
+        return value
+
+    @field_validator(
+        "otel_exporter_otlp_endpoint",
+        "otel_exporter_otlp_logs_endpoint",
+        "prometheus_url",
+        "loki_url",
+        "tempo_url",
+        "alertmanager_url",
+    )
+    @classmethod
+    def validate_monitoring_endpoint(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Monitoring endpoints must be absolute HTTP(S) URLs")
+        if parsed.username or parsed.password:
+            raise ValueError("Monitoring endpoints must not embed credentials in URLs")
+        return value.rstrip("/")
+
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
+        if self.orchestration_execution_mode == "distributed":
+            core_database_name = (
+                urlsplit(self.database_url).path.lstrip("/")
+                if self.database_url
+                else self.postgres_db
+            )
+            if self.dagster_postgres_db == core_database_name:
+                raise ValueError("DAGSTER_POSTGRES_DB must differ from the Core database")
+            if self.app_env == "production" and self.dagster_postgres_sslmode not in {
+                "require",
+                "verify-ca",
+                "verify-full",
+            }:
+                raise ValueError("Distributed production requires Dagster PostgreSQL TLS")
+            if self.raw_storage_backend != "s3":
+                raise ValueError("Distributed orchestration requires RAW_STORAGE_BACKEND=s3")
+            if not self.dagster_s3_bucket or "/" in self.dagster_s3_bucket:
+                raise ValueError("Distributed orchestration requires DAGSTER_S3_BUCKET")
         if self.app_env == "production":
             if self.app_debug:
                 raise ValueError("APP_DEBUG must be false in production")

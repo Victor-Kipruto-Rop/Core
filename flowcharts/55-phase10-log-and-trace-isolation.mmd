@@ -1,0 +1,15 @@
+flowchart LR
+    request[API request] --> correlation[Validated correlation ID]
+    request --> trace[OpenTelemetry span with workspace context]
+    request --> log[Redacted structured log]
+    worker[Background task] --> trace
+    worker --> log
+    trace --> collector[OpenTelemetry Collector]
+    log --> collector
+    collector --> tempo[(Tempo)]
+    collector --> loki[(Loki)]
+
+    member[Workspace member] -->|monitoring.read| api[Monitoring API]
+    api -->|workspace metadata filter| loki
+    api -->|workspace trace search| tempo
+    other[Different workspace] -.->|no matching records returned| api

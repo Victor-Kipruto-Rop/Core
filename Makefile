@@ -1,6 +1,6 @@
 DAGSTER_HOME ?= $(HOME)/.local/share/core/dagster
 
-.PHONY: help bootstrap install dev up down restart ps logs health lint format typecheck test test-unit test-integration build check clean reset db-migrate db-upgrade db-downgrade db-current db-history db-check db-seed permissions-seed worker scheduler test-auth test-authorization test-tenancy test-security test-e2e brand-check
+.PHONY: help bootstrap install dev up down restart ps logs health lint format typecheck test test-unit test-integration build check clean reset db-migrate db-upgrade db-downgrade db-current db-history db-check db-seed permissions-seed worker scheduler test-auth test-authorization test-tenancy test-security test-e2e brand-check observability
 
 help:
 	@echo "Available targets:"
@@ -8,6 +8,7 @@ help:
 	@echo "  make install          Install Python and pnpm dependencies"
 	@echo "  make dev              Start infrastructure and application development services"
 	@echo "  make up               Start infrastructure with Docker Compose"
+	@echo "  make observability    Start the full stack, including monitoring services"
 	@echo "  make down             Stop containers without removing volumes"
 	@echo "  make restart          Restart the Docker Compose stack"
 	@echo "  make ps               Show container status"
@@ -41,6 +42,9 @@ dev:
 
 up:
 	docker compose --profile infrastructure up -d
+
+observability:
+	docker compose --profile full up -d
 
 down:
 	docker compose --profile infrastructure --profile full down
@@ -83,7 +87,7 @@ test-integration:
 build:
 	pnpm build
 	docker compose config
-	docker compose --profile full build api dashboard
+	docker compose --profile full build api dashboard keycloak
 
 check: lint format typecheck test
 

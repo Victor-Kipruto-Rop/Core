@@ -27,4 +27,3 @@ See [ADR-018](../architecture/decisions/ADR-018-isolated-dashboard-demonstration
 | Playwright demo browser suite | 5 passed in Chromium, including wizard persistence and workspace isolation, search/theme, desktop/mobile screenshots without page errors or horizontal overflow, simulated failure across alerts/logs, and every navigation route. The route sweep required a 180-second test limit for development-server compilation and finished in about 1.5 minutes. |
 
 Screenshots: [dark desktop](../frontend/screenshots/demo-dark-desktop.png), [light desktop](../frontend/screenshots/demo-light-desktop.png), and [light mobile](../frontend/screenshots/demo-light-mobile.png). These were captured by Playwright after the activity chart rendered.
-

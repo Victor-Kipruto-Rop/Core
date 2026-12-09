@@ -9,6 +9,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from dagster import JobDefinition, build_reconstructable_job, multiprocess_executor
+from dagster_celery import celery_executor
 from platform_shared import get_settings
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -42,20 +43,33 @@ from .dagster_adapter import (
     get_persisted_dagster_status,
     request_dagster_run_cancellation,
 )
+from .shared_io import core_s3_json_io_manager
 
 
 def _reconstruct_dagster_job(run_id: str) -> JobDefinition:
     parsed_run_id = UUID(run_id)
     definition = asyncio.run(_load_pipeline_definition(parsed_run_id))
     settings = get_settings()
-    executor_def = multiprocess_executor.configured(
-        {"max_concurrent": settings.orchestration_max_parallel_tasks}
-    )
+    if settings.orchestration_execution_mode == "distributed":
+        executor_def = celery_executor.configured(
+            {
+                "broker": settings.resolved_redis_url,
+                "backend": settings.resolved_redis_url,
+                "retries": {"disabled": {}},
+            }
+        )
+        resource_defs = {"io_manager": core_s3_json_io_manager}
+    else:
+        executor_def = multiprocess_executor.configured(
+            {"max_concurrent": settings.orchestration_max_parallel_tasks}
+        )
+        resource_defs = None
     return build_dagster_job(
         definition,
         _create_task_handler(parsed_run_id),
         job_name=f"pipeline_{parsed_run_id.hex}",
         executor_def=executor_def,
+        resource_defs=resource_defs,
     )
 
 
@@ -122,8 +136,25 @@ async def execute_pipeline_run(run_id: UUID, worker_id: str | None = None) -> No
             run.status = "failed"
             run.error_code = "PIPELINE_VERSION_UNAVAILABLE"
             run.error_summary = "The selected pipeline version is unavailable."
-            run.completed_at = datetime.now(UTC)
+            completed_at = datetime.now(UTC)
+            run.completed_at = completed_at
             await _finalize_dead_letter_retry(session, run)
+            session.add(
+                OutboxEvent(
+                    workspace_id=run.workspace_id,
+                    event_type="pipeline.run_failed",
+                    aggregate_type="pipeline_run",
+                    aggregate_id=run.id,
+                    payload={
+                        "run_id": str(run.id),
+                        "pipeline_id": str(run.pipeline_id),
+                        "error_code": run.error_code,
+                    },
+                    status="pending",
+                    attempt_count=0,
+                    available_at=completed_at,
+                )
+            )
             await session.commit()
             return
         definition = version.definition
@@ -322,6 +353,22 @@ async def execute_pipeline_run(run_id: UUID, worker_id: str | None = None) -> No
                         metadata_={"dagster_status": dagster_outputs.get("_dagster_run_status")},
                     )
                 )
+            session.add(
+                OutboxEvent(
+                    workspace_id=run.workspace_id,
+                    event_type="pipeline.run_cancelled" if cancelled else "pipeline.run_succeeded",
+                    aggregate_type="pipeline_run",
+                    aggregate_id=run.id,
+                    payload={
+                        "run_id": str(run.id),
+                        "pipeline_id": str(run.pipeline_id),
+                        "duration_ms": run.duration_ms,
+                    },
+                    status="pending",
+                    attempt_count=0,
+                    available_at=completed_at,
+                )
+            )
             await _finalize_dead_letter_retry(session, run)
             await session.commit()
             await _persist_run_metrics(session, run)

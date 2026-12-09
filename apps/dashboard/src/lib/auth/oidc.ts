@@ -1,20 +1,30 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { storeOidcTransaction } from "./session-store";
 
 export const OIDC_COOKIE_NAMES = {
-  accessToken: "dp_access",
-  refreshToken: "dp_refresh",
+  session: "dp_session",
 } as const;
 
 export const LEGACY_OIDC_COOKIE_NAMES = {
+  accessToken: "dp_access",
+  refreshToken: "dp_refresh",
   state: "dp_oidc_state",
   verifier: "dp_oidc_verifier",
   nonce: "dp_oidc_nonce",
   returnTo: "dp_oidc_return",
 } as const;
 
-export const OIDC_TRANSACTION_COOKIE_PREFIX = "dp_oidc_tx_";
 export const OIDC_CALLBACK_PATH = "/api/auth/callback";
+
+export function secureAuthCookie(origin: string): boolean {
+  const url = new URL(origin);
+  return !(
+    url.protocol === "http:" &&
+    process.env.NEXT_PUBLIC_APP_ENV === "development" &&
+    ["localhost", "127.0.0.1", "::1"].includes(url.hostname)
+  );
+}
 
 export type OidcTransaction = {
   state: string;
@@ -22,12 +32,6 @@ export type OidcTransaction = {
   nonce: string;
   returnTo: string;
 };
-
-export function oidcTransactionCookieName(state: string): string | null {
-  return /^[A-Za-z0-9_-]{32}$/.test(state)
-    ? `${OIDC_TRANSACTION_COOKIE_PREFIX}${state}`
-    : null;
-}
 
 export function getKeycloakIssuer(): string | null {
   const configuredIssuer = process.env.NEXT_PUBLIC_KEYCLOAK_ISSUER;
@@ -128,10 +132,10 @@ export function safeReturnTo(value: string | null | undefined, origin: string) {
     : "/";
 }
 
-export function createOidcAuthorizationRedirect(
+export async function createOidcAuthorizationRedirect(
   request: NextRequest,
   endpoint: "auth" | "registrations",
-) {
+): Promise<NextResponse> {
   const issuer = getKeycloakIssuer();
   const appOrigin = getPublicAppOrigin(request);
   if (!issuer || !appOrigin) {
@@ -172,32 +176,18 @@ export function createOidcAuthorizationRedirect(
   const response = NextResponse.redirect(
     `${issuer}/protocol/openid-connect/${endpoint}?${authorizationParameters}`,
   );
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
-    maxAge: 600,
-    path: OIDC_CALLBACK_PATH,
-  };
-  const cookieName = oidcTransactionCookieName(state);
-  if (!cookieName) {
-    console.error(
-      "OIDC authorization could not start: generated state is invalid",
-    );
-    return NextResponse.redirect(
-      new URL("/auth/error?reason=configuration_error", request.url),
-    );
-  }
-
-  response.cookies.set(
-    cookieName,
-    JSON.stringify({
+  try {
+    await storeOidcTransaction(state, {
       state,
       verifier,
       nonce,
       returnTo,
-    } satisfies OidcTransaction),
-    cookieOptions,
-  );
+    });
+  } catch {
+    console.error("OIDC authorization could not store its Redis transaction.");
+    return NextResponse.redirect(
+      new URL("/auth/error?reason=service_unavailable", appOrigin),
+    );
+  }
   return response;
 }

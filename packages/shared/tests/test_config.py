@@ -9,7 +9,7 @@ def test_development_defaults_are_safe(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(app_env="development", _env_file=None)
     assert settings.app_env == "development"
     assert settings.app_name == "Core API"
-    assert settings.app_description == "API for Core — The Unified Data Platform."
+    assert settings.app_description == "API for Core: The Unified Data Platform."
     assert settings.api_port == 8000
     assert settings.dashboard_public_url == "http://localhost:3001"
     assert settings.smtp_host == "mailpit"
@@ -21,6 +21,47 @@ def test_database_pool_size_can_disable_pooling_for_async_worker_threads() -> No
     settings = Settings(database_pool_size=0, _env_file=None)
 
     assert settings.database_pool_size == 0
+
+
+def test_rag_provider_defaults_are_disabled_and_empty_compose_values_are_unset() -> None:
+    settings = Settings(rag_llm_provider="", rag_llm_model="", _env_file=None)
+
+    assert settings.rag_llm_provider is None
+    assert settings.rag_llm_model is None
+    assert settings.rag_llm_external_authorized is False
+    assert settings.rag_llm_openai_api_key is None
+
+
+def test_rag_ollama_endpoint_rejects_embedded_credentials() -> None:
+    with pytest.raises(ValidationError, match="embedded credentials"):
+        Settings(rag_llm_ollama_url="http://user:password@ollama:11434", _env_file=None)
+
+
+def test_distributed_execution_requires_shared_s3_output_storage() -> None:
+    with pytest.raises(ValidationError, match="RAW_STORAGE_BACKEND=s3"):
+        Settings(orchestration_execution_mode="distributed", _env_file=None)
+    with pytest.raises(ValidationError, match="DAGSTER_S3_BUCKET"):
+        Settings(
+            orchestration_execution_mode="distributed",
+            raw_storage_backend="s3",
+            _env_file=None,
+        )
+    settings = Settings(
+        orchestration_execution_mode="distributed",
+        raw_storage_backend="s3",
+        dagster_s3_bucket="private-step-outputs",
+        _env_file=None,
+    )
+    assert settings.orchestration_execution_mode == "distributed"
+
+    with pytest.raises(ValidationError, match="must differ"):
+        Settings(
+            orchestration_execution_mode="distributed",
+            raw_storage_backend="s3",
+            dagster_s3_bucket="private-step-outputs",
+            dagster_postgres_db="data_platform",
+            _env_file=None,
+        )
 
 
 def test_comma_separated_cors_origins_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,6 +129,26 @@ def test_production_accepts_secure_endpoint_configuration() -> None:
     settings = Settings(**valid_production_settings(), _env_file=None)
     assert settings.credential_encryption_provider == "aws_kms"
     assert settings.smtp_use_tls is True
+
+
+def test_distributed_production_requires_dagster_database_tls() -> None:
+    values = valid_production_settings(
+        orchestration_execution_mode="distributed",
+        raw_storage_backend="s3",
+        dagster_s3_bucket="private-step-outputs",
+    )
+    with pytest.raises(ValidationError, match="Dagster PostgreSQL TLS"):
+        Settings(**values, _env_file=None)
+    settings = Settings(
+        **valid_production_settings(
+            orchestration_execution_mode="distributed",
+            raw_storage_backend="s3",
+            dagster_s3_bucket="private-step-outputs",
+            dagster_postgres_sslmode="verify-full",
+        ),
+        _env_file=None,
+    )
+    assert settings.dagster_postgres_sslmode == "verify-full"
 
 
 def test_production_requires_https_for_all_service_endpoints() -> None:

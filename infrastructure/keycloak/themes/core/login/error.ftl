@@ -14,7 +14,22 @@
                 primaryLabel=msg("authRestartAction")
                 primaryHref=restartHref
                 icon="cookie"
-                guidance=msg("authRestartCookieGuidance") />
+                guidance=msg("authRestartCookieGuidance")
+                secondaryLabel=msg("authRecoveryAction")
+                secondaryHref=url.loginResetCredentialsUrl />
+        <#elseif summary?contains("action expired")
+            || summary?contains("invalid action token")
+            || summary?contains("invalid code")
+            || summary?contains("invalid token")>
+            <@authError.page
+                heading=msg("authRecoveryInvalidHeading")
+                description=msg("authRecoveryInvalidDescription")
+                primaryLabel=msg("authErrorAction")
+                primaryHref=restartHref
+                icon="clock"
+                guidance=msg("authRecoveryInvalidGuidance")
+                secondaryLabel=msg("authRecoveryAction")
+                secondaryHref=url.loginResetCredentialsUrl />
         <#else>
             <@authError.page
                 heading=msg("authErrorHeading")
@@ -22,7 +37,9 @@
                 primaryLabel=msg("authErrorAction")
                 primaryHref=restartHref
                 icon="alert"
-                guidance=msg("authErrorGuidance") />
+                guidance=msg("authErrorGuidance")
+                secondaryLabel=msg("authRecoveryAction")
+                secondaryHref=url.loginResetCredentialsUrl />
         </#if>
     </#if>
 </@layout.registrationLayout>

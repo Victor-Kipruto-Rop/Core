@@ -20,8 +20,13 @@
                 <input name="totpSecret" type="hidden" value="${totp.totpSecret}">
             </#if>
             <#if mode??><input name="mode" type="hidden" value="${mode}"></#if>
-            <@field.input name="totp" label="Authenticator code" autofocus=true autocomplete="one-time-code" required=true />
-            <@field.input name="userLabel" label="Device name" autocomplete="off" />
+            <#assign totpError=kcSanitize(messagesPerField.getFirstError('totp'))?no_esc>
+            <@field.group name="totp" label="Authenticator code" error=totpError required=true>
+                <span class="${properties.kcInputClass!} <#if totpError?has_content>${properties.kcError!}</#if>">
+                    <input id="totp" name="totp" type="text" autofocus autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]*" placeholder="Enter authenticator code" required aria-invalid="<#if totpError?has_content>true<#else>false</#if>" <#if totpError?has_content>aria-describedby="input-error-totp"</#if>>
+                </span>
+            </@field.group>
+            <@field.input name="userLabel" label="Device name" error=kcSanitize(messagesPerField.getFirstError('userLabel'))?no_esc autocomplete="off" />
             <div class="${properties.kcFormGroupClass!} ${properties.kcFormActionsClass!}">
                 <button class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!}" type="submit">
                     Complete setup

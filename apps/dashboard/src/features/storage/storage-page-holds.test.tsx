@@ -9,7 +9,26 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mockApi = vi.hoisted(() => ({
-  storageConnections: vi.fn().mockResolvedValue([]),
+  storageConnections: vi.fn().mockResolvedValue([
+    {
+      id: "connection-id",
+      workspace_id: "workspace-id",
+      name: "Test bucket",
+      provider: "minio",
+      endpoint: "http://minio:9000",
+      region: "us-east-1",
+      bucket: "test-bucket",
+      base_prefix: "",
+      credential_id: null,
+      status: "configured",
+      health_status: "healthy",
+      last_tested_at: "2026-12-08T00:00:00Z",
+      read_enabled: true,
+      write_enabled: true,
+      is_default: true,
+      configuration_version: 1,
+    },
+  ]),
   storageOverview: vi.fn().mockResolvedValue({
     used_bytes: 12,
     reserved_bytes: 0,
@@ -44,6 +63,12 @@ const mockApi = vi.hoisted(() => ({
     release_reason: null,
     released_at: null,
   }),
+  uploadStorageObject: vi.fn().mockResolvedValue({
+    id: "uploaded-object-id",
+    object_key: "workspaces/workspace-id/documents/sample.txt",
+    checksum_sha256: "b".repeat(64),
+    byte_size: 7,
+  }),
 }));
 
 vi.mock("@/lib/api/client", () => ({ api: mockApi }));
@@ -52,7 +77,11 @@ vi.mock("../workspaces/hooks", () => ({
     workspace: { id: "workspace-id", name: "Workspace", slug: "workspace" },
     workspaceQuery: { isPending: false, isError: false },
     accessQuery: { isPending: false, isError: false },
-    permissions: new Set(["storage.connections.read", "storage.holds.manage"]),
+    permissions: new Set([
+      "storage.connections.read",
+      "storage.connections.manage",
+      "storage.holds.manage",
+    ]),
   }),
 }));
 
@@ -61,6 +90,7 @@ import { StoragePage } from "./storage-page";
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("storage holds", () => {
@@ -93,6 +123,112 @@ describe("storage holds", () => {
           "Preserve for review",
         ),
       { timeout: 10_000 },
+    );
+  }, 15_000);
+});
+
+describe("storage file uploads", () => {
+  it("offers a route to add a connection when none are writable", async () => {
+    mockApi.storageConnections.mockResolvedValueOnce([]);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StoragePage workspaceSlug="workspace" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Upload a file" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add connection" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "Add storage connection" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the upload form from the page header", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StoragePage workspaceSlug="workspace" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Upload a file" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "Upload a file" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Storage connection" }),
+    ).toHaveDisplayValue("Choose a connection");
+    expect(screen.getByLabelText("File")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Upload a file" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("uploads a selected file and closes the dialog after success", async () => {
+    vi.stubGlobal("crypto", {
+      randomUUID: () => "storage-upload-test-id",
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StoragePage workspaceSlug="workspace" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Upload a file" }),
+    );
+    const connectionSelect = await screen.findByRole("combobox", {
+      name: "Storage connection",
+    });
+    fireEvent.change(connectionSelect, { target: { value: "connection-id" } });
+    const fileInput = screen.getByLabelText("File") as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(["example"], "sample.txt", { type: "text/plain" })],
+      },
+    });
+    const uploadButton = screen.getByRole("button", { name: "Upload file" });
+    expect(connectionSelect).toHaveValue("connection-id");
+    expect(fileInput.files?.[0]?.name).toBe("sample.txt");
+    expect(uploadButton).toBeEnabled();
+    const uploadForm = uploadButton.closest("form");
+    expect(uploadForm).not.toBeNull();
+    if (uploadForm) fireEvent.submit(uploadForm);
+
+    await waitFor(() =>
+      expect(mockApi.uploadStorageObject).toHaveBeenCalledWith(
+        "workspace-id",
+        expect.objectContaining({
+          connection_id: "connection-id",
+          layer: "documents",
+          filename: "sample.txt",
+          content_type: "text/plain",
+          content_base64: "ZXhhbXBsZQ==",
+          idempotency_key: expect.any(String),
+        }),
+        expect.any(AbortSignal),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Upload a file" }),
+      ).not.toBeInTheDocument(),
     );
   }, 15_000);
 });

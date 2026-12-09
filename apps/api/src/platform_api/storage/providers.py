@@ -376,6 +376,50 @@ async def delete_storage_object(settings: StorageSettings, key: str) -> None:
     await loop.run_in_executor(_executor, _delete_object_sync, settings, key)
 
 
+def _verify_object_sync(
+    settings: StorageSettings,
+    key: str,
+    expected_size: int,
+    expected_sha256: str,
+) -> None:
+    client = _object_client(settings)
+    try:
+        head = client.head_object(Bucket=settings.bucket, Key=key)
+        metadata = head.get("Metadata")
+        stored_sha256 = (
+            cast(Mapping[str, object], metadata).get("sha256")
+            if isinstance(metadata, Mapping)
+            else None
+        )
+        if head.get("ContentLength") != expected_size or stored_sha256 != expected_sha256:
+            raise StorageConnectionError("Stored object failed integrity verification")
+    except (BotoCoreError, ClientError) as exc:
+        raise StorageConnectionError("The stored object could not be verified") from exc
+    finally:
+        client.close()
+
+
+async def verify_storage_object(
+    settings: StorageSettings,
+    key: str,
+    expected_size: int,
+    expected_sha256: str,
+) -> None:
+    if not key.startswith("workspaces/") or ".." in key.split("/"):
+        raise StorageConfigurationError("Object key must be workspace-scoped")
+    if expected_size < 0 or len(expected_sha256) != 64:
+        raise StorageConfigurationError("Invalid object integrity metadata")
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(
+        _executor,
+        _verify_object_sync,
+        settings,
+        key,
+        expected_size,
+        expected_sha256,
+    )
+
+
 def _download_url_sync(
     settings: StorageSettings,
     key: str,

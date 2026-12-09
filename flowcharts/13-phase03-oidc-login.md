@@ -9,7 +9,15 @@ flowchart LR
   Form -->|expired or restart unavailable| Recovery[Core auth recovery page]
   Recovery --> Login
   Form --> Password[Keycloak password]
-  Password --> MFA{Configured second factor?}
+  Form -->|too many failures| Restriction[Temporary brute-force restriction]
+  Restriction -->|wait and retry| Form
+  Password --> Enabled{Account enabled?}
+  Enabled -->|no| Disabled[Account unavailable]
+  Disabled --> Recovery
+  Enabled -->|yes| Required{Required actions pending?}
+  Required -->|yes| Actions[Verification or MFA required actions]
+  Actions --> Required
+  Required -->|no| MFA{Configured second factor?}
   MFA -->|none| Callback
   MFA -->|OTP| OTP[Authenticator code]
   MFA -->|recovery| Codes[Single-use recovery code]
@@ -18,9 +26,14 @@ flowchart LR
   Form --> Broker[Enabled Google or GitHub broker - external callback pending]
   Broker --> Callback
   Callback[Next.js callback]
-  Callback --> Token[Exchange authorization code]
-  Callback -->|state-keyed transaction cookie| State[Validate state and nonce]
+  Callback -->|single-use Redis transaction| State[Validate state and nonce]
   State -->|expired or unavailable| Recovery
-  Token --> Session[HTTP-only secure session cookies]
-  Session --> API[FastAPI protected APIs]
+  Callback --> Token[Exchange authorization code]
+  Token --> Claims[Validate signature, issuer, audience, expiry and nonce]
+  Claims --> Provision[FastAPI identity and workspace provisioning]
+  Provision --> DB[(PostgreSQL user, membership and permission context)]
+  Provision -->|provisioning failure| Recovery
+  Provision --> Session[Create Redis-backed server session]
+  Session --> Cookie[Opaque HttpOnly Secure session cookie]
+  Cookie --> API[Next.js BFF to FastAPI protected APIs]
 ```

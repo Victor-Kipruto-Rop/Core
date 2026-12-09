@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
+from opentelemetry import trace
+from platform_shared.logging import request_workspace_id
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -117,6 +119,10 @@ def require_workspace_permission(permission_key: str) -> Callable[..., object]:
     ) -> WorkspaceContext:
         if permission_key not in context.permissions:
             raise HTTPException(status_code=403, detail="Workspace permission required")
+        request_workspace_id.set(str(context.workspace.id))
+        span = trace.get_current_span()
+        if span.is_recording():
+            span.set_attribute("workspace_id", str(context.workspace.id))
         return context
 
     return dependency

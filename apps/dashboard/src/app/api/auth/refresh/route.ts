@@ -1,89 +1,119 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getKeycloakIssuer, OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
+import {
+  getPublicAppOrigin,
+  OIDC_COOKIE_NAMES,
+  secureAuthCookie,
+} from "@/lib/auth/oidc";
+import {
+  deleteAuthSession,
+  readAuthSession,
+  updateAuthSession,
+} from "@/lib/auth/session-store";
+import type { AuthSession } from "@/lib/auth/session-store";
+import { refreshOidcSession } from "@/lib/auth/token-refresh";
+
+function sessionCookie(
+  response: NextResponse,
+  sessionId: string,
+  request: NextRequest,
+): NextResponse {
+  response.cookies.set(OIDC_COOKIE_NAMES.session, sessionId, {
+    httpOnly: true,
+    secure: secureAuthCookie(
+      getPublicAppOrigin(request) ?? request.nextUrl.origin,
+    ),
+    sameSite: "lax",
+    maxAge: 1800,
+    path: "/",
+  });
+  return response;
+}
+
+function expiredResponse(request: NextRequest): NextResponse {
+  const response = NextResponse.json(
+    { error: "AUTHENTICATION_EXPIRED" },
+    { status: 401, headers: { "Cache-Control": "no-store" } },
+  );
+  response.cookies.set(OIDC_COOKIE_NAMES.session, "", {
+    httpOnly: true,
+    secure: secureAuthCookie(
+      getPublicAppOrigin(request) ?? request.nextUrl.origin,
+    ),
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+  return response;
+}
 
 export async function POST(request: NextRequest) {
-  const issuer = getKeycloakIssuer();
-  const refreshToken = request.cookies.get(
-    OIDC_COOKIE_NAMES.refreshToken,
-  )?.value;
-  if (!issuer || !refreshToken) {
+  const appOrigin = getPublicAppOrigin(request) ?? request.nextUrl.origin;
+  if (request.headers.get("origin") !== appOrigin) {
+    return NextResponse.json(
+      { error: "REQUEST_ORIGIN_NOT_ALLOWED" },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const sessionId = request.cookies.get(OIDC_COOKIE_NAMES.session)?.value;
+  if (!sessionId) {
     return NextResponse.json(
       { error: "AUTHENTICATION_REQUIRED" },
       { status: 401, headers: { "Cache-Control": "no-store" } },
     );
   }
 
-  let tokenResponse: Response;
+  let session: AuthSession | null;
   try {
-    tokenResponse = await fetch(`${issuer}/protocol/openid-connect/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: "data-platform-dashboard",
-        refresh_token: refreshToken,
-      }),
-      cache: "no-store",
-    });
+    session = await readAuthSession(sessionId);
   } catch {
     return NextResponse.json(
       { error: "AUTHENTICATION_SERVICE_UNAVAILABLE" },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
+  if (!session) return expiredResponse(request);
 
-  if (!tokenResponse.ok) {
-    const response = NextResponse.json(
-      { error: "AUTHENTICATION_EXPIRED" },
-      { status: 401, headers: { "Cache-Control": "no-store" } },
-    );
-    response.cookies.delete(OIDC_COOKIE_NAMES.accessToken);
-    response.cookies.delete(OIDC_COOKIE_NAMES.refreshToken);
-    return response;
-  }
-
-  let payload: unknown;
-  try {
-    payload = await tokenResponse.json();
-  } catch {
+  const result = await refreshOidcSession(session);
+  if (result.status === "unavailable") {
     return NextResponse.json(
       { error: "AUTHENTICATION_SERVICE_UNAVAILABLE" },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
-  if (
-    typeof payload !== "object" ||
-    payload === null ||
-    !("access_token" in payload) ||
-    typeof payload.access_token !== "string" ||
-    !payload.access_token
-  ) {
+  if (result.status === "invalid_response") {
     return NextResponse.json(
       { error: "AUTHENTICATION_INVALID_RESPONSE" },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }
-  const nextRefresh =
-    "refresh_token" in payload && typeof payload.refresh_token === "string"
-      ? payload.refresh_token
-      : refreshToken;
-  const response = NextResponse.json(
-    { data: { refreshed: true }, meta: {} },
-    { headers: { "Cache-Control": "no-store" } },
+  if (result.status === "expired") {
+    try {
+      await deleteAuthSession(sessionId);
+    } catch {
+      return NextResponse.json(
+        { error: "AUTHENTICATION_SERVICE_UNAVAILABLE" },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    return expiredResponse(request);
+  }
+
+  try {
+    const saved = await updateAuthSession(sessionId, result.session);
+    if (!saved) return expiredResponse(request);
+  } catch {
+    return NextResponse.json(
+      { error: "AUTHENTICATION_SERVICE_UNAVAILABLE" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  return sessionCookie(
+    NextResponse.json(
+      { data: { refreshed: true }, meta: {} },
+      { headers: { "Cache-Control": "no-store" } },
+    ),
+    sessionId,
+    request,
   );
-  response.cookies.set(OIDC_COOKIE_NAMES.accessToken, payload.access_token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 300,
-    path: "/",
-  });
-  response.cookies.set(OIDC_COOKIE_NAMES.refreshToken, nextRefresh, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 1800,
-    path: "/",
-  });
-  return response;
 }

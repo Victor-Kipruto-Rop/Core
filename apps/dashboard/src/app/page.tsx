@@ -10,6 +10,7 @@ import { api } from "@/lib/api/client";
 import { ApiError, errorMessage } from "@/lib/api/errors";
 import { BrandLogo } from "@/components/branding/brand-logo";
 import { AuthExperience } from "@/components/auth/auth-experience";
+import { PendingWorkspaceInvitations } from "@/features/invitations/pending-workspace-invitations";
 import { WorkspaceCreateForm } from "@/features/workspaces/workspace-create-form";
 import { queryKeys } from "@/lib/query-keys";
 import { BRAND } from "@/lib/branding/brand-config";
@@ -25,19 +26,43 @@ export default function Home() {
     queryKey: queryKeys.workspaces,
     queryFn: async ({ signal }) =>
       (await api.workspaces(undefined, signal)).data,
-    enabled: identityQuery.isSuccess,
+    enabled:
+      identityQuery.isSuccess && identityQuery.data.email_verified === true,
+  });
+  const pendingInvitationsQuery = useQuery({
+    queryKey: queryKeys.pendingInvitations,
+    queryFn: async ({ signal }) => api.pendingInvitations(signal),
+    enabled:
+      identityQuery.isSuccess && identityQuery.data.email_verified === true,
   });
   useEffect(() => {
-    if (workspacesQuery.data?.length === 1) {
+    if (identityQuery.isSuccess && !identityQuery.data.email_verified) {
+      router.replace("/auth/verify");
+    }
+  }, [identityQuery.isSuccess, identityQuery.data, router]);
+
+  useEffect(() => {
+    if (
+      workspacesQuery.data?.length === 1 &&
+      pendingInvitationsQuery.isSuccess &&
+      pendingInvitationsQuery.data.length === 0
+    ) {
       router.replace(
         `/w/${encodeURIComponent(workspacesQuery.data[0].slug)}/overview`,
       );
     }
-  }, [router, workspacesQuery.data]);
+  }, [
+    pendingInvitationsQuery.data,
+    pendingInvitationsQuery.isSuccess,
+    router,
+    workspacesQuery.data,
+  ]);
 
   if (
     identityQuery.isPending ||
-    (identityQuery.isSuccess && workspacesQuery.isPending)
+    (identityQuery.isSuccess &&
+      identityQuery.data.email_verified === true &&
+      (workspacesQuery.isPending || pendingInvitationsQuery.isPending))
   ) {
     return (
       <main className="entry-page" id="main-content">
@@ -54,6 +79,13 @@ export default function Home() {
       identityQuery.error instanceof ApiError &&
       identityQuery.error.status === 401;
     if (needsSignIn) return <AuthExperience />;
+    if (
+      identityQuery.error instanceof ApiError &&
+      identityQuery.error.status === 403 &&
+      /disabled|restricted|suspended/i.test(identityQuery.error.message)
+    ) {
+      return <AuthExperience error="account_disabled" />;
+    }
     return (
       <main className="entry-page" id="main-content">
         <section
@@ -83,6 +115,16 @@ export default function Home() {
     );
   }
 
+  if (identityQuery.isSuccess && !identityQuery.data.email_verified) {
+    return (
+      <main className="entry-page" id="main-content">
+        <div className="entry-loading" role="status">
+          Redirecting to email verification…
+        </div>
+      </main>
+    );
+  }
+
   if (workspacesQuery.isError) {
     return (
       <main className="entry-page" id="main-content">
@@ -105,6 +147,82 @@ export default function Home() {
   }
 
   const workspaces = workspacesQuery.data ?? [];
+  const invitations = pendingInvitationsQuery.data ?? [];
+
+  if (pendingInvitationsQuery.isError) {
+    return (
+      <main className="entry-page" id="main-content">
+        <section className="entry-card">
+          <p className="eyebrow">Workspace invitations</p>
+          <h1>Invitations could not be checked</h1>
+          <p className="entry-description">
+            {errorMessage(pendingInvitationsQuery.error)}
+          </p>
+          <button
+            className="button button-secondary"
+            onClick={() => void pendingInvitationsQuery.refetch()}
+            type="button"
+          >
+            Try again
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (invitations.length > 0) {
+    return (
+      <main className="entry-page" id="main-content">
+        <section className="workspace-picker-card">
+          <div className="entry-brand">
+            <span className="brand-mark">
+              <BrandLogo aria-hidden="true" />
+            </span>
+            <span>{BRAND.name}</span>
+          </div>
+          <p className="eyebrow">Resolve workspace access</p>
+          <h1>Review your invitations</h1>
+          <p className="entry-description">
+            Accept an invitation to join a workspace, or continue to one where
+            you already have access.
+          </p>
+          <PendingWorkspaceInvitations invitations={invitations} />
+          {workspaces.length > 0 && (
+            <section aria-labelledby="existing-workspaces-title">
+              <h2 id="existing-workspaces-title">Existing workspaces</h2>
+              <div className="workspace-choice-list">
+                {workspaces.map((workspace) => (
+                  <button
+                    className="workspace-choice"
+                    key={workspace.id}
+                    onClick={() =>
+                      router.push(
+                        `/w/${encodeURIComponent(workspace.slug)}/overview`,
+                      )
+                    }
+                    type="button"
+                  >
+                    <span className="workspace-choice-mark">
+                      {workspace.name.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span>
+                      <strong>{workspace.name}</strong>
+                      <small>{workspace.description || workspace.slug}</small>
+                    </span>
+                    <ArrowRight aria-hidden="true" size={16} />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          <Link className="button button-secondary" href="/workspaces/new">
+            <Building2 aria-hidden="true" size={16} /> Create workspace
+          </Link>
+        </section>
+      </main>
+    );
+  }
+
   if (workspaces.length === 1) {
     return (
       <main className="entry-page" id="main-content">

@@ -21,4 +21,3 @@ The shared resource table supports the same table/grid presentation choice as th
 - The live workspace and demo have matching visual structure and theme across desktop and mobile layouts.
 - The API remains authoritative for data and access. The demo store never feeds authenticated pages.
 - Exact widget content differs where the active phase has no backend capability. Live Keycloak callback acceptance remains a separate inherited blocker.
-

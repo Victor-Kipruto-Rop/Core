@@ -1,0 +1,7 @@
+# ADR-034: Phase 13 permission-aware hybrid retrieval
+
+- Status: Accepted; live retrieval acceptance remains in progress.
+- Context: Phase 12 stores chunk text and provenance in PostgreSQL and semantic vectors in Qdrant. Hybrid retrieval must preserve document grants, workspace isolation, current document versions, and source-object state across both stores.
+- Decision: Keep semantic retrieval in Qdrant and add a PostgreSQL generated `tsvector` column with a GIN index for lexical retrieval. Rank each source independently, fuse candidates with reciprocal-rank fusion, then reload candidates through PostgreSQL predicates for workspace, current document version, completed indexing state, non-deleted storage object, and the shared document ACL. Return chunk text with stable source identifiers and offsets; do not generate answers at this stage.
+- Consequences: PostgreSQL stores one derived search vector per chunk and maintains its GIN index during writes. Retrieval has a final authoritative ACL/version check even if Qdrant payloads are stale. The `simple` text-search configuration avoids language-specific stemming but can be refined if relevance evaluation warrants it.
+- Limits: Generation, evidence sufficiency, validated citations in answers, analytical SQL, conversation persistence, streaming cancellation, real provider acceptance, browser evidence, and scale/relevance benchmarks are not implemented or verified by this decision.

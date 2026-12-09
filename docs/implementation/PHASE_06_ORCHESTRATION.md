@@ -2,11 +2,12 @@
 
 ## Status
 
-**Completed for the accepted single-host execution scope.** The isolated HTTP API, Compose Beat,
+**Completed for the original single-host execution scope; distributed mode is implemented and locally probed, with physical multi-host acceptance open.** The isolated HTTP API, Compose Beat,
 Redis, Compose worker, PostgreSQL and persistent local Dagster storage passed live acceptance for
 manual and scheduled execution, recovery, triggers, backfills, cron policies, and cooperative
-cancellation. Multi-host execution is explicitly out of scope; Dagster remains bounded
-multiprocessing on one worker host.
+cancellation. The original mode remains bounded multiprocessing on one worker host. See
+[ADR-027](../architecture/decisions/ADR-027-phase-06-distributed-dagster.md) for the new opt-in
+distributed path and its verification limits.
 
 ## Integration model
 
@@ -165,8 +166,8 @@ Compose Beat, the Compose Celery worker, and the shared persistent Dagster home.
   rebuilt and restarted from the final source. The HTTP liveness check and final live acceptance
   passed; the worker used `NullPool` to prevent asyncpg connections crossing task event loops, and
   no cross-loop error appeared in the live worker logs.
-- The repository is not a Git worktree, so history, hook, and committed-secret checks remain
-  unavailable here.
+- At the time of the 2026-12-08 isolated run, this workspace lacked Git metadata. A baseline
+  worktree was restored later; `git status`, `git log`, and `git diff --check` work on 2026-12-09.
 
 ## Operations for the verified execution slice
 
@@ -176,3 +177,56 @@ migrations, and run a Celery worker plus the singleton Beat dispatcher (`make wo
 `~/.local/share/core/dagster`; Compose uses the persistent named volume. Phase 06's accepted
 execution model is single-host bounded multiprocessing. Do not treat the isolated acceptance
 project's test-only credentials, database, or schedules as production configuration.
+
+## Opt-in distributed execution (2026-12-09)
+
+The owner expanded Phase 06 to include a multi-host design. `ORCHESTRATION_EXECUTION_MODE` now
+selects the original `single_host` mode or a `distributed` mode. The distributed path uses
+`dagster-celery==0.27.16` to submit individual DAG steps to the `dagster` Redis queue. Dedicated
+step workers reconstruct the trusted job definition. `dagster-postgres==0.27.16` stores Dagster
+run and event metadata in a separate database on the existing PostgreSQL service. The Core and
+Dagster databases must stay separate because their Alembic histories collide.
+
+`CoreS3JsonIOManager` writes JSON-compatible, size-limited step outputs to the configured
+`DAGSTER_S3_BUCKET`; readers verify the stored checksum and reject oversized or malformed
+objects. This bucket must be private, shared across workers, and have an owner-approved lifecycle
+and backup policy. `RAW_STORAGE_BACKEND=s3` is required so Core task paths do not depend on a
+host-local raw volume. No output bucket lifecycle or production encryption policy is configured
+by this local override.
+
+For local use, run `bash scripts/prepare-dagster-db.sh` to create `DAGSTER_POSTGRES_DB` (default
+`data_platform_dagster`) idempotently in the existing PostgreSQL service, and create a separate
+private `DAGSTER_S3_BUCKET`. Then provide the bucket name
+and run `docker compose -f docker-compose.yml -f docker-compose.distributed.yml --profile full
+--profile distributed up -d`. The override replaces worker/scheduler instance configuration and
+adds a separate Dagster step worker. It does not migrate existing runs or delete the original
+`dagster-data` volume. Existing single-host runs should finish before switching modes.
+
+For a remote production PostgreSQL service, set `DAGSTER_POSTGRES_URL` through a secret manager,
+URL-encode its credentials, match `DAGSTER_POSTGRES_DB`, and include a secure `sslmode` query value.
+Set `DAGSTER_POSTGRES_SSLMODE` to the same secure mode so Core's startup validation agrees. The
+entrypoint refuses the Core database and insecure production TLS modes. Production network and
+certificate trust remain deployment acceptance gates.
+
+Local live checks passed on 2026-12-09:
+
+- A one-off Dagster worker registered `execute_plan`, `execute_job`, and `resume_job`; the instance
+  reported `PostgresRunStorage` and `PostgresEventLogStorage` in `data_platform_dagster`.
+- An S3 handoff probe wrote and loaded a bounded JSON output through MinIO, then rejected a
+  deliberately corrupted checksum.
+- A two-step job (`be62b4e6-8ebb-4873-ad1f-f6389ed07d7d`) executed in a separate Celery worker
+  container, passed its first output through MinIO, and persisted Dagster `SUCCESS`.
+- The final PostgreSQL URL entrypoint repeated that remote-step probe as run
+  `317be352-d56c-48fd-a605-8d0f5a14082a`; the separate database and TLS mode remained valid.
+- The final entrypoint rejected `APP_ENV=production` with `DAGSTER_POSTGRES_SSLMODE=prefer` with a
+  nonzero exit, while its local development configuration exited successfully.
+- The strict in-network `make test-integration` suite passed 8/8, including the new Dagster S3
+  handoff test.
+- The local database bootstrap script passed an idempotent rerun against the existing separate
+  database and rejected a request to use the Core database.
+- `uv run pytest --no-cov packages/shared/tests/test_config.py apps/api/tests/test_dagster_adapter.py`
+  passed 20 tests; Ruff and Pyright passed after the distributed changes.
+
+Physical hosts, an HTTP API run under the override, worker loss and retry, cancellation, stale
+recovery, concurrent runs, object retention, and backup/restore have not been verified. Those
+checks remain required before a production multi-host claim.

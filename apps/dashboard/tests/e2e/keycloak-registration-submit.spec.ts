@@ -1,11 +1,47 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 
 test.use({ trace: "off", screenshot: "off" });
 
-test("registration accepts one password field", async ({ page, request }) => {
+async function verificationEmailCount(
+  request: APIRequestContext,
+  email: string,
+): Promise<number> {
+  const response = await request.get("http://127.0.0.1:8025/api/v1/search", {
+    params: { query: `to:${email}` },
+  });
+  expect(response.status()).toBe(200);
+  const result: unknown = await response.json();
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("messages" in result) ||
+    !Array.isArray(result.messages)
+  ) {
+    throw new Error("Mailpit returned an invalid verification search result.");
+  }
+  return result.messages.filter(
+    (message: unknown) =>
+      typeof message === "object" &&
+      message !== null &&
+      "To" in message &&
+      Array.isArray(message.To) &&
+      message.To.some(
+        (to: unknown) =>
+          typeof to === "object" &&
+          to !== null &&
+          "Address" in to &&
+          to.Address === email,
+      ),
+  ).length;
+}
+
+test("registration accepts one password field and can resend verification", async ({
+  page,
+  request,
+}) => {
   const loginUrl = process.env.CORE_KEYCLOAK_E2E_URL;
   test.skip(!loginUrl, "Set CORE_KEYCLOAK_E2E_URL for local Keycloak.");
   const env = await readFile(path.resolve(process.cwd(), "../../.env"), "utf8");
@@ -62,6 +98,15 @@ test("registration accepts one password field", async ({ page, request }) => {
     await expect(
       page.getByText(/verify your email|check your email/i).first(),
     ).toBeVisible();
+    const resendVerification = page.getByRole("button", {
+      name: "Send a new verification email",
+    });
+    await expect(resendVerification).toBeVisible();
+    await resendVerification.click();
+    await expect(resendVerification).toBeVisible();
+    await expect
+      .poll(() => verificationEmailCount(request, email), { timeout: 20_000 })
+      .toBeGreaterThan(1);
   } finally {
     const tokenResponse = await request.post(
       "http://127.0.0.1:8080/realms/master/protocol/openid-connect/token",

@@ -1,4 +1,4 @@
-# Core Privacy Policy — owner and counsel review draft
+# Core Privacy Policy: owner and counsel review draft
 
 **Not published. Not effective. Not offered for acceptance.** This draft describes only repository-verified behavior. Deployment-specific facts and legal conclusions remain bracketed. It does not replace the owner-supplied 1.0.0 draft.
 
@@ -61,8 +61,8 @@ The minimum account age is [OWNER-APPROVED MINIMUM AGE AND COUNSEL REVIEW]. The 
 
 ## 12. Contact
 
-Privacy contact: [VERIFIED PRIVACY CONTACT]  
-Postal address: [REGISTERED ADDRESS]  
+Privacy contact: [VERIFIED PRIVACY CONTACT]
+Postal address: [REGISTERED ADDRESS]
 Data Protection Officer or representative, if required: [COUNSEL DECISION AND VERIFIED CONTACT]
 
 **Review gate:** Complete the [evidence table](LEGAL_REVIEW_EVIDENCE.md) and [open questions](LEGAL_REVIEW_QUESTIONS.md), obtain owner and counsel approval, then build and test publication/versioning separately. This file must not be rendered as an effective policy.

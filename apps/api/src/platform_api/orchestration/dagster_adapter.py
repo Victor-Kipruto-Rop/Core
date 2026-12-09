@@ -14,6 +14,7 @@ from dagster import (
     In,
     OpExecutionContext,
     Out,
+    ResourceDefinition,
     op,
 )
 from dagster._core.definitions.reconstruct import ReconstructableJob
@@ -66,6 +67,7 @@ def build_dagster_job(
     *,
     job_name: str = "core_pipeline",
     executor_def: ExecutorDefinition | None = None,
+    resource_defs: Mapping[str, ResourceDefinition] | None = None,
 ) -> Any:
     """Compile a validated Core DAG into trusted Dagster ops without code generation."""
     validate_definition(definition)
@@ -144,6 +146,7 @@ def build_dagster_job(
     return graph.to_job(
         name=_safe_name(job_name),
         executor_def=executor_def,
+        resource_defs=resource_defs,
         config={
             "ops": {
                 aliases[node_id]: {

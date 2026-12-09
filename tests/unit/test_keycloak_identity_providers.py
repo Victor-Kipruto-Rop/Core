@@ -96,6 +96,9 @@ def test_configure_provider_updates_existing_alias_and_replaces_masked_secret(
     assert config["clientId"] == "github-client"
     assert config["clientSecret"] == "github-secret"
     assert config["defaultScope"] == "read:user user:email"
+    assert representation["trustEmail"] is False
+    assert representation["storeToken"] is False
+    assert representation["linkOnly"] is False
 
 
 def test_configure_provider_refuses_to_replace_a_different_provider(

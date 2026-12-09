@@ -71,6 +71,9 @@ describe("workspace entry page", () => {
       if (String(input).includes("/auth/me")) {
         return jsonResponse({ data: user });
       }
+      if (String(input).includes("/invitations/pending")) {
+        return jsonResponse({ data: [] });
+      }
       return jsonResponse({ data: [workspace] });
     });
 
@@ -81,6 +84,18 @@ describe("workspace entry page", () => {
     expect(await screen.findByText("Opening Analytics…")).toBeInTheDocument();
     await waitFor(() =>
       expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+    );
+  });
+
+  it("routes an unverified identity to email verification", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({ data: { ...user, email_verified: false } }),
+    );
+
+    renderHome();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/auth/verify"),
     );
   });
 
@@ -150,11 +165,55 @@ describe("workspace entry page", () => {
       if (String(input).includes("/auth/me")) {
         return jsonResponse({ data: user });
       }
+      if (String(input).includes("/invitations/pending")) {
+        return jsonResponse({ data: [] });
+      }
       return jsonResponse({ data: [workspace, secondWorkspace] });
     });
 
     renderHome();
     fireEvent.click(await screen.findByRole("button", { name: /research/i }));
     expect(mockRouter.push).toHaveBeenCalledWith("/w/research/overview");
+  });
+
+  it("reviews and accepts a pending invitation before resolving memberships", async () => {
+    let accepted = false;
+    const invitation = {
+      id: "invitation-1",
+      workspace_id: "workspace-2",
+      workspace_name: "Research",
+      role_name: "Analyst",
+      invited_by: "Workspace owner",
+      expires_at: "2026-07-01T00:00:00Z",
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) return jsonResponse({ data: user });
+      if (url.includes("/invitations/pending")) {
+        return jsonResponse({ data: accepted ? [] : [invitation] });
+      }
+      if (url.includes("/invitations/invitation-1/accept")) {
+        accepted = true;
+        return jsonResponse({
+          data: {
+            workspace_id: invitation.workspace_id,
+            status: "accepted",
+            already_accepted: false,
+          },
+        });
+      }
+      return jsonResponse({ data: accepted ? [workspace] : [] });
+    });
+
+    renderHome();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review and accept" }),
+    );
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+    );
+    expect(accepted).toBe(true);
   });
 });

@@ -115,6 +115,7 @@ async def seed() -> None:
                     role="owner",
                     status="active",
                     joined_at=datetime.now(UTC),
+                    onboarding_completed_at=datetime.now(UTC),
                 )
             )
         else:
@@ -123,6 +124,8 @@ async def seed() -> None:
             )
             if role is not None:
                 membership.role_id = role.id
+            if membership.onboarding_completed_at is None:
+                membership.onboarding_completed_at = datetime.now(UTC)
         await session.commit()
     await dispose_engine()
 

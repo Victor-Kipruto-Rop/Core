@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -12,6 +13,7 @@ from platform_api.api.v1.endpoints.storage import (
     create_reconciliation_run,
     create_retention_policy,
     create_storage_export,
+    execute_retention_policy,
     preview_retention_policy,
 )
 from platform_api.core.auth import Principal
@@ -112,10 +114,58 @@ async def test_activate_retention_policy_records_activation() -> None:
 
 
 @pytest.mark.asyncio
+async def test_execute_retention_policy_dry_run_preserves_held_and_referenced_objects() -> None:
+    ctx = context()
+    policy = SimpleNamespace(
+        id=uuid4(),
+        workspace_id=ctx.workspace.id,
+        storage_layer="gold",
+        retention_days=30,
+        status="active",
+    )
+    held = SimpleNamespace(
+        id=uuid4(),
+        created_at=datetime.now(UTC),
+        dataset_id=None,
+        dataset_version_id=None,
+        object_key="workspaces/workspace/gold/held.bin",
+    )
+    referenced = SimpleNamespace(
+        id=uuid4(),
+        created_at=datetime.now(UTC),
+        dataset_id=uuid4(),
+        dataset_version_id=uuid4(),
+        object_key="workspaces/workspace/gold/referenced.bin",
+    )
+    execute_result = SimpleNamespace(scalars=lambda: [held, referenced])
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[policy, uuid4(), None]),
+        execute=AsyncMock(return_value=execute_result),
+        commit=AsyncMock(),
+    )
+    response = await execute_retention_policy(
+        policy.id,
+        True,
+        ctx,
+        cast(AsyncSession, session),
+    )
+    assert response["data"]["dry_run"] is True
+    assert response["data"]["eligible_count"] == 0
+    assert len(response["data"]["retained"]) == 2
+
+
+@pytest.mark.asyncio
 async def test_reconciliation_run_reports_metadata_discrepancies() -> None:
     ctx = context()
     objects = [
-        SimpleNamespace(id=uuid4(), status="committed", checksum_sha256="a" * 64),
+        SimpleNamespace(
+            id=uuid4(),
+            status="committed",
+            checksum_sha256="a" * 64,
+            connection_id=uuid4(),
+            object_key="workspaces/workspace/gold/file.bin",
+            byte_size=10,
+        ),
         SimpleNamespace(id=uuid4(), status="pending", checksum_sha256="bad"),
     ]
     execute_result = SimpleNamespace(scalars=lambda: objects)
@@ -125,6 +175,7 @@ async def test_reconciliation_run_reports_metadata_discrepancies() -> None:
         execute=AsyncMock(return_value=execute_result),
         commit=AsyncMock(),
         refresh=AsyncMock(),
+        scalar=AsyncMock(return_value=None),
     )
     response = await create_reconciliation_run(
         ctx,
@@ -133,7 +184,7 @@ async def test_reconciliation_run_reports_metadata_discrepancies() -> None:
     )
     assert response["data"]["status"] == "completed"
     assert response["data"]["dry_run"] is True
-    assert response["data"]["discrepancy_count"] == 1
+    assert response["data"]["discrepancy_count"] == 2
 
 
 @pytest.mark.asyncio

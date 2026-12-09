@@ -106,7 +106,7 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
         cell: ({ row }) => <StatusBadge status={row.original.status} />,
       },
       {
-        accessorFn: (row) => row.current_version_id ?? "—",
+        accessorFn: (row) => row.current_version_id ?? "N/A",
         header: "Current version",
         cell: ({ row }) =>
           row.original.current_version_id ? "Version assigned" : "No version",

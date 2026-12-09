@@ -1,0 +1,277 @@
+.notifications-page {
+  max-width: 1180px;
+}
+.notifications-actions,
+.notifications-filters,
+.notification-row-actions,
+.notifications-pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.notifications-actions button,
+.notification-row-actions button,
+.notifications-pagination button,
+.notifications-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-foreground);
+  cursor: pointer;
+}
+.notifications-actions button:disabled,
+.notification-row-actions button:disabled,
+.notifications-pagination button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.notifications-filters {
+  flex-wrap: wrap;
+  margin: 24px 0;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+.notifications-filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+.notifications-filters form {
+  display: grid;
+  gap: 6px;
+}
+.notifications-filters form div {
+  display: flex;
+  gap: 6px;
+}
+.notifications-filters input:not([type="checkbox"]),
+.notifications-filters select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+.notifications-filters input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+.notifications-list {
+  display: grid;
+  gap: 10px;
+}
+.notification-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+.notification-unread {
+  border-inline-start: 3px solid var(--color-primary);
+}
+.notification-severity {
+  padding: 4px 8px;
+  border-radius: 99px;
+  background: var(--color-muted);
+  color: var(--color-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: capitalize;
+  text-align: center;
+}
+.severity-warning {
+  color: var(--color-warning);
+  background: var(--color-warning-surface);
+}
+.severity-error,
+.severity-critical {
+  color: var(--color-error);
+  background: var(--color-error-surface);
+}
+.notification-content {
+  min-width: 0;
+}
+.notification-content h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.notification-content p {
+  margin: 6px 0;
+  color: var(--color-muted-foreground);
+  overflow-wrap: anywhere;
+}
+.notification-content small {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--color-muted-foreground);
+}
+.notification-content a {
+  font-size: 13px;
+  font-weight: 600;
+}
+.notification-row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.notifications-pagination {
+  justify-content: center;
+  margin-top: 24px;
+}
+.notification-bell-trigger {
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+}
+.notification-bell-count {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 99px;
+  display: grid;
+  place-items: center;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  font-size: 10px;
+  font-weight: 700;
+}
+.notification-bell-menu {
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(520px, calc(100vh - 100px));
+  overflow-y: auto;
+}
+.notification-bell-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  font-weight: 700;
+}
+.notification-bell-heading span {
+  color: var(--color-muted-foreground);
+  font-weight: 400;
+}
+.notification-bell-message {
+  padding: 12px;
+  color: var(--color-muted-foreground);
+  font-size: 13px;
+}
+.notification-bell-item {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  color: var(--color-foreground);
+  text-decoration: none;
+}
+.notification-bell-item:hover,
+.notification-bell-view:hover {
+  background: var(--color-muted);
+}
+.notification-bell-item span {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.notification-bell-item small {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+}
+.notification-bell-view {
+  display: block;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  text-align: center;
+  font-weight: 600;
+  text-decoration: none;
+}
+.notification-settings-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: end;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.notification-settings-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.notification-settings-form input,
+.notification-settings-form select {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font: inherit;
+}
+.notification-settings-form small,
+.notification-settings-list small {
+  color: var(--color-muted-foreground);
+}
+.notification-settings-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notification-settings-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+.notification-settings-list li > span:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notification-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .notification-row {
+    grid-template-columns: 1fr;
+  }
+  .notification-severity {
+    justify-self: start;
+  }
+  .notification-row-actions {
+    justify-content: start;
+  }
+  .notifications-actions {
+    flex-wrap: wrap;
+  }
+  .notification-settings-list li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

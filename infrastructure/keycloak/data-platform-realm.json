@@ -8,6 +8,23 @@
   "registrationEmailAsUsername": false,
   "verifyEmail": true,
   "resetPasswordAllowed": true,
+  "attributes": {
+    "actionTokenGeneratedByUserLifespan.reset-credentials": "900"
+  },
+  "eventsEnabled": true,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "eventsExpiration": 604800,
+  "enabledEventTypes": [
+    "SEND_RESET_PASSWORD",
+    "SEND_RESET_PASSWORD_ERROR",
+    "RESET_PASSWORD",
+    "RESET_PASSWORD_ERROR",
+    "UPDATE_PASSWORD",
+    "UPDATE_PASSWORD_ERROR",
+    "UPDATE_TOTP"
+  ],
+  "eventsListeners": ["core-password-reset-sessions"],
   "rememberMe": true,
   "ssoSessionIdleTimeoutRememberMe": 2592000,
   "ssoSessionMaxLifespanRememberMe": 2592000,

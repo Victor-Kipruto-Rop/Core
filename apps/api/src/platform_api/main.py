@@ -15,8 +15,10 @@ from starlette.responses import Response
 
 from .api.router import router as api_router
 from .core.exceptions import PlatformError
-from .database.engine import dispose_engine
+from .database.engine import dispose_engine, engine
 from .middleware.correlation import CorrelationIdMiddleware
+from .monitoring.metrics import MetricsServer, RequestMetricsMiddleware, start_metrics_server
+from .monitoring.telemetry import configure_api_telemetry, flush_telemetry
 from .routes.health import router as health_router
 
 HTTP_ERROR_MESSAGES = {
@@ -49,13 +51,58 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             settings.database_url or "",
             settings.redis_url or "",
             settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else "",
+            settings.embedding_openai_api_key.get_secret_value()
+            if settings.embedding_openai_api_key
+            else "",
+            settings.rag_llm_openai_api_key.get_secret_value()
+            if settings.rag_llm_openai_api_key
+            else "",
         ),
     )
     logger = logging.getLogger("platform_api")
     logger.info("Starting %s", settings.app_name, extra={"environment": settings.app_env})
-    yield
-    await dispose_engine()
-    logger.info("Shutting down %s", settings.app_name, extra={"environment": settings.app_env})
+    metrics_server: MetricsServer | None = None
+    if settings.metrics_enabled:
+        try:
+            metrics_server = start_metrics_server(settings.metrics_host, settings.metrics_port)
+        except OSError as exc:
+            logger.error("Metrics endpoint could not start (%s)", type(exc).__name__)
+    log_handler = None
+    try:
+        log_handler = configure_api_telemetry(
+            application,
+            settings,
+            engine,
+            (
+                settings.postgres_password.get_secret_value(),
+                settings.s3_access_key.get_secret_value(),
+                settings.s3_secret_key.get_secret_value(),
+                settings.database_url or "",
+                settings.redis_url or "",
+                settings.qdrant_api_key.get_secret_value() if settings.qdrant_api_key else "",
+                settings.embedding_openai_api_key.get_secret_value()
+                if settings.embedding_openai_api_key
+                else "",
+                settings.rag_llm_openai_api_key.get_secret_value()
+                if settings.rag_llm_openai_api_key
+                else "",
+            ),
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.error("OpenTelemetry initialization failed (%s)", type(exc).__name__)
+    try:
+        yield
+    finally:
+        if log_handler is not None:
+            logging.getLogger().removeHandler(log_handler)
+            log_handler.close()
+        flush_telemetry()
+        if metrics_server is not None:
+            metrics_server[0].shutdown()
+            metrics_server[0].server_close()
+            metrics_server[1].join(timeout=1)
+        await dispose_engine()
+        logger.info("Shutting down %s", settings.app_name, extra={"environment": settings.app_env})
 
 
 def error_response(
@@ -83,6 +130,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
         lifespan=lifespan,
     )
+    application.add_middleware(RequestMetricsMiddleware)
     application.add_middleware(CorrelationIdMiddleware)
     application.add_middleware(
         CORSMiddleware,

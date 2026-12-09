@@ -10,6 +10,7 @@ from .auth import (
     ServiceAccountPermission,
     WorkspaceInvitation,
 )
+from .catalog import DatasetFieldClassification, GlossaryTerm
 from .connector import Connector, Credential, DataSource
 from .core import User, Workspace, WorkspaceMembership
 from .dataset import Dataset, DatasetVersion
@@ -21,6 +22,16 @@ from .ingestion import (
     SchemaVersion,
     SourceStream,
     WebhookReceipt,
+)
+from .monitoring import MonitoringAction, MonitoringIncident
+from .notification import (
+    Notification,
+    NotificationAlert,
+    NotificationAlertRule,
+    NotificationChannel,
+    NotificationDelivery,
+    NotificationEscalationPolicy,
+    NotificationPreference,
 )
 from .pipeline import (
     Checkpoint,
@@ -48,6 +59,15 @@ from .storage import (
     StorageUploadPart,
     StorageUploadSession,
 )
+from .vector import (
+    EmbeddingUsage,
+    IndexedChunk,
+    IndexedDocument,
+    IndexedDocumentGrant,
+    IndexingJob,
+    IndexSnapshot,
+    KnowledgeBase,
+)
 
 __all__ = [
     "AuditLog",
@@ -56,10 +76,21 @@ __all__ = [
     "Credential",
     "DataSource",
     "Dataset",
+    "DatasetFieldClassification",
     "DatasetVersion",
+    "GlossaryTerm",
     "IngestionBatch",
     "IngestionRun",
     "OutboxEvent",
+    "MonitoringAction",
+    "MonitoringIncident",
+    "Notification",
+    "NotificationAlert",
+    "NotificationAlertRule",
+    "NotificationChannel",
+    "NotificationDelivery",
+    "NotificationEscalationPolicy",
+    "NotificationPreference",
     "Pipeline",
     "PipelineDeadLetter",
     "PipelineEventSubscription",
@@ -99,4 +130,11 @@ __all__ = [
     "StorageExport",
     "ProcessingRun",
     "QuarantineRecord",
+    "IndexedChunk",
+    "EmbeddingUsage",
+    "IndexedDocument",
+    "IndexedDocumentGrant",
+    "IndexingJob",
+    "IndexSnapshot",
+    "KnowledgeBase",
 ]

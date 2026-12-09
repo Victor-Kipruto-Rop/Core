@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,12 +45,17 @@ async def create_source(
     workspace_id: UUID,
     payload: DataSourceCreate,
     request: Request,
-    _context: WorkspaceContext = Depends(require_workspace_permission("data_sources.create")),
+    context: WorkspaceContext = Depends(require_workspace_permission("data_sources.create")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     if await ConnectorRepository(session).get(payload.connector_id) is None:
         raise ResourceNotFound("The requested connector was not found.")
     if payload.credential_id:
+        if "credentials.use" not in context.permissions:
+            raise HTTPException(
+                status_code=403,
+                detail="Credential use permission is required to attach a credential.",
+            )
         credential = await session.scalar(
             select(Credential).where(Credential.id == payload.credential_id)
         )
@@ -58,6 +63,11 @@ async def create_source(
             raise ResourceNotFound("The requested credential was not found.")
         if credential.workspace_id != workspace_id:
             raise CrossWorkspaceReference("The credential does not belong to this workspace.")
+        if credential.status != "active":
+            raise HTTPException(
+                status_code=409,
+                detail="The requested credential is not active.",
+            )
     source = DataSource(workspace_id=workspace_id, **payload.model_dump())
     session.add(source)
     await session.commit()

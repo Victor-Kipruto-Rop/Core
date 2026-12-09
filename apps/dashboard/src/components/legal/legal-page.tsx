@@ -314,7 +314,7 @@ export async function PrivacyPolicyPage() {
             >
               <p className="legal-draft-label">Publication status</p>
               <h2 id="publication-status-heading">
-                Draft only — not approved or effective
+                Draft only. Not approved or effective.
               </h2>
               <p>
                 Effective and publication dates are pending owner and counsel

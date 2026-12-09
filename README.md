@@ -1,4 +1,4 @@
-# Core — The Unified Data Platform
+# Core: The Unified Data Platform
 
 From data to intelligence.
 

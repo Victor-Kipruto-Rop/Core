@@ -18,7 +18,13 @@ import { formatBytes, formatCount, formatDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
 
-export function DatasetsPage({ workspaceSlug }: { workspaceSlug: string }) {
+export function DatasetsPage({
+  workspaceSlug,
+  catalogMode = false,
+}: {
+  workspaceSlug: string;
+  catalogMode?: boolean;
+}) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
@@ -64,6 +70,15 @@ export function DatasetsPage({ workspaceSlug }: { workspaceSlug: string }) {
         ),
       },
       { accessorKey: "dataset_type", header: "Type" },
+      {
+        accessorKey: "business_domain",
+        header: "Business domain",
+        cell: ({ row }) => row.original.business_domain || "Unassigned",
+      },
+      {
+        accessorFn: (row) => row.catalog_tags.join(", "),
+        header: "Tags",
+      },
       { accessorKey: "storage_layer", header: "Storage layer" },
       {
         accessorKey: "record_count",
@@ -105,8 +120,12 @@ export function DatasetsPage({ workspaceSlug }: { workspaceSlug: string }) {
   return (
     <Page>
       <PageHeader
-        title="Datasets"
-        description="Browse dataset metadata and version history. Data previews and downloads are not available."
+        title={catalogMode ? "Data catalog" : "Datasets"}
+        description={
+          catalogMode
+            ? "Search dataset descriptions, business domains, tags, and registered schema fields."
+            : "Browse dataset metadata and version history. Data previews and downloads are not available."
+        }
       />
       {datasetsQuery.isPending ? (
         <LoadingState label="Loading datasets" />
@@ -125,7 +144,11 @@ export function DatasetsPage({ workspaceSlug }: { workspaceSlug: string }) {
           columns={columns}
           data={datasetsQuery.data.data}
           emptyDescription="No datasets match this search."
-          searchPlaceholder="Search dataset names"
+          searchPlaceholder={
+            catalogMode
+              ? "Search names, tags, domains, and schema fields"
+              : "Search datasets"
+          }
           serverPagination={{
             page,
             pageSize: datasetsQuery.data.pagination.page_size,

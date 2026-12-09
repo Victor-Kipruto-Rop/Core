@@ -13,6 +13,8 @@ describe("dashboard navigation capabilities", () => {
 
     expect(allowed).toContain("overview");
     expect(allowed).toContain("datasets");
+    expect(allowed).toContain("data-catalog");
+    expect(allowed).toContain("data-catalog/glossary");
     expect(allowed).toContain("processing");
     expect(allowed).not.toContain("pipelines");
     expect(allowed).not.toContain("audit-logs");
@@ -28,6 +30,7 @@ describe("dashboard navigation capabilities", () => {
     expect(sidebar).toContain("ai-playground");
     expect(commands).not.toContain("storage");
     expect(commands).not.toContain("ai-playground");
+    expect(commands).not.toContain("data-catalog");
   });
 
   it("shows Cloud storage only to members with its read permission", () => {

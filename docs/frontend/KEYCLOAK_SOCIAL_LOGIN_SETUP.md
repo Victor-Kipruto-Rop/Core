@@ -47,6 +47,9 @@ The providers use Keycloak's default first-login broker flow and do not store
 provider tokens or automatically trust provider email claims. Realm email
 verification remains enabled. Keycloak controls account creation and linking;
 test both new and existing accounts before enabling this in a production realm.
+The dashboard also maps broker `access_denied`, `temporarily_unavailable`, and
+`server_error` callbacks to dedicated cancellation/outage recovery pages without
+creating a session.
 
 After configuration, Google and GitHub buttons appear on both the sign-in and
 registration pages. Verify the buttons, provider callbacks, email verification,

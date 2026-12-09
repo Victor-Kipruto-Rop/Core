@@ -10,6 +10,7 @@ from uuid import UUID
 from kombu.exceptions import OperationalError
 from platform_shared import get_settings
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database.engine import SessionFactory
@@ -20,6 +21,7 @@ from ..models.pipeline import (
     PipelineRun,
     PipelineVersion,
 )
+from ..notifications.engine import materialize_outbox_notification
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ async def publish_pending_events(limit: int = 100) -> dict[str, int]:
     published = 0
     triggered = 0
     failed = 0
-    prepared: list[tuple[UUID, list[UUID]]] = []
+    prepared: list[tuple[UUID, list[UUID], bool]] = []
     async with SessionFactory() as session:
         events = (
             await session.scalars(
@@ -43,6 +45,16 @@ async def publish_pending_events(limit: int = 100) -> dict[str, int]:
             )
         ).all()
         for event in events:
+            notification_failed = False
+            try:
+                async with session.begin_nested():
+                    await materialize_outbox_notification(session, event)
+            except SQLAlchemyError as exc:
+                notification_failed = True
+                logger.warning(
+                    "Notification materialization failed; pipeline dispatch will continue",
+                    extra={"event_id": str(event.id), "error_type": type(exc).__name__},
+                )
             subscriptions_statement = select(PipelineEventSubscription).where(
                 PipelineEventSubscription.workspace_id == event.workspace_id,
                 PipelineEventSubscription.event_type == event.event_type,
@@ -70,10 +82,10 @@ async def publish_pending_events(limit: int = 100) -> dict[str, int]:
             event.attempt_count += 1
             event.status = "retry"
             event.available_at = datetime.now(UTC) + _retry_delay(event.attempt_count)
-            prepared.append((event.id, run_ids))
+            prepared.append((event.id, run_ids, notification_failed))
         await session.commit()
 
-    for event_id, run_ids in prepared:
+    for event_id, run_ids, notification_failed in prepared:
         dispatch_failed = False
         for run_id in run_ids:
             try:
@@ -101,7 +113,7 @@ async def publish_pending_events(limit: int = 100) -> dict[str, int]:
             event = await session.get(OutboxEvent, event_id)
             if event is None:
                 raise RuntimeError("Outbox event disappeared during publication.")
-            if dispatch_failed:
+            if dispatch_failed or notification_failed:
                 event.status = "retry"
                 event.available_at = datetime.now(UTC) + _retry_delay(event.attempt_count)
                 failed += 1

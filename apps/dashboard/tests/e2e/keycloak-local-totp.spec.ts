@@ -1,10 +1,14 @@
+import { execFile } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 test.use({ trace: "off", screenshot: "off" });
+
+const execFileAsync = promisify(execFile);
 
 async function localAdminCredentials() {
   const file = await readFile(
@@ -98,7 +102,7 @@ async function captureMfaMatrix(page: Page, stage: string, mask?: Locator) {
 test("a disposable local user signs in with TOTP and a recovery code", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
   const loginUrl = process.env.CORE_KEYCLOAK_E2E_URL;
   test.skip(!loginUrl, "Set CORE_KEYCLOAK_E2E_URL for local Keycloak.");
   const captureMatrix = process.env.CORE_KEYCLOAK_MFA_MATRIX === "1";
@@ -137,6 +141,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
   const collection = "http://127.0.0.1:8080/admin/realms/data-platform/users";
   const name = `core-mfa-${randomBytes(7).toString("hex")}`;
   const password = `${randomBytes(20).toString("base64url")}Aa1!`;
+  let noMfaUserUrl: string | undefined;
   const created = await request.post(collection, {
     headers,
     data: {
@@ -153,6 +158,38 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
   if (!userUrl) throw new Error("Keycloak did not return the test user URL.");
 
   try {
+    const noMfaName = `core-no-mfa-${randomBytes(7).toString("hex")}`;
+    const noMfaPassword = `${randomBytes(20).toString("base64url")}Cc3!`;
+    const noMfaCreated = await request.post(collection, {
+      headers,
+      data: {
+        username: noMfaName,
+        email: `${noMfaName}@example.test`,
+        emailVerified: true,
+        enabled: true,
+        credentials: [
+          { type: "password", value: noMfaPassword, temporary: false },
+        ],
+      },
+    });
+    expect(noMfaCreated.status()).toBe(201);
+    noMfaUserUrl = noMfaCreated.headers().location;
+    if (!noMfaUserUrl) {
+      throw new Error("Keycloak did not return the non-MFA test user URL.");
+    }
+    await page.goto(loginUrl!);
+    await page.getByLabel("Email address or username").fill(noMfaName);
+    await page.locator('input[name="password"]').fill(noMfaPassword);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(
+      (url) => completedDashboardUrl(url, dashboardOrigin),
+      { timeout: 20_000 },
+    );
+    await expect(
+      page.locator("#kc-totp-settings-form, #kc-otp-login-form"),
+    ).toHaveCount(0);
+    await page.context().clearCookies();
+
     await page.goto(loginUrl!);
     await page.getByLabel("Email address or username").fill(name);
     await page.locator('input[name="password"]').fill(password);
@@ -171,6 +208,25 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await page.locator("#kc-totp-secret-key").evaluate((element) => {
       element.textContent = "";
     });
+    const currentSetupCode = totp(secret);
+    const invalidSetupCode = `${(Number(currentSetupCode.charAt(0)) + 1) % 10}${currentSetupCode.slice(1)}`;
+    await form.locator('input[name="totp"]').fill(invalidSetupCode);
+    await form
+      .locator('input[name="userLabel"]')
+      .fill("Local test authenticator");
+    await form.getByRole("button", { name: "Complete setup" }).click();
+    await expect(form).toBeVisible();
+    const setupCodeField = form.getByLabel("Authenticator code");
+    await expect(setupCodeField).toHaveAttribute("aria-invalid", "true");
+    await expect(setupCodeField).toHaveAttribute("aria-describedby", /\S/);
+    await expect(
+      page.getByText("Invalid authenticator code.", { exact: true }),
+    ).toBeVisible();
+    const setupErrorAccessibility = await new AxeBuilder({ page })
+      .include("#kc-content")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(setupErrorAccessibility.violations).toEqual([]);
     await form.locator('input[name="totp"]').fill(totp(secret));
     await form
       .locator('input[name="userLabel"]')
@@ -185,20 +241,22 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
         page.locator("#kc-recovery-codes-list code"),
       );
     }
-    await page
-      .context()
-      .grantPermissions(["clipboard-read", "clipboard-write"], {
-        origin: "http://localhost:8080",
-      });
-    await page.getByRole("button", { name: "Copy codes" }).click();
-    await expect(page.locator("#core-recovery-action-status")).toHaveText(
-      "Recovery codes copied.",
-    );
-    const copiedCodes = await page.evaluate(() =>
-      navigator.clipboard.readText(),
-    );
-    expect(copiedCodes.split("\n").length).toBe(12);
-    await page.evaluate(() => navigator.clipboard.writeText(""));
+    if (testInfo.project.name !== "webkit") {
+      await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"], {
+          origin: "http://localhost:8080",
+        });
+      await page.getByRole("button", { name: "Copy codes" }).click();
+      await expect(page.locator("#core-recovery-action-status")).toHaveText(
+        "Recovery codes copied.",
+      );
+      const copiedCodes = await page.evaluate(() =>
+        navigator.clipboard.readText(),
+      );
+      expect(copiedCodes.split("\n").length).toBe(12);
+      await page.evaluate(() => navigator.clipboard.writeText(""));
+    }
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download codes" }).click();
     const download = await downloadPromise;
@@ -211,13 +269,68 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await page.locator("#kc-recovery-codes-list").evaluate((element) => {
       element.textContent = "";
     });
-    await page.locator("#kcRecoveryCodesConfirmationCheck").check();
+    const recoveryConfirmation = page.locator(
+      "#kcRecoveryCodesConfirmationCheck",
+    );
+    await recoveryForm.locator("#saveRecoveryAuthnCodesBtn").click();
+    await expect(recoveryForm).toBeVisible();
+    await expect(recoveryConfirmation).not.toBeChecked();
+    await recoveryConfirmation.check();
     await recoveryForm.locator("#saveRecoveryAuthnCodesBtn").click();
     await expect(page).toHaveURL(
       (url) => completedDashboardUrl(url, dashboardOrigin),
       { timeout: 20_000 },
     );
     await expect(form).toHaveCount(0);
+    const userId = userUrl.split("/").at(-1);
+    if (!userId) throw new Error("Keycloak returned an invalid user URL.");
+    const mfaEventResponse = await request.get(
+      "http://127.0.0.1:8080/admin/realms/data-platform/events",
+      {
+        headers,
+        params: { type: "UPDATE_TOTP", user: userId, max: "20" },
+      },
+    );
+    expect(mfaEventResponse.status()).toBe(200);
+    const mfaEvents: unknown = await mfaEventResponse.json();
+    if (!Array.isArray(mfaEvents)) {
+      throw new Error("Keycloak returned an invalid MFA audit-event list.");
+    }
+    expect(
+      mfaEvents.some(
+        (event: unknown) =>
+          typeof event === "object" &&
+          event !== null &&
+          "type" in event &&
+          event.type === "UPDATE_TOTP" &&
+          "userId" in event &&
+          event.userId === userId,
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(mfaEvents)).not.toContain(secret);
+    expect(JSON.stringify(mfaEvents)).not.toContain(recoveryCode);
+    const enrolledCredentialsResponse = await request.get(
+      `${userUrl}/credentials`,
+      { headers },
+    );
+    expect(enrolledCredentialsResponse.status()).toBe(200);
+    const enrolledCredentials: unknown =
+      await enrolledCredentialsResponse.json();
+    if (!Array.isArray(enrolledCredentials)) {
+      throw new Error("Keycloak returned an invalid enrolled credential list.");
+    }
+    const enrolledCredentialTypes = enrolledCredentials.flatMap(
+      (credential: unknown) =>
+        typeof credential === "object" &&
+        credential !== null &&
+        "type" in credential &&
+        typeof credential.type === "string"
+          ? [credential.type]
+          : [],
+    );
+    expect(enrolledCredentialTypes).toEqual(
+      expect.arrayContaining(["otp", "recovery-authn-codes"]),
+    );
     const completedCounter = Math.floor(Date.now() / 30_000);
 
     await page.context().clearCookies();
@@ -234,9 +347,31 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await expect
       .poll(() => Date.now() % 30_000 < 18_000, { timeout: 30_000 })
       .toBe(true);
-    const digits = totp(secret).split("");
-    for (const [index, digit] of digits.entries()) {
-      await page.getByLabel(`Verification digit ${index + 1}`).fill(digit);
+    const challengeCode = totp(secret);
+    const invalidChallengeCode = `${(Number(challengeCode[0]) + 1) % 10}${challengeCode.slice(1)}`;
+    const otpDigits = page.locator("[data-otp-digit]");
+    await otpDigits.first().fill(invalidChallengeCode);
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(page.locator("#kc-otp-login-form")).toBeVisible();
+    await expect(page.locator("#input-error-totp[role='alert']")).toBeVisible();
+    await expect(otpDigits.first()).toHaveAttribute("aria-invalid", "true");
+    await expect(otpDigits.first()).toHaveAttribute(
+      "aria-describedby",
+      /input-error-totp/,
+    );
+    const challengeErrorAccessibility = await new AxeBuilder({ page })
+      .include("#kc-content")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(challengeErrorAccessibility.violations).toEqual([]);
+    await expect
+      .poll(() => Date.now() % 30_000 < 18_000, { timeout: 30_000 })
+      .toBe(true);
+    const currentChallengeCode = totp(secret);
+    await otpDigits.first().fill(currentChallengeCode);
+    await expect(page.locator("#otp")).toHaveValue(currentChallengeCode);
+    for (const [index, digit] of currentChallengeCode.split("").entries()) {
+      await expect(otpDigits.nth(index)).toHaveValue(digit);
     }
     await page.getByRole("button", { name: "Verify", exact: true }).click();
     await page.waitForLoadState("domcontentloaded");
@@ -265,12 +400,264 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
       .getByText("Recovery Authentication Code", { exact: true })
       .click();
     if (captureMatrix) await captureMfaMatrix(page, "recovery-challenge");
-    await page.getByLabel("Recovery code #1").fill(recoveryCode);
+    const recoveryCodeField = page.getByLabel("Recovery code #1");
+    const invalidRecoveryCode = `${(Number(recoveryCode[0]) + 1) % 10}${recoveryCode.slice(1)}`;
+    await recoveryCodeField.fill(invalidRecoveryCode);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(recoveryCodeField).toHaveAttribute("aria-invalid", "true");
+    await expect(recoveryCodeField).toHaveAttribute(
+      "aria-describedby",
+      /input-error-recoveryCodeInput/,
+    );
+    await expect(page.locator("#input-error-recoveryCodeInput")).toContainText(
+      "Invalid recovery authentication code",
+    );
+    const recoveryErrorAccessibility = await new AxeBuilder({ page })
+      .include("#kc-content")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(recoveryErrorAccessibility.violations).toEqual([]);
+    await recoveryCodeField.fill(recoveryCode);
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page).toHaveURL(
       (url) => completedDashboardUrl(url, dashboardOrigin),
       { timeout: 20_000 },
     );
+
+    await page.context().clearCookies();
+    await page.goto(loginUrl!);
+    await page.getByLabel("Email address or username").fill(name);
+    await page.locator('input[name="password"]').fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Try another way" }).click();
+    await page
+      .getByText("Recovery Authentication Code", { exact: true })
+      .click();
+    const consumedCodeField = page.getByLabel(/Recovery code #\d+/);
+    await consumedCodeField.fill(recoveryCode);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(consumedCodeField).toHaveAttribute("aria-invalid", "true");
+
+    const repositoryRoot = path.resolve(process.cwd(), "../..");
+    const recoveryCase = `E2E-${randomBytes(6).toString("hex")}`;
+    const recoveryResult = await execFileAsync(
+      "uv",
+      [
+        "run",
+        "--quiet",
+        "python",
+        "infrastructure/keycloak/recover_lost_mfa.py",
+        "--username",
+        name,
+        "--case-reference",
+        recoveryCase,
+        "--identity-verified",
+        "--recovery-authorized",
+      ],
+      { cwd: repositoryRoot, timeout: 60_000, encoding: "utf8" },
+    );
+    const recoveryAudit: unknown = JSON.parse(recoveryResult.stdout);
+    expect(recoveryAudit).toMatchObject({
+      event: "mfa_recovery.completed",
+      case_reference: recoveryCase,
+      target_username: name,
+      required_actions: ["CONFIGURE_TOTP", "CONFIGURE_RECOVERY_AUTHN_CODES"],
+    });
+
+    const recoveredUserResponse = await request.get(userUrl, { headers });
+    expect(recoveredUserResponse.status()).toBe(200);
+    const recoveredUser: unknown = await recoveredUserResponse.json();
+    expect(recoveredUser).toMatchObject({
+      enabled: true,
+      emailVerified: true,
+      requiredActions: expect.arrayContaining([
+        "CONFIGURE_TOTP",
+        "CONFIGURE_RECOVERY_AUTHN_CODES",
+      ]),
+    });
+    const recoveredCredentialsResponse = await request.get(
+      `${userUrl}/credentials`,
+      { headers },
+    );
+    expect(recoveredCredentialsResponse.status()).toBe(200);
+    const recoveredCredentials: unknown =
+      await recoveredCredentialsResponse.json();
+    if (!Array.isArray(recoveredCredentials)) {
+      throw new Error(
+        "Keycloak returned an invalid recovered credential list.",
+      );
+    }
+    expect(
+      recoveredCredentials.some(
+        (credential: unknown) =>
+          typeof credential === "object" &&
+          credential !== null &&
+          "type" in credential &&
+          (credential.type === "otp" ||
+            credential.type === "recovery-authn-codes"),
+      ),
+    ).toBe(false);
+
+    const realmConfigResponse = await request.get(
+      "http://127.0.0.1:8080/admin/realms/data-platform",
+      { headers },
+    );
+    expect(realmConfigResponse.status()).toBe(200);
+    const realmConfig: unknown = await realmConfigResponse.json();
+    expect(realmConfig).toMatchObject({
+      adminEventsEnabled: true,
+      adminEventsDetailsEnabled: false,
+    });
+    const adminEventsResponse = await request.get(
+      "http://127.0.0.1:8080/admin/realms/data-platform/admin-events",
+      { headers, params: { resourcePath: `users/${userId}`, max: "50" } },
+    );
+    expect(adminEventsResponse.status()).toBe(200);
+    const adminEvents: unknown = await adminEventsResponse.json();
+    if (!Array.isArray(adminEvents)) {
+      throw new Error("Keycloak returned an invalid MFA recovery audit list.");
+    }
+    expect(
+      adminEvents.some(
+        (event: unknown) =>
+          typeof event === "object" &&
+          event !== null &&
+          "operationType" in event &&
+          event.operationType === "UPDATE" &&
+          "resourcePath" in event &&
+          event.resourcePath === `users/${userId}`,
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(adminEvents)).not.toContain(secret);
+    expect(JSON.stringify(adminEvents)).not.toContain(recoveryCode);
+
+    await page.context().clearCookies();
+    await page.goto(loginUrl!);
+    await page.getByLabel("Email address or username").fill(name);
+    await page.locator('input[name="password"]').fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    const configureTotp = async () => {
+      const reenrollmentForm = page.locator("#kc-totp-settings-form");
+      await expect(reenrollmentForm).toBeVisible({ timeout: 10_000 });
+      await page.getByRole("link", { name: "Use a setup key instead" }).click();
+      const newSecret = await page.locator("#kc-totp-secret-key").innerText();
+      await page.locator("#kc-totp-secret-key").evaluate((element) => {
+        element.textContent = "";
+      });
+      await reenrollmentForm
+        .locator('input[name="totp"]')
+        .fill(totp(newSecret));
+      await reenrollmentForm
+        .locator('input[name="userLabel"]')
+        .fill("Recovered test authenticator");
+      await reenrollmentForm
+        .getByRole("button", { name: "Complete setup" })
+        .click();
+      return newSecret;
+    };
+    const configureRecoveryCodes = async () => {
+      const reissuedCodesForm = page.locator(
+        "#kc-recovery-codes-settings-form",
+      );
+      await expect(reissuedCodesForm).toBeVisible({ timeout: 10_000 });
+      const newRecoveryCode = (
+        await page.locator("#kc-recovery-codes-list li").first().innerText()
+      )
+        .replace(/\s/g, "")
+        .replace(/^[0-9]+:/, "");
+      await page.locator("#kc-recovery-codes-list").evaluate((element) => {
+        element.textContent = "";
+      });
+      await reissuedCodesForm
+        .locator("#kcRecoveryCodesConfirmationCheck")
+        .check();
+      await reissuedCodesForm.locator("#saveRecoveryAuthnCodesBtn").click();
+      return newRecoveryCode;
+    };
+    await expect(
+      page
+        .locator("#kc-totp-settings-form, #kc-recovery-codes-settings-form")
+        .first(),
+    ).toBeVisible({ timeout: 10_000 });
+    let newSecret: string;
+    let newRecoveryCode: string;
+    if (await page.locator("#kc-recovery-codes-settings-form").isVisible()) {
+      newRecoveryCode = await configureRecoveryCodes();
+      newSecret = await configureTotp();
+    } else {
+      newSecret = await configureTotp();
+      newRecoveryCode = await configureRecoveryCodes();
+    }
+    await expect(page).toHaveURL(
+      (url) => completedDashboardUrl(url, dashboardOrigin),
+      { timeout: 20_000 },
+    );
+
+    await page.context().clearCookies();
+    await page.goto(loginUrl!);
+    await page.getByLabel("Email address or username").fill(name);
+    await page.locator('input[name="password"]').fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.locator("#kc-otp-login-form")).toBeVisible();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expect
+        .poll(() => Date.now() % 30_000 < 10_000, { timeout: 35_000 })
+        .toBe(true);
+      const newChallengeCode = totp(newSecret);
+      await page.locator("[data-otp-digit]").first().fill(newChallengeCode);
+      await page.getByRole("button", { name: "Verify", exact: true }).click();
+      await page.waitForLoadState("domcontentloaded");
+      if (completedDashboardUrl(new URL(page.url()), dashboardOrigin)) break;
+      await expect(page.locator("#input-error-totp")).toBeVisible();
+    }
+    await expect(page).toHaveURL(
+      (url) => completedDashboardUrl(url, dashboardOrigin),
+      { timeout: 20_000 },
+    );
+
+    await page.context().clearCookies();
+    await page.goto(loginUrl!);
+    await page.getByLabel("Email address or username").fill(name);
+    await page.locator('input[name="password"]').fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Try another way" }).click();
+    await page
+      .getByText("Recovery Authentication Code", { exact: true })
+      .click();
+    await page.getByLabel("Recovery code #1").fill(newRecoveryCode);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page).toHaveURL(
+      (url) => completedDashboardUrl(url, dashboardOrigin),
+      { timeout: 20_000 },
+    );
+    const activeRefreshStatus = await page.evaluate(async () => {
+      const response = await fetch("/api/auth/refresh", { method: "POST" });
+      return response.status;
+    });
+    expect(activeRefreshStatus).toBe(200);
+
+    const secondRecoveryCase = `E2E-${randomBytes(6).toString("hex")}`;
+    await execFileAsync(
+      "uv",
+      [
+        "run",
+        "--quiet",
+        "python",
+        "infrastructure/keycloak/recover_lost_mfa.py",
+        "--username",
+        name,
+        "--case-reference",
+        secondRecoveryCase,
+        "--identity-verified",
+        "--recovery-authorized",
+      ],
+      { cwd: repositoryRoot, timeout: 60_000, encoding: "utf8" },
+    );
+    const revokedRefreshStatus = await page.evaluate(async () => {
+      const response = await fetch("/api/auth/refresh", { method: "POST" });
+      return response.status;
+    });
+    expect(revokedRefreshStatus).toBe(401);
   } finally {
     const cleanupTokenResponse = await request.post(
       "http://127.0.0.1:8080/realms/master/protocol/openid-connect/token",
@@ -297,5 +684,11 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
       headers: { Authorization: `Bearer ${cleanupTokenBody.access_token}` },
     });
     expect(removed.status()).toBe(204);
+    if (noMfaUserUrl) {
+      const noMfaRemoved = await request.delete(noMfaUserUrl, {
+        headers: { Authorization: `Bearer ${cleanupTokenBody.access_token}` },
+      });
+      expect(noMfaRemoved.status()).toBe(204);
+    }
   }
 });

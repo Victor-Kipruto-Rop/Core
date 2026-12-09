@@ -85,6 +85,7 @@ async function mockWorkspaceApi(page: Page) {
         workspace_id: workspace?.id ?? workspaces[0].id,
         role: "viewer",
         permissions,
+        onboarding_completed: true,
       });
     }
     if (path.endsWith("/summary")) {
@@ -512,4 +513,99 @@ test("searches authorized workspaces and switches without retaining tenant cache
   await expect(
     page.getByRole("navigation", { name: "Breadcrumb" }),
   ).toContainText("Research");
+});
+
+test("accepts a pending invitation and completes workspace onboarding", async ({
+  page,
+}) => {
+  const invitedWorkspace = workspaces[1];
+  const invitation = {
+    id: "invitation-research",
+    workspace_id: invitedWorkspace.id,
+    workspace_name: invitedWorkspace.name,
+    role_name: "Analyst",
+    invited_by: "Workspace owner",
+    expires_at: "2026-07-01T00:00:00Z",
+  };
+  let invitationAccepted = false;
+  let onboardingCompleted = false;
+
+  await page.route("**/api/backend/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/api/backend/", "");
+    const respond = (data: unknown, status = 200) =>
+      route.fulfill({
+        status,
+        contentType: "application/json",
+        body: JSON.stringify({ data, meta: { request_id: "entry-flow-test" } }),
+      });
+
+    if (path === "auth/me") {
+      return respond({
+        id: "user-test",
+        email: "analyst@example.test",
+        display_name: "Test Analyst",
+        status: "active",
+        email_verified: true,
+      });
+    }
+    if (path === "workspaces") {
+      return respond(invitationAccepted ? [invitedWorkspace] : []);
+    }
+    if (path === "invitations/pending") {
+      return respond(invitationAccepted ? [] : [invitation]);
+    }
+    if (path === `invitations/${invitation.id}/accept`) {
+      invitationAccepted = true;
+      return respond({
+        workspace_id: invitedWorkspace.id,
+        status: "accepted",
+        already_accepted: false,
+      });
+    }
+    if (path === `workspaces/${invitedWorkspace.id}/context`) {
+      return respond({
+        workspace_id: invitedWorkspace.id,
+        role: "analyst",
+        permissions,
+        onboarding_completed: onboardingCompleted,
+      });
+    }
+    if (path === `workspaces/${invitedWorkspace.id}/onboarding/complete`) {
+      onboardingCompleted = true;
+      return respond({
+        workspace_id: invitedWorkspace.id,
+        onboarding_completed: true,
+      });
+    }
+    if (path.endsWith("/summary")) {
+      return respond({
+        data_sources: 0,
+        pipelines: 0,
+        datasets: 0,
+        pipeline_runs: 0,
+        failed_runs: 0,
+      });
+    }
+    return respond([], 200);
+  });
+
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Review your invitations" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Review and accept" }).click();
+
+  await expect(page).toHaveURL(/\/w\/research\/onboarding$/, {
+    timeout: 20_000,
+  });
+  await expect(
+    page.getByRole("heading", { name: "Welcome to Research" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Open workspace dashboard" }).click();
+
+  await expect(page).toHaveURL(/\/w\/research\/overview$/);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  expect(invitationAccepted).toBe(true);
+  expect(onboardingCompleted).toBe(true);
 });

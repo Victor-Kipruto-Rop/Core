@@ -25,7 +25,13 @@ export type AuthErrorCode =
   | "expired_session"
   | "invalid_transaction"
   | "restart_cookie"
-  | "service_unavailable";
+  | "service_unavailable"
+  | "email_verification_required"
+  | "account_disabled"
+  | "account_conflict"
+  | "temporarily_restricted"
+  | "provider_cancelled"
+  | "provider_unavailable";
 
 type AuthErrorPresentation = {
   icon?: LucideIcon;
@@ -57,7 +63,7 @@ const authErrors: Record<AuthErrorCode, AuthErrorPresentation> = {
       "Please start a fresh sign-in to securely access your Core workspace.",
     action: "Back to sign in",
     guidance:
-      "Your account remains secure. Contact your workspace administrator if the problem continues.",
+      "If a verification or password-recovery link expired, restart sign-in to request a new link. Contact your workspace administrator if the problem continues.",
   },
   restart_cookie: {
     heading: "Restart your sign-in",
@@ -72,6 +78,50 @@ const authErrors: Record<AuthErrorCode, AuthErrorPresentation> = {
     heading: "Authentication temporarily unavailable",
     description:
       "We're unable to connect to the authentication service right now. Please try again shortly.",
+    action: "Try again",
+  },
+  email_verification_required: {
+    icon: ShieldAlert,
+    heading: "Verify your email",
+    description:
+      "Check your inbox and open the verification link before continuing to Core.",
+    action: "Back to sign in",
+    guidance:
+      "If the link expired or was sent to the wrong inbox, return to sign-in and request a new verification email.",
+  },
+  account_disabled: {
+    icon: ShieldAlert,
+    heading: "Account unavailable",
+    description:
+      "This account is disabled or restricted. Contact your workspace administrator for assistance.",
+    action: "Back to sign in",
+  },
+  account_conflict: {
+    icon: ShieldAlert,
+    heading: "We couldn't finish account setup",
+    description:
+      "This identity needs review before it can access Core. Try another sign-in method or contact support.",
+    action: "Back to sign in",
+  },
+  temporarily_restricted: {
+    icon: Clock3,
+    heading: "Temporarily restricted",
+    description:
+      "Too many sign-in attempts were detected. Wait for the restriction to clear, then try again.",
+    action: "Try again",
+  },
+  provider_cancelled: {
+    icon: AlertCircle,
+    heading: "Sign-in was cancelled",
+    description:
+      "The external identity provider cancelled the sign-in request. No session was created.",
+    action: "Back to sign in",
+  },
+  provider_unavailable: {
+    icon: CloudOff,
+    heading: "Identity provider unavailable",
+    description:
+      "The external identity provider could not complete sign-in. Please try again shortly.",
     action: "Try again",
   },
 };

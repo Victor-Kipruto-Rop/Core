@@ -1,8 +1,8 @@
 # Authentication Audit
 
-Status: **IN_PROGRESS — local TOTP/recovery and registration verified; external federation and production delivery remain open**
+Status: **IN_PROGRESS: local TOTP/recovery and registration verified; external federation and production delivery remain open**
 
-Audit date: 2026-12-08
+Audit date: 2026-12-09
 
 ## Latest verified state
 
@@ -11,11 +11,31 @@ Audit date: 2026-12-08
   `infrastructure/keycloak/configure_recovery_codes.py`. The script was run
   twice successfully to check idempotence. A private database backup preceded
   the local upgrade; no persistent volume was removed.
-- A disposable Chromium browser user completed TOTP enrollment, generated
-  recovery codes, signed in with a fresh TOTP, and signed in with a recovery
-  code. Copy and download actions also passed; the test deleted the account
-  (1/1 passed). The recovery-code setup page now uses Core theme tokens after
-  inherited Keycloak markup failed dark-mode contrast checks.
+- Disposable Chromium browser users completed TOTP enrollment, generated
+  recovery codes, signed in with TOTP and recovery code, and were deleted in
+  teardown. The latest 1/1 flow also verified invalid TOTP, invalid and
+  consumed recovery codes, Axe-clean associated errors, lost-factor recovery,
+  session revocation, required re-enrollment, and both replacement sign-in
+  methods. Recovery-code copy/download actions also passed. The setup page
+  uses Core theme tokens after inherited Keycloak markup failed dark-mode
+  contrast checks.
+- Conditional enrollment is controlled by Keycloak's per-user required
+  actions; users without an enrollment action continue through the conditional
+  browser flow. The focused test rejects an invalid setup code with an inline
+  accessible error, requires recovery-code acknowledgement, and verifies a
+  persisted `UPDATE_TOTP` event without exposing TOTP or recovery secrets.
+- Authenticator and recovery-code challenge failures remain on their Keycloak
+  forms, mark the relevant field invalid, and associate error feedback with
+  that field. Full authenticator codes can be pasted. Keycloak's configured
+  brute-force protection controls retry limits.
+- Losing all MFA factors requires an operator-led recovery through
+  `infrastructure/keycloak/recover_lost_mfa.py`; this is not a self-service
+  MFA bypass. The operation requires a verified account, case reference, and
+  explicit identity-verification and approval confirmations. It revokes
+  sessions, removes only OTP and recovery-code credentials, clears brute-force
+  state, and requires both enrollment actions. Keycloak admin events are
+  enabled without event details, and the operator command emits a structured
+  case record without credential secrets.
 - Registration presents one password input and passed an actual disposable
   Keycloak registration submission; the test deleted that account. Keycloak's
   server validator still receives the matching hidden confirmation value.
@@ -46,11 +66,29 @@ with this latest state.
   email verification, TOTP/recovery-code MFA, and identity-broker redirects.
 - The Keycloak realm uses registration, email verification, password reset,
   remember-me, brute-force protection, and a 12-character password policy.
+- The realm stores `UPDATE_TOTP` user events so successful authenticator
+  enrollment has an auditable event record. Recovery-code setup is separately
+  gated by the Keycloak required action and a required user acknowledgement.
+- Password recovery uses a copied Keycloak reset flow with a cluster-shared
+  fixed-window throttle (three requests per account and twenty per source
+  address per 15 minutes). Unknown, disabled, throttled, and email-delivery
+  failure paths use the same confirmation and do not send a reset link.
+- Recovery links are Keycloak-signed, single-use action tokens with a
+  15-minute lifespan. Invalid or consumed links offer a fresh recovery request.
+  The password policy is shown beside the new-password form.
+- The focused local Chromium acceptance verifies the exact 900-second token
+  claim, per-account email limit, generic unknown-account response, token
+  replay rejection, audit event, online/offline session revocation, and
+  successful sign-in with the new password.
+- The password-update event listener revokes all online and offline user
+  sessions. Keycloak persists reset-request, reset-token, and password-update
+  events for seven days; raw user-event logging is not enabled.
 - The Next.js application starts authorization-code/OIDC flows with
   PKCE S256, state, nonce, secure flow cookies, and same-origin return paths.
-- The callback validates the authorization state and nonce, exchanges the code,
-  verifies the signed RS256 ID token, and stores access/refresh tokens only in
-  HttpOnly cookies.
+- The callback atomically consumes the authorization transaction from Redis,
+  validates the nonce, exchanges the code, verifies the signed RS256 ID token,
+  provisions the application identity, and stores access/refresh tokens in
+  Redis behind an opaque HttpOnly session cookie.
 - The API/backend proxy validates bearer tokens, refreshes sessions on upstream
   401 responses, enforces an allowlisted proxy path set, and applies CSRF/origin
   checks to state-changing proxy requests.
@@ -71,12 +109,14 @@ with this latest state.
 
 ## Missing functionality
 
-- Google and GitHub providers are enabled locally; authorized live callbacks,
-  real cancellation/error behavior, and account-linking behavior remain
-  unverified.
+- Google and GitHub providers are enabled locally. GitHub's OAuth authorization
+  redirect and simulated broker cancellation are verified, but successful
+  authorized callbacks, real user-authorized cancellation, and GitHub
+  account-linking/duplicate-email behavior remain unverified.
 - Microsoft is not configured and is excluded from provider presentation.
-- Disposable local accounts cover password registration and MFA; authorized
-  external provider accounts are not available to this test session.
+- Disposable local accounts cover password registration and MFA. Authorized
+  Google account linking was verified separately; no authorized GitHub test
+  account is available for callback and linking acceptance.
 - SMTP delivery uses local Mailpit; production SMTP/provider configuration is
   not verified.
 - Production invitation-email delivery remains unverified; the management UI
@@ -96,8 +136,9 @@ with this latest state.
 - The live realm display name, login theme, email theme, realm SMTP sender,
   password policy, and dashboard client callbacks were synchronized during this
   audit.
-- The completion report still records older live-state observations and must be
-  updated to distinguish this audit snapshot from external OAuth blockers.
+- The completion report records both historical live-state observations and
+  the later verified GitHub broker redirect/cancellation result; neither is an
+  authorized GitHub callback.
 - No provider secrets or provider state are stored in source or browser storage.
 
 ## Incorrect states and UI defects
@@ -145,8 +186,8 @@ database models and migrations.
 
 ## Remaining human/external verification
 
-- Authorized Google and GitHub account sign-in callbacks, real provider
-  cancellation/outage behavior, account linking, and duplicate-email linking.
+- Authorized GitHub sign-in callback, account linking, duplicate-email
+  behavior, and user-authorized cancellation/outage behavior.
 - Confirmation that the Google OAuth app branding shown at sign-in is the
   intended app.
 - Production SMTP credentials and production email-domain authentication.
@@ -155,8 +196,9 @@ database models and migrations.
 
 ## External blockers
 
-1. Authorized Google and GitHub test accounts for successful callbacks,
-   cancellation, outage, and account-linking verification.
+1. An authorized disposable GitHub test account for successful callback,
+   account linking, duplicate-email, and user-authorized cancellation/error
+   verification.
 2. Confirm the Google sign-in page's OAuth-app branding before authorizing a
    real callback test.
 3. Production SMTP credentials and sender-domain authentication.
@@ -164,10 +206,13 @@ database models and migrations.
 
 ## Verification evidence
 
-- Google and GitHub providers are enabled in the live realm. Both real
-  provider sign-in pages load; simulated `access_denied` broker callbacks
-  returned safe notices. Authorized callbacks and account linking were not
-  tested.
+- Google and GitHub providers are enabled in the live realm. The GitHub
+  provider redirects to GitHub's OAuth authorization flow with the broker
+  callback URI and `read:user user:email` scopes. A simulated `access_denied`
+  response at the live Keycloak broker returns to its sign-in page with an
+  accessible provider-specific notice. This did not complete GitHub
+  authorization; an authorized callback and account-linking flow remain
+  untested.
 - Disposable local Keycloak flows verified password login, registration,
   email verification, password recovery, TOTP enrollment/valid-code sign-in,
   recovery-code generation/sign-in, and invitation email delivery through
@@ -175,6 +220,9 @@ database models and migrations.
 - The 48-case Chromium viewport/Axe/screenshot matrix passed for sign-in,
   registration, and recovery in light/dark themes at 320, 360, 390, 430, 768,
   1024, 1440, and 1920px.
+- A newer live GitHub broker acceptance verified the authorization redirect
+  and simulated cancellation. See the dedicated GitHub broker section below;
+  this does not complete the authorized callback matrix.
 - Dashboard lint and typecheck passed; 64 Vitest tests passed.
 - `uv run pytest --no-cov`: 101 passed, 4 skipped. The skips are the
   host-side infrastructure checks, whose endpoints are unavailable outside
@@ -215,10 +263,11 @@ dashboard at `localhost:3001`:
   generating fresh state, nonce, PKCE verifier/challenge, and a per-transaction
   HttpOnly cookie.
 - The prior dashboard OIDC flow used the same four cookie names in every tab.
-  A regression test failed on that behavior. Transactions now use distinct
-  state-keyed cookies scoped to `/api/auth/callback`; this also prevents the
-  verifier cookie from being sent to Keycloak when both services use
-  `localhost`.
+  That design was superseded by diagram 26: the PKCE verifier, nonce, and safe
+  return path are now stored in Redis under the transaction state and consumed
+  atomically by the callback. The browser does not receive transaction cookies
+  or OIDC tokens; it receives only an opaque session cookie after provisioning
+  and Redis session persistence succeed.
 
 The precise browser-side reason for the historical missing `KC_RESTART`
 cookie remains unproven: retained Keycloak events do not include a browser
@@ -259,6 +308,46 @@ behavior, and a successful sign-in after this specific restart recovery path
 remain unverified. The missing `KC_RESTART` cause remains unproven, so the
 overall phase status remains **IN_PROGRESS**.
 
-Latest dashboard verification: lint and typecheck passed, and 64 Vitest tests
-passed. The separate Python suite and infrastructure results are recorded
-above.
+## 2026-12-09 authentication failure recovery
+
+- Keycloak's generic action-link error now explains both verification-email
+  resend and password-reset recovery instead of labeling every invalid link a
+  password-reset link. Its generic error guidance also covers the callback
+  behavior observed for invalid links. Recovery remains within Keycloak; no
+  unauthenticated account lookup or resend endpoint was added.
+- Dashboard `invalid_transaction` guidance directs users with expired
+  verification or password-recovery links to restart sign-in and request a new
+  link. OIDC callback failures preserve only a validated same-origin return
+  path, and restricted provisioning failures map to the support-facing
+  account-disabled recovery.
+- Chromium acceptance passed for invalid-password retry, registration
+  verification-email resend with a second message confirmed in Mailpit, and
+  invalid/replayed password-reset links. Dashboard tests verify all auth error
+  actions, safe return destinations, and restricted-account callback handling.
+- The actual expired-token timeout, historical `KC_RESTART` cookie-loss
+  scenario, successful full sign-in after that recovery, and multi-tab browser
+  completion remain unverified. This work does not close P03-04.
+
+Latest dashboard verification for this recovery work: 125 Vitest tests passed,
+dashboard lint and typecheck passed, and the production dashboard build and
+`docker compose config --quiet` passed. Three focused Chromium browser tests
+passed across password recovery, registration resend, and invalid credentials.
+
+## 2026-12-09 GitHub broker verification
+
+The live Keycloak realm has the GitHub identity provider enabled with OAuth
+client credentials configured, `read:user user:email` scope, `trustEmail`
+disabled, and provider-token storage disabled. The browser test follows the
+real broker redirect to GitHub and verifies the public authorization parameters
+and registered Keycloak broker callback. It then submits a simulated
+`access_denied` result to the broker callback; Keycloak returns to its login
+screen with an accessible GitHub-specific error and no dashboard session.
+
+The provider-configuration tests also assert that GitHub email is not trusted
+automatically, provider tokens are not stored, and the provider is not
+configured as link-only. These checks do not prove a successful OAuth callback
+or identity linking. An authorized GitHub account is still required to test
+those flows, duplicate-email behavior, and actual user cancellation.
+
+At the earlier recovery UI review, dashboard lint and typecheck passed and
+64 Vitest tests passed. Current recovery acceptance evidence is recorded above.

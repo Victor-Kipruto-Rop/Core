@@ -1,0 +1,30 @@
+flowchart TD
+    Created[Create workspace and owner membership in one transaction] --> Setup[Load resumable owner setup state]
+    Setup --> Owner{Active owner?}
+    Owner -->|No| Member[Continue member onboarding flow]
+    Owner -->|Yes| Preferences[Choose default sync mode]
+    Preferences --> SavePreferences[Persist preference and audit update]
+    SavePreferences --> Team{Invite teammates now?}
+    Team -->|Invite| Invitation[Create invitation and report email delivery]
+    Team -->|Skip| TeamSkipped[Persist explicit team skip]
+    Invitation --> TeamDecision[Persist team decision]
+    TeamSkipped --> SourceChoice
+    TeamDecision --> SourceChoice{Configure a data source?}
+    SourceChoice -->|Skip| SourceSkipped[Persist explicit source skip]
+    SourceChoice -->|Configure| Connector[Select executable connector with connection-test support]
+    Connector --> Credential[Optionally reference an authorized workspace credential]
+    Credential --> PersistSource[Save source, then mark setup pending]
+    PersistSource --> Test[Run server-side connection test]
+    Test --> TestPassed{Test passed?}
+    TestPassed -->|No| Retry[Show error and allow retry or explicit skip]
+    Retry --> Test
+    TestPassed -->|Yes| SourceVerified[Persist tested source as connected]
+    SourceSkipped --> Review[Review workspace and validate readiness]
+    SourceVerified --> Review
+    Review --> Ready{Server readiness checks pass?}
+    Ready -->|No| Resume[Show blockers and resume the relevant step]
+    Resume --> Preferences
+    Resume --> Team
+    Resume --> SourceChoice
+    Ready -->|Yes| Complete[Persist membership completion and audit event]
+    Complete --> Dashboard[Open workspace dashboard]

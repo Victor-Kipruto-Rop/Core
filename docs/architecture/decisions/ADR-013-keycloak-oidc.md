@@ -15,8 +15,53 @@
   their own backup and validation. See the
   [Keycloak recovery-code support announcement](https://www.keycloak.org/2025/10/recovery-codes)
   and [26.3 upgrade guide](https://www.keycloak.org/docs/26.3.5/upgrading/).
+- MFA enrollment audit follow-up (2026-12-09): Keep enrollment conditional
+  through per-user Keycloak required actions instead of forcing it on every
+  account. The recovery-code setup script enables the `UPDATE_TOTP` event and
+  the local acceptance verifies that Keycloak persists it without TOTP or
+  recovery secrets. The built-in recovery-code page requires explicit user
+  acknowledgement before completing enrollment. Provisioning assigns both
+  `CONFIGURE_TOTP` and `CONFIGURE_RECOVERY_AUTHN_CODES` to accounts that must
+  complete the full enrollment path.
+- MFA challenge and lost-factor recovery follow-up (2026-12-09): Keep TOTP and
+  one-time recovery codes as Keycloak-owned MFA alternatives. Invalid and
+  consumed factors stay in the challenge flow and use Keycloak brute-force
+  limits; the Core theme accepts pasted authenticator codes and associates
+  challenge errors accessibly. Lost access to every factor is an operator-led
+  recovery, not an end-user bypass. `recover_lost_mfa.py` requires an exact
+  verified account, an approved case reference, explicit independent-identity
+  verification and recovery-approval confirmations, revokes sessions, removes
+  only OTP/recovery credentials, clears brute-force state, and assigns both
+  enrollment required actions. Keycloak admin events capture mutations with
+  event details disabled; the command emits a structured case record without
+  credential secrets. See flowchart 22.
 - Constraints: Production credentials, TLS and issuer/audience configuration must be externally managed.
 - UI boundary: Core styles Keycloak's provider-generated field macros in its
   login theme and preserves Keycloak's form actions, validation, and password
   visibility behavior. Next.js onboarding uses matching input tokens without
   collecting identity credentials.
+- Password recovery follow-up: Keep the reset flow inside Keycloak. The
+  `password-recovery` provider adds distributed fixed-window limits (three
+  requests per account and twenty per source address per 15 minutes), handles
+  successful password-update events by removing online and offline sessions,
+  and relies on Keycloak's persisted event store for reset audit records. The
+  custom provider is built into the pinned Keycloak image by
+  `infrastructure/keycloak/Dockerfile`; run
+  `python3 infrastructure/keycloak/configure_password_recovery.py` after
+  Keycloak is available to install the idempotent reset-flow execution and
+  realm configuration. Recovery action tokens use Keycloak's configured
+  lifespan and are single-use. The configured local Mailpit SMTP endpoint is development-only;
+  production SMTP and sender-domain authentication remain operational
+  prerequisites.
+- OIDC session and provisioning follow-up (2026-12-09): Keep PKCE verifier,
+  state, nonce, access token, and refresh token server-side in Redis. OIDC
+  transactions are state-keyed, single-use, and expire after ten minutes.
+  Authenticated sessions use a random opaque browser cookie; Redis stores the
+  token pair behind a hash key with a 30-minute TTL. The callback validates the
+  ID token, then calls FastAPI `/api/v1/auth/provision` before creating the
+  session. FastAPI validates the access token, synchronizes the identity, and
+  resolves active workspace roles and permissions from PostgreSQL. Redis
+  failures stop login and protected requests fail closed. Compose connects
+  Next.js to Redis only through the isolated `auth_sessions` network; production
+  deployments must configure `REDIS_URL` with the required authentication and
+  TLS. See [flow 26](../../flowcharts/26-phase03-oidc-session-provisioning.md).

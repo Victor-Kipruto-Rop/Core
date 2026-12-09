@@ -36,7 +36,7 @@ test("public legal routes show unpublished status without authentication", async
     if (path === "/privacy" && privacyMode === "draft") {
       await expect(
         page.getByRole("heading", {
-          name: "Draft only — not approved or effective",
+          name: "Draft only. Not approved or effective.",
         }),
       ).toBeVisible();
       await expect(

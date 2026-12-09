@@ -41,7 +41,7 @@ export function WorkspaceCreateForm({ onCancel }: { onCancel?: () => void }) {
         operationId: response.data.id,
       });
       await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
-      router.replace(`/w/${encodeURIComponent(response.data.slug)}/overview`);
+      router.replace(`/w/${encodeURIComponent(response.data.slug)}/onboarding`);
     },
     onError: (error) => {
       const message = errorMessage(error);

@@ -16,6 +16,12 @@ const errorCodes = new Set<string>([
   "invalid_transaction",
   "restart_cookie",
   "service_unavailable",
+  "email_verification_required",
+  "account_disabled",
+  "account_conflict",
+  "temporarily_restricted",
+  "provider_cancelled",
+  "provider_unavailable",
 ]);
 
 function firstValue(value?: string | string[]) {

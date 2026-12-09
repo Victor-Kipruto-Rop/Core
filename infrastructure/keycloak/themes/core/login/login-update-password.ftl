@@ -4,7 +4,7 @@
     <#if section = "header">
         Set new password
     <#elseif section = "form">
-        <p class="core-auth-description">Choose a strong password for your Core workspace.</p>
+        <p class="core-auth-description">Use at least 12 characters with an uppercase letter, a lowercase letter, and a digit.</p>
         <form id="kc-passwd-update-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post">
             <@field.password name="password-new" required=true label=msg("passwordNew") autofocus=true autocomplete="new-password" />
             <@field.password name="password-confirm" required=true label=msg("passwordConfirm") autocomplete="new-password" />

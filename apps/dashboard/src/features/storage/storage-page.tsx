@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Cloud, Download, Plus, RefreshCw, UploadCloud } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -321,6 +321,7 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [credentialDrawerOpen, setCredentialDrawerOpen] = useState(false);
+  const [uploadDrawerOpen, setUploadDrawerOpen] = useState(false);
   const [objectPage, setObjectPage] = useState(1);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadConnectionId, setUploadConnectionId] = useState("");
@@ -328,6 +329,7 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
     "bronze" | "documents" | "artifacts"
   >("documents");
   const [uploadInputKey, setUploadInputKey] = useState(0);
+  const uploadAbortController = useRef<AbortController | null>(null);
   const [holdObject, setHoldObject] = useState<StorageObject | null>(null);
   const [holdReason, setHoldReason] = useState("");
   const [releaseReason, setReleaseReason] = useState("");
@@ -434,16 +436,23 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
       if (file.size === 0 || file.size > MAX_DIRECT_UPLOAD_BYTES) {
         throw new Error("Choose a file between 1 byte and 5 MB.");
       }
-      return api.uploadStorageObject(workspaceId, {
-        connection_id: connectionId,
-        layer,
-        filename: file.name,
-        content_type: file.type || "application/octet-stream",
-        content_base64: await fileToBase64(file),
-        idempotency_key: crypto.randomUUID(),
-      });
+      uploadAbortController.current = new AbortController();
+      return api.uploadStorageObject(
+        workspaceId,
+        {
+          connection_id: connectionId,
+          layer,
+          filename: file.name,
+          content_type: file.type || "application/octet-stream",
+          content_base64: await fileToBase64(file),
+          idempotency_key: crypto.randomUUID(),
+        },
+        uploadAbortController.current.signal,
+      );
     },
     onSuccess: async () => {
+      uploadAbortController.current = null;
+      setUploadDrawerOpen(false);
       setUploadFile(null);
       setUploadInputKey((current) => current + 1);
       setObjectPage(1);
@@ -457,7 +466,14 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
         }),
       ]);
     },
-    onError: (error) => notify.fromError(error),
+    onError: (error) => {
+      uploadAbortController.current = null;
+      if (error instanceof DOMException && error.name === "AbortError") {
+        notify.info("Upload cancelled.");
+        return;
+      }
+      notify.fromError(error);
+    },
   });
   const downloadMutation = useMutation({
     mutationFn: (objectId: string) =>
@@ -634,6 +650,10 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
     ],
     [downloadMutation, permissions, workspaceId],
   );
+  const writableConnections = (connectionsQuery.data ?? []).filter(
+    (connection) =>
+      connection.write_enabled && connection.status === "configured",
+  );
 
   if (workspaceQuery.isPending || accessQuery.isPending)
     return (
@@ -663,6 +683,15 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
         description="Review stored objects, manage workspace connections and verify access to existing buckets."
         actions={
           <>
+            {permissions.has("storage.connections.manage") && (
+              <button
+                className="button button-secondary"
+                onClick={() => setUploadDrawerOpen(true)}
+                type="button"
+              >
+                <UploadCloud aria-hidden="true" size={16} /> Upload a file
+              </button>
+            )}
             <button
               className="button button-secondary"
               disabled={connectionsQuery.isFetching}
@@ -793,11 +822,42 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
           />
         )}
       </Section>
-      {permissions.has("storage.connections.manage") && (
-        <Section
-          title="Upload a file"
-          description="Add a file to Bronze, documents, or artifacts using a writable storage connection. Files up to 5 MB are supported here."
-        >
+      <Drawer
+        description="Upload a file up to 5 MB to Bronze, documents, or artifacts using a writable storage connection."
+        onOpenChange={(open) => {
+          if (!open && uploadMutation.isPending) {
+            uploadAbortController.current?.abort();
+          }
+          setUploadDrawerOpen(open);
+        }}
+        open={uploadDrawerOpen}
+        title="Upload a file"
+      >
+        {connectionsQuery.isPending ? (
+          <LoadingState label="Loading writable storage connections" />
+        ) : connectionsQuery.isError ? (
+          <ErrorState
+            error={connectionsQuery.error}
+            onRetry={() => void connectionsQuery.refetch()}
+          />
+        ) : writableConnections.length === 0 ? (
+          <EmptyState
+            title="No writable storage connections"
+            description="Add a configured storage connection with write access before uploading."
+            action={
+              <button
+                className="button button-primary"
+                onClick={() => {
+                  setUploadDrawerOpen(false);
+                  setDrawerOpen(true);
+                }}
+                type="button"
+              >
+                <Plus aria-hidden="true" size={16} /> Add connection
+              </button>
+            }
+          />
+        ) : (
           <form
             className="form-stack"
             onSubmit={(event) => {
@@ -818,17 +878,11 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
                 onChange={(event) => setUploadConnectionId(event.target.value)}
               >
                 <option value="">Choose a connection</option>
-                {(connectionsQuery.data ?? [])
-                  .filter(
-                    (connection) =>
-                      connection.write_enabled &&
-                      connection.status === "configured",
-                  )
-                  .map((connection) => (
-                    <option key={connection.id} value={connection.id}>
-                      {connection.name} · {connection.bucket}
-                    </option>
-                  ))}
+                {writableConnections.map((connection) => (
+                  <option key={connection.id} value={connection.id}>
+                    {connection.name} · {connection.bucket}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="form-field">
@@ -871,9 +925,18 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
               <UploadCloud aria-hidden="true" size={16} />
               {uploadMutation.isPending ? "Uploading…" : "Upload file"}
             </button>
+            {uploadMutation.isPending && (
+              <button
+                className="button button-secondary"
+                type="button"
+                onClick={() => uploadAbortController.current?.abort()}
+              >
+                Cancel upload
+              </button>
+            )}
           </form>
-        </Section>
-      )}
+        )}
+      </Drawer>
       <Drawer
         description="Reference an existing bucket and workspace credential. The bucket is checked only when you run Test connection."
         onOpenChange={setDrawerOpen}

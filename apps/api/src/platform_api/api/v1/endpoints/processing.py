@@ -13,11 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ....core.workspace_context import WorkspaceContext, require_workspace_permission
 from ....database.session import get_db_session
-from ....models.audit import AuditLog
+from ....models.audit import AuditLog, OutboxEvent
 from ....models.dataset import Dataset, DatasetVersion
 from ....models.processing import ProcessingRun, QuarantineRecord
 from ....processing.contracts import QualityRule, TransformationContract
+from ....processing.profiling import profile_records
 from ....processing.runtime import process_records
+from ....processing.schema import infer_record_schema
 
 # Pydantic payload JSON lists are validated at runtime by processing contracts.
 # pyright: reportUnknownVariableType=false, reportUnnecessaryCast=false
@@ -66,6 +68,8 @@ async def create_processing_run(
 
     try:
         result = process_records(payload.records, contract=contract, rules=rules)
+        schema_definition = infer_record_schema(result.valid_records)
+        profile_summary = profile_records(result.valid_records)
         valid_bytes = json.dumps(
             result.valid_records,
             sort_keys=True,
@@ -123,7 +127,7 @@ async def create_processing_run(
                 dataset_type="tabular",
                 storage_layer="local",
                 storage_uri=silver_object.object_key,
-                schema_definition={"type": "record", "fields": {}},
+                schema_definition=schema_definition,
                 record_count=result.valid_record_count,
                 size_bytes=silver_object.byte_size,
                 classification="internal",
@@ -133,6 +137,7 @@ async def create_processing_run(
             await session.flush()
         else:
             dataset.storage_uri = silver_object.object_key
+            dataset.schema_definition = schema_definition
             dataset.record_count = result.valid_record_count
             dataset.size_bytes = silver_object.byte_size
             dataset.status = "ready"
@@ -186,7 +191,8 @@ async def create_processing_run(
             dataset_id=dataset.id,
             version_number=next_version,
             storage_uri=silver_object.object_key,
-            schema_definition={"type": "record", "fields": {}},
+            schema_definition=schema_definition,
+            profile_summary=profile_summary,
             checksum=silver_object.checksum_sha256,
             record_count=result.valid_record_count,
             size_bytes=silver_object.byte_size,
@@ -259,6 +265,23 @@ async def create_processing_run(
                 created_at=datetime.now(UTC),
             )
         )
+        session.add(
+            OutboxEvent(
+                workspace_id=workspace_id,
+                event_type="processing.completed",
+                aggregate_type="processing_run",
+                aggregate_id=run.id,
+                payload={
+                    "processing_run_id": str(run.id),
+                    "dataset_id": str(dataset.id),
+                    "valid_record_count": result.valid_record_count,
+                    "quarantine_record_count": result.quarantined_record_count,
+                },
+                status="pending",
+                attempt_count=0,
+                available_at=datetime.now(UTC),
+            )
+        )
         await session.commit()
     except Exception as exc:
         await session.rollback()
@@ -267,6 +290,18 @@ async def create_processing_run(
         run.error_summary = str(exc)[:2000]
         run.completed_at = datetime.now(UTC)
         session.add(run)
+        session.add(
+            OutboxEvent(
+                workspace_id=workspace_id,
+                event_type="processing.failed",
+                aggregate_type="processing_run",
+                aggregate_id=run.id,
+                payload={"processing_run_id": str(run.id), "error_code": run.error_code},
+                status="pending",
+                attempt_count=0,
+                available_at=run.completed_at,
+            )
+        )
         await session.commit()
         raise
 

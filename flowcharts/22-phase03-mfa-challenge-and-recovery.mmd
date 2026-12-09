@@ -1,0 +1,25 @@
+flowchart TD
+    Authenticated[Primary authentication successful] --> Method{Verification method}
+    Method -->|Authenticator code| TOTP[Enter or paste authenticator code]
+    TOTP --> TOTPValid{TOTP valid?}
+    TOTPValid -->|No| TOTPError[Show associated error; retry within Keycloak limits]
+    TOTPError --> TOTP
+    TOTPValid -->|Yes| Verified[Second factor verified]
+    Method -->|Recovery code| Recovery[Enter saved recovery code]
+    Recovery --> RecoveryValid{Valid and unused?}
+    RecoveryValid -->|No| RecoveryError[Show associated error; retry within Keycloak limits]
+    RecoveryError --> Recovery
+    RecoveryValid -->|Yes| Consume[Consume one-time recovery code]
+    Consume --> Verified
+    Method -->|Authenticator unavailable| Support[Start secure account-recovery request]
+    Support --> Identity{Identity independently verified and recovery approved?}
+    Identity -->|No| Deny[Do not change credentials; use verified support process]
+    Identity -->|Yes| Operator[Authorized operator runs audited Keycloak recovery]
+    Operator --> Revoke[Revoke sessions and old TOTP/recovery credentials]
+    Revoke --> Require[Require TOTP and recovery-code re-enrollment]
+    Require --> ReEnroll[User signs in and completes Keycloak required actions]
+    ReEnroll --> Verified
+    Verified --> OIDC[Complete OIDC authentication]
+    OIDC --> Session[Establish secure dashboard session]
+    Session --> Authorization[Authorize workspace access]
+    Authorization --> Dashboard[Core Dashboard]

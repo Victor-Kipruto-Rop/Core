@@ -80,14 +80,28 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
+  pendingInvitations: async (signal?: AbortSignal) =>
+    request<PendingWorkspaceInvitation[]>("invitations/pending", {
+      signal,
+    }).then((response) => response.data),
   acceptInvitation: async (token: string) =>
     request<InvitationAcceptance>("invitations/accept", {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
+  acceptPendingInvitation: async (invitationId: string) =>
+    request<InvitationAcceptance>(
+      `invitations/${encodeURIComponent(invitationId)}/accept`,
+      { method: "POST" },
+    ),
   invitations: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceInvitation[]>(
       `workspaces/${encodeURIComponent(workspaceId)}/invitations`,
+      { signal },
+    ).then((response) => response.data),
+  workspaceMembers: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceMember[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/members`,
       { signal },
     ).then((response) => response.data),
   createInvitation: async (
@@ -123,10 +137,268 @@ export const api = {
         signal,
       },
     ),
+  workspaceOnboarding: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceOnboardingState>(
+      `workspaces/${encodeURIComponent(workspaceId)}/onboarding`,
+      { signal },
+    ),
+  updateWorkspaceOnboardingPreferences: async (
+    workspaceId: string,
+    preferences: WorkspaceOnboardingPreferences,
+  ) =>
+    request<{
+      preferences: WorkspaceOnboardingPreferences;
+      preferences_completed: boolean;
+    }>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/preferences`, {
+      method: "PUT",
+      body: JSON.stringify(preferences),
+    }),
+  updateWorkspaceOnboardingStep: async (
+    workspaceId: string,
+    payload: WorkspaceOnboardingStepUpdate,
+  ) =>
+    request<WorkspaceOnboardingState>(
+      `workspaces/${encodeURIComponent(workspaceId)}/onboarding/steps`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  workspaceOnboardingReadiness: async (
+    workspaceId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<WorkspaceReadiness>(
+      `workspaces/${encodeURIComponent(workspaceId)}/onboarding/readiness`,
+      { signal },
+    ),
+  completeWorkspaceOnboarding: async (workspaceId: string) =>
+    request<{ workspace_id: string; onboarding_completed: boolean }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/onboarding/complete`,
+      { method: "POST" },
+    ),
   workspaceSummary: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceSummary>(
       `workspaces/${encodeURIComponent(workspaceId)}/summary`,
       { signal },
+    ),
+  notifications: async (
+    workspaceId: string,
+    options: {
+      limit?: number;
+      offset?: number;
+      unread?: boolean;
+      archived?: boolean;
+      category?: string;
+      search?: string;
+      severity?: NotificationSeverity;
+      signal?: AbortSignal;
+    } = {},
+  ) => {
+    const query = new URLSearchParams({
+      limit: String(options.limit ?? 25),
+      offset: String(options.offset ?? 0),
+    });
+    if (options.unread) query.set("unread", "true");
+    if (options.archived) query.set("archived", "true");
+    if (options.category) query.set("category", options.category);
+    if (options.search) query.set("search", options.search);
+    if (options.severity) query.set("severity", options.severity);
+    return request<NotificationPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notifications?${query}`,
+      { signal: options.signal },
+    ).then((response) => response.data);
+  },
+  notificationUnreadCount: async (workspaceId: string, signal?: AbortSignal) =>
+    request<{ count: number }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notifications/unread-count`,
+      { signal },
+    ).then((response) => response.data),
+  markNotificationRead: async (workspaceId: string, notificationId: string) =>
+    request<NotificationItem>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notifications/${encodeURIComponent(notificationId)}/read`,
+      { method: "PATCH" },
+    ).then((response) => response.data),
+  markNotificationUnread: async (workspaceId: string, notificationId: string) =>
+    request<NotificationItem>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notifications/${encodeURIComponent(notificationId)}/unread`,
+      { method: "PATCH" },
+    ).then((response) => response.data),
+  archiveNotification: async (workspaceId: string, notificationId: string) =>
+    request<NotificationItem>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notifications/${encodeURIComponent(notificationId)}/archive`,
+      { method: "PATCH" },
+    ).then((response) => response.data),
+  markAllNotificationsRead: async (workspaceId: string) =>
+    request<{ updated: number }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notifications/read-all`,
+      { method: "POST" },
+    ).then((response) => response.data),
+  notificationChannels: async (workspaceId: string, signal?: AbortSignal) =>
+    request<NotificationChannelItem[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-channels`,
+      { signal },
+    ).then((response) => response.data),
+  createNotificationChannel: async (
+    workspaceId: string,
+    payload: NotificationChannelCreate,
+  ) =>
+    request<NotificationChannelItem>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-channels`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  disableNotificationChannel: async (workspaceId: string, channelId: string) =>
+    request<{ id: string; enabled: false }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-channels/${encodeURIComponent(channelId)}`,
+      { method: "DELETE" },
+    ).then((response) => response.data),
+  testNotificationChannel: async (workspaceId: string, channelId: string) =>
+    request<{
+      accepted: boolean;
+      meaning: string;
+      tested_at: string;
+    }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-channels/${encodeURIComponent(channelId)}/test`,
+      { method: "POST" },
+    ).then((response) => response.data),
+  notificationPreferences: async (workspaceId: string, signal?: AbortSignal) =>
+    request<NotificationPreferenceItem[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-preferences`,
+      { signal },
+    ).then((response) => response.data),
+  saveNotificationPreference: async (
+    workspaceId: string,
+    payload: NotificationPreferenceUpdate,
+  ) =>
+    request<NotificationPreferenceItem>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-preferences`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  removeNotificationPreference: async (
+    workspaceId: string,
+    eventType: string,
+    channelType: string,
+  ) => {
+    const query = new URLSearchParams({
+      event_type: eventType,
+      channel_type: channelType,
+    });
+    return request<{ deleted: boolean }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-preferences?${query}`,
+      { method: "DELETE" },
+    ).then((response) => response.data);
+  },
+  notificationDeliveries: async (workspaceId: string, signal?: AbortSignal) =>
+    request<NotificationDeliveryPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-deliveries?limit=25&offset=0`,
+      { signal },
+    ).then((response) => response.data),
+  monitoringSummary: async (
+    workspaceId: string,
+    period: MonitoringPeriod,
+    signal?: AbortSignal,
+  ) =>
+    request<MonitoringSummary>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/summary?period=${period}`,
+      { signal },
+    ),
+  monitoringServices: async (workspaceId: string, signal?: AbortSignal) =>
+    request<MonitoringServices>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/services`,
+      { signal },
+    ),
+  monitoringPipelines: async (
+    workspaceId: string,
+    period: MonitoringPeriod,
+    signal?: AbortSignal,
+  ) =>
+    request<MonitoringRun[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/pipelines?period=${period}`,
+      { signal },
+    ),
+  monitoringLogs: async (
+    workspaceId: string,
+    options: {
+      period: MonitoringPeriod;
+      severity?: string;
+      correlationId?: string;
+      signal?: AbortSignal;
+    },
+  ) => {
+    const query = new URLSearchParams({ period: options.period });
+    if (options.severity) query.set("severity", options.severity);
+    if (options.correlationId)
+      query.set("correlation_id", options.correlationId);
+    return request<MonitoringLog[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/logs?${query}`,
+      { signal: options.signal },
+    );
+  },
+  monitoringTraces: async (
+    workspaceId: string,
+    period: MonitoringPeriod,
+    signal?: AbortSignal,
+  ) =>
+    request<MonitoringTrace[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/traces?period=${period}`,
+      { signal },
+    ),
+  monitoringAlerts: async (workspaceId: string, signal?: AbortSignal) =>
+    request<MonitoringAlert[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/alerts`,
+      { signal },
+    ),
+  acknowledgeMonitoringAlert: async (
+    workspaceId: string,
+    alertType: "pipeline_run" | "ingestion_run" | "processing_run",
+    resourceId: string,
+    note?: string,
+  ) =>
+    request<MonitoringAlertAction>(
+      `workspaces/${encodeURIComponent(workspaceId)}/monitoring/alerts/${alertType}/${encodeURIComponent(resourceId)}/acknowledge`,
+      { method: "POST", body: JSON.stringify({ note }) },
+    ),
+  platformMonitoringServices: async (signal?: AbortSignal) =>
+    request<PlatformMonitoringServices>("monitoring/platform/services", {
+      signal,
+    }),
+  platformMonitoringInfrastructure: async (signal?: AbortSignal) =>
+    request<PlatformMonitoringInfrastructure>(
+      "monitoring/platform/infrastructure",
+      { signal },
+    ),
+  platformMonitoringSlo: async (
+    period: MonitoringPeriod,
+    signal?: AbortSignal,
+  ) =>
+    request<PlatformMonitoringSlo>(`monitoring/platform/slo?period=${period}`, {
+      signal,
+    }),
+  platformMonitoringAlerts: async (signal?: AbortSignal) =>
+    request<PlatformMonitoringAlertData>("monitoring/platform/alerts", {
+      signal,
+    }),
+  acknowledgePlatformMonitoringAlert: async (
+    fingerprint: string,
+    note?: string,
+  ) =>
+    request<MonitoringAlertAction>(
+      `monitoring/platform/alerts/${encodeURIComponent(fingerprint)}/acknowledge`,
+      { method: "POST", body: JSON.stringify({ note }) },
+    ),
+  silencePlatformMonitoringAlert: async (
+    fingerprint: string,
+    payload: { note?: string; duration_minutes: number },
+  ) =>
+    request<{ fingerprint: string; silence_id: string; expires_at: string }>(
+      `monitoring/platform/alerts/${encodeURIComponent(fingerprint)}/silence`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  platformMonitoringSilences: async (signal?: AbortSignal) =>
+    request<PlatformMonitoringSilence[]>("monitoring/platform/silences", {
+      signal,
+    }),
+  removePlatformMonitoringSilence: async (silenceId: string) =>
+    request<{ silence_id: string; action: string; created_at: string }>(
+      `monitoring/platform/silences/${encodeURIComponent(silenceId)}`,
+      { method: "DELETE" },
     ),
   storageConnections: async (workspaceId: string, signal?: AbortSignal) =>
     request<StorageConnection[]>(
@@ -152,7 +424,9 @@ export const api = {
       content_type: string;
       content_base64: string;
       idempotency_key: string;
+      external_embedding_allowed?: boolean;
     },
+    signal?: AbortSignal,
   ) =>
     request<{
       id: string;
@@ -162,6 +436,7 @@ export const api = {
     }>(`workspaces/${encodeURIComponent(workspaceId)}/storage/uploads`, {
       method: "POST",
       body: JSON.stringify(payload),
+      signal,
     }).then((response) => response.data),
   downloadSmallStorageObject: async (workspaceId: string, objectId: string) =>
     request<{
@@ -263,6 +538,15 @@ export const api = {
       { signal },
     );
   },
+  dataSource: async (
+    workspaceId: string,
+    sourceId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<DataSource>(
+      `workspaces/${encodeURIComponent(workspaceId)}/data-sources/${encodeURIComponent(sourceId)}`,
+      { signal },
+    ),
   testDataSource: async (workspaceId: string, sourceId: string) =>
     request<ConnectionTestResult>(
       `${dataSourcePath(workspaceId, sourceId)}/test`,
@@ -756,11 +1040,16 @@ export const api = {
     ),
   datasets: async (
     workspaceId: string,
-    options: { page?: number; search?: string; signal?: AbortSignal } = {},
+    options: {
+      page?: number;
+      pageSize?: number;
+      search?: string;
+      signal?: AbortSignal;
+    } = {},
   ) => {
     const query = new URLSearchParams({
       page: String(options.page ?? 1),
-      page_size: "25",
+      page_size: String(options.pageSize ?? 25),
     });
     if (options.search) query.set("search", options.search);
     return request<Dataset[], DatasetPage>(
@@ -805,6 +1094,15 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}`,
       { signal },
     ),
+  updateDatasetCatalog: async (
+    workspaceId: string,
+    datasetId: string,
+    payload: DatasetCatalogUpdate,
+  ) =>
+    request<Dataset>(
+      `workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/catalog`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
   datasetVersions: async (
     workspaceId: string,
     datasetId: string,
@@ -816,6 +1114,216 @@ export const api = {
         { signal },
       )
     ).data,
+  datasetLineage: async (
+    workspaceId: string,
+    datasetId: string,
+    signal?: AbortSignal,
+  ) =>
+    (
+      await request<DatasetLineage>(
+        `workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/lineage`,
+        { signal },
+      )
+    ).data,
+  fieldClassifications: async (
+    workspaceId: string,
+    datasetId: string,
+    signal?: AbortSignal,
+  ) =>
+    (
+      await request<DatasetFieldClassification[]>(
+        `workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/classifications`,
+        { signal },
+      )
+    ).data,
+  updateFieldClassification: async (
+    workspaceId: string,
+    datasetId: string,
+    fieldName: string,
+    classification: DatasetClassification,
+  ) =>
+    request<DatasetFieldClassification>(
+      `workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/classifications`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ field_name: fieldName, classification }),
+      },
+    ).then((response) => response.data),
+  glossaryTerms: async (
+    workspaceId: string,
+    options: {
+      page?: number;
+      pageSize?: number;
+      search?: string;
+      signal?: AbortSignal;
+    } = {},
+  ) => {
+    const query = new URLSearchParams({
+      page: String(options.page ?? 1),
+      page_size: String(options.pageSize ?? 25),
+    });
+    if (options.search) query.set("search", options.search);
+    return request<GlossaryTerm[], GlossaryTermPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms?${query}`,
+      { signal: options.signal },
+    );
+  },
+  createGlossaryTerm: async (
+    workspaceId: string,
+    payload: GlossaryTermCreatePayload,
+  ) =>
+    request<GlossaryTerm>(
+      `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  updateGlossaryTerm: async (
+    workspaceId: string,
+    termId: string,
+    payload: GlossaryTermUpdatePayload,
+  ) =>
+    request<GlossaryTerm>(
+      `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms/${encodeURIComponent(termId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  deleteGlossaryTerm: async (workspaceId: string, termId: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms/${encodeURIComponent(termId)}`,
+      { method: "DELETE" },
+    ),
+  knowledgeBases: async (workspaceId: string, signal?: AbortSignal) =>
+    request<KnowledgeBasePage, KnowledgeBasePage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases`,
+      { signal },
+    ),
+  knowledgeBase: async (
+    workspaceId: string,
+    kbId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<KnowledgeBase, KnowledgeBase>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}`,
+      { signal },
+    ),
+  createKnowledgeBase: async (
+    workspaceId: string,
+    payload: KnowledgeBaseCreate,
+  ) =>
+    request<KnowledgeBase, KnowledgeBase>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  knowledgeBaseDocuments: async (
+    workspaceId: string,
+    kbId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: IndexedDocument[] }, { items: IndexedDocument[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/documents`,
+      { signal },
+    ),
+  knowledgeBaseJobs: async (
+    workspaceId: string,
+    kbId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: IndexingJob[] }, { items: IndexingJob[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs`,
+      { signal },
+    ),
+  knowledgeBaseUsage: async (
+    workspaceId: string,
+    kbId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<KnowledgeBaseUsage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/usage`,
+      { signal },
+    ),
+  updateKnowledgeBaseQuota: async (
+    workspaceId: string,
+    kbId: string,
+    payload: {
+      monthly_token_limit: number;
+      monthly_budget_micros: number;
+    },
+  ) =>
+    request<{ quota: typeof payload }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/quota`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  knowledgeBaseSnapshots: async (
+    workspaceId: string,
+    kbId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: IndexSnapshot[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/snapshots`,
+      { signal },
+    ),
+  createKnowledgeBaseSnapshot: async (workspaceId: string, kbId: string) =>
+    request<IndexSnapshot>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/snapshots`,
+      { method: "POST" },
+    ),
+  restoreKnowledgeBaseSnapshot: async (
+    workspaceId: string,
+    kbId: string,
+    snapshotId: string,
+  ) =>
+    request<{ snapshot: IndexSnapshot; restored_point_count: number }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+      { method: "POST" },
+    ),
+  knowledgeBaseDocumentGrants: async (
+    workspaceId: string,
+    kbId: string,
+    documentId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<
+      { owner_user_id: string | null; user_ids: string[] },
+      { owner_user_id: string | null; user_ids: string[] }
+    >(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(documentId)}/grants`,
+      { signal },
+    ),
+  updateKnowledgeBaseDocumentGrants: async (
+    workspaceId: string,
+    kbId: string,
+    documentId: string,
+    userIds: string[],
+  ) =>
+    request<
+      { owner_user_id: string | null; user_ids: string[] },
+      { owner_user_id: string | null; user_ids: string[] }
+    >(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(documentId)}/grants`,
+      { method: "PUT", body: JSON.stringify({ user_ids: userIds }) },
+    ),
+  indexKnowledgeBaseObject: async (
+    workspaceId: string,
+    kbId: string,
+    storageObjectId: string,
+  ) =>
+    request<
+      { job_id: string; status: string },
+      { job_id: string; status: string }
+    >(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/index`,
+      {
+        method: "POST",
+        body: JSON.stringify({ storage_object_id: storageObjectId }),
+      },
+    ),
+  searchKnowledgeBase: async (
+    workspaceId: string,
+    kbId: string,
+    query: string,
+  ) =>
+    request<{ items: VectorSearchHit[] }, { items: VectorSearchHit[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/search`,
+      { method: "POST", body: JSON.stringify({ query }) },
+    ),
   auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal) =>
     request<AuditLog[], AuditLogPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/audit-logs?page=${page}&page_size=25`,
@@ -845,6 +1353,133 @@ export type WorkspaceAccess = {
   workspace_id: string;
   role: string;
   permissions: string[];
+  onboarding_completed: boolean;
+};
+
+export type WorkspaceOnboardingPreferences = {
+  default_sync_mode: "full_refresh" | "incremental" | "streaming";
+};
+
+export type WorkspaceOnboardingState = {
+  is_owner: boolean;
+  preferences: WorkspaceOnboardingPreferences;
+  preferences_completed: boolean;
+  team_status: "not_started" | "invited" | "skipped";
+  source_status: "not_started" | "pending" | "connected" | "skipped";
+  source_id: string | null;
+};
+
+export type WorkspaceOnboardingStepUpdate =
+  | { step: "team"; status: "invited" | "skipped" }
+  | {
+      step: "source";
+      status: "pending" | "connected";
+      source_id: string;
+    }
+  | { step: "source"; status: "skipped" };
+
+export type WorkspaceReadiness = {
+  ready: boolean;
+  blockers: {
+    step: "profile" | "membership" | "preferences" | "team" | "source";
+    message: string;
+  }[];
+};
+
+export type NotificationSeverity =
+  | "informational"
+  | "warning"
+  | "error"
+  | "critical";
+
+export type NotificationItem = {
+  id: string;
+  workspace_id: string;
+  event_type: string;
+  category: string;
+  severity: NotificationSeverity;
+  title: string;
+  body: string;
+  resource_path: string | null;
+  read_at: string | null;
+  archived_at: string | null;
+  created_at: string;
+};
+
+export type NotificationPage = {
+  items: NotificationItem[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type NotificationChannelType = "email" | "slack" | "webhook";
+export type NotificationFrequency =
+  | "immediate"
+  | "daily"
+  | "weekly"
+  | "disabled";
+
+export type NotificationChannelItem = {
+  id: string;
+  name: string;
+  channel_type: NotificationChannelType;
+  enabled: boolean;
+  availability: "unknown" | "available" | "unavailable";
+  last_tested_at: string | null;
+  last_error: string | null;
+  created_at: string;
+};
+
+export type NotificationChannelCreate = {
+  name: string;
+  channel_type: NotificationChannelType;
+  url?: string;
+  signing_secret?: string;
+};
+
+export type NotificationPreferenceItem = {
+  id: string;
+  event_type: string;
+  channel_type: "in_app" | NotificationChannelType;
+  frequency: NotificationFrequency;
+  timezone: string;
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+};
+
+export type NotificationPreferenceUpdate = {
+  event_type: string;
+  channel_type: NotificationPreferenceItem["channel_type"];
+  frequency: NotificationFrequency;
+  timezone: string;
+};
+
+export type NotificationDeliveryItem = {
+  id: string;
+  notification_id: string;
+  channel_id: string;
+  channel_type: NotificationChannelType;
+  status:
+    | "pending"
+    | "processing"
+    | "accepted"
+    | "failed"
+    | "dead_letter"
+    | "skipped";
+  attempt_count: number;
+  available_at: string;
+  accepted_at: string | null;
+  provider_message_id: string | null;
+  last_error: string | null;
+  created_at: string;
+};
+
+export type NotificationDeliveryPage = {
+  items: NotificationDeliveryItem[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 export type WorkspaceSummary = {
@@ -855,12 +1490,182 @@ export type WorkspaceSummary = {
   failed_runs: number | null;
 };
 
+export type MonitoringPeriod = "1h" | "6h" | "24h" | "7d";
+
+export type MonitoringSummary = {
+  period: MonitoringPeriod;
+  observed_at: string;
+  source: string;
+  pipeline: {
+    run_count: number;
+    by_status: Record<string, number>;
+    success_rate: number | null;
+    records_extracted: number;
+    records_processed: number;
+    records_failed: number;
+    average_execution_ms: number | null;
+  };
+  ingestion: {
+    run_count: number;
+    by_status: Record<string, number>;
+    records_extracted: number;
+    batches_written: number;
+  };
+  processing: {
+    run_count: number;
+    by_status: Record<string, number>;
+    input_records: number;
+    valid_records: number;
+    quarantined_records: number;
+  };
+  storage: { catalogued_objects: number; catalogued_bytes: number };
+  catalog: {
+    datasets: number;
+    classified_fields: number;
+    schema_changes: number;
+  };
+};
+
+export type MonitoringServices = {
+  observed_at: string;
+  stale_after_seconds: number;
+  services: {
+    id: string;
+    name: string;
+    kind: "data_source" | "storage_connection";
+    lifecycle_status: string;
+    last_checked_at: string | null;
+    last_success_at: string | null;
+    health: string;
+  }[];
+};
+
+export type MonitoringRun = {
+  id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  status: string;
+  trigger_type: string;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  duration_ms: number | null;
+  records_extracted: number;
+  records_processed: number;
+  records_failed: number;
+};
+
+export type MonitoringLog = { timestamp: string; line: string };
+export type MonitoringTrace = Record<string, unknown>;
+
+export type MonitoringAlert = {
+  fingerprint: string;
+  alert_name: string;
+  summary: string;
+  resource_id: string;
+  resource_type: "pipeline_run" | "ingestion_run" | "processing_run";
+  status: string;
+  created_at: string;
+  acknowledged: boolean;
+  acknowledged_at: string | null;
+  acknowledgement_note: string | null;
+};
+
+export type MonitoringAlertAction = {
+  fingerprint: string;
+  action: string;
+  acknowledged_at?: string;
+  created_at?: string;
+  note?: string | null;
+};
+
+export type PlatformMonitoringServices = {
+  observed_at: string;
+  telemetry_state: string;
+  services: { name: string; instance: string | null; state: "up" | "down" }[];
+};
+
+export type PlatformMonitoringInfrastructure = {
+  observed_at: string;
+  telemetry_state: string;
+  metrics: Record<string, number | null>;
+};
+
+export type PlatformMonitoringSlo = {
+  period: MonitoringPeriod;
+  window_hours: number;
+  observed_at: string;
+  telemetry_state: string;
+  availability: {
+    target: number;
+    measured: number | null;
+    met: boolean | null;
+    error_budget_consumed_percent: number | null;
+  };
+  latency_p95: {
+    target_seconds: number;
+    measured_seconds: number | null;
+    met: boolean | null;
+  };
+  request_count: number | null;
+};
+
+export type PlatformMonitoringAlert = {
+  fingerprint: string;
+  alert_name: string;
+  severity: string;
+  summary: string;
+  description: string | null;
+  labels: Record<string, unknown>;
+  annotations: Record<string, unknown>;
+  acknowledged: boolean;
+  silenced: boolean;
+  action_at: string | null;
+  action_note: string | null;
+};
+
+export type PlatformMonitoringAlertHistory = {
+  fingerprint: string;
+  alert_name: string;
+  severity: string;
+  status: string;
+  summary: string;
+  started_at: string;
+  resolved_at: string | null;
+};
+
+export type PlatformMonitoringAlertData = {
+  active: PlatformMonitoringAlert[];
+  history: PlatformMonitoringAlertHistory[];
+};
+
+export type PlatformMonitoringSilence = {
+  id: string | null;
+  status: unknown;
+  starts_at: unknown;
+  ends_at: unknown;
+  comment: unknown;
+  matchers: unknown;
+};
+
 export type WorkspaceRole = {
   id: string;
   key: string;
   name: string;
   description: string | null;
   is_system_role: boolean;
+};
+
+export type WorkspaceMember = {
+  id: string;
+  user_id: string;
+  email: string;
+  display_name: string;
+  role_key: string;
+  status: string;
+  joined_at: string;
+  suspended_at: string | null;
+  authorization_version: number;
 };
 
 export type UserProfile = {
@@ -874,6 +1679,15 @@ export type UserProfile = {
 export type InvitationPreview = {
   status: "pending" | "accepted" | "expired" | "revoked";
   email: string;
+  workspace_name: string;
+  role_name: string;
+  invited_by: string;
+  expires_at: string;
+};
+
+export type PendingWorkspaceInvitation = {
+  id: string;
+  workspace_id: string;
   workspace_name: string;
   role_name: string;
   invited_by: string;
@@ -1356,6 +2170,8 @@ export type Dataset = {
   workspace_id: string;
   name: string;
   description: string | null;
+  business_domain: string | null;
+  catalog_tags: string[];
   dataset_type: string;
   storage_layer: string;
   storage_uri?: string | null;
@@ -1369,6 +2185,53 @@ export type Dataset = {
   updated_at: string;
 };
 
+export type DatasetCatalogUpdate = {
+  description?: string | null;
+  business_domain?: string | null;
+  catalog_tags?: string[];
+  classification?: "public" | "internal" | "confidential" | "restricted";
+};
+
+export type DatasetClassification =
+  | "public"
+  | "internal"
+  | "confidential"
+  | "restricted";
+
+export type DatasetFieldClassification = {
+  field_name: string;
+  classification: DatasetClassification | null;
+  suggested_classification: DatasetClassification | null;
+  suggestion_reason?: string | null;
+  reviewed: boolean;
+  reviewed_at: string | null;
+};
+
+export type GlossaryTerm = {
+  id: string;
+  workspace_id: string;
+  term: string;
+  definition: string;
+  dataset_id: string | null;
+  field_name: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GlossaryTermCreatePayload = {
+  term: string;
+  definition: string;
+  dataset_id?: string | null;
+  field_name?: string | null;
+};
+
+export type GlossaryTermUpdatePayload = Partial<GlossaryTermCreatePayload>;
+
+export type GlossaryTermPage = {
+  data: GlossaryTerm[];
+  pagination: Pagination;
+};
+
 export type DatasetPage = {
   data: Dataset[];
   pagination: Pagination;
@@ -1380,10 +2243,54 @@ export type DatasetVersion = {
   dataset_id: string;
   version_number: number;
   pipeline_run_id: string | null;
+  profile_summary: DatasetProfileSummary | null;
   checksum: string | null;
   record_count: number | null;
   size_bytes: number | null;
   created_at: string;
+};
+
+export type DatasetLineage = {
+  nodes: DatasetLineageNode[];
+  edges: DatasetLineageEdge[];
+  truncated: boolean;
+};
+
+export type DatasetLineageNode = {
+  id: string;
+  type: string;
+  label: string;
+  status?: string;
+  record_count?: number;
+  version_number?: number;
+  publication_status?: string;
+  created_at?: string;
+  completed_at?: string | null;
+};
+
+export type DatasetLineageEdge = {
+  source: string;
+  target: string;
+  type: string;
+};
+
+export type DatasetProfileSummary = {
+  profile_version: number;
+  record_count: number;
+  column_count: number;
+  columns: DatasetProfileColumn[];
+};
+
+export type DatasetProfileColumn = {
+  name: string;
+  schema: Record<string, unknown>;
+  missing_count: number;
+  null_count: number;
+  non_null_count: number;
+  observed_types: string[];
+  suggested_classification: "restricted" | null;
+  classification_reason: string | null;
+  classification_review_required: boolean;
 };
 
 export type ProcessingRunCreatePayload = {
@@ -1454,3 +2361,96 @@ export type ReadinessResponse = {
 function dataSourcePath(workspaceId: string, sourceId: string): string {
   return `workspaces/${encodeURIComponent(workspaceId)}/data-sources/${encodeURIComponent(sourceId)}`;
 }
+
+export type KnowledgeBase = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  status: string;
+  provider: string;
+  model: string;
+  dimension: number;
+  external_embedding_authorized: boolean;
+  cost_per_million_tokens_micros: number;
+  chunk_size: number;
+  chunk_overlap: number;
+  chunking_strategy: "fixed" | "recursive" | "token" | "heading" | "semantic";
+  semantic_similarity_threshold: number;
+  created_at: string;
+};
+export type KnowledgeBaseCreate = Pick<
+  KnowledgeBase,
+  | "name"
+  | "description"
+  | "provider"
+  | "model"
+  | "dimension"
+  | "external_embedding_authorized"
+  | "cost_per_million_tokens_micros"
+  | "chunk_size"
+  | "chunk_overlap"
+  | "chunking_strategy"
+  | "semantic_similarity_threshold"
+>;
+export type KnowledgeBasePage = {
+  items: KnowledgeBase[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+export type IndexSnapshot = {
+  id: string;
+  knowledge_base_id: string;
+  snapshot_name: string;
+  point_count: number;
+  size_bytes: number | null;
+  checksum: string | null;
+  created_at: string;
+};
+export type KnowledgeBaseUsage = {
+  quota: {
+    monthly_token_limit: number;
+    monthly_budget_micros: number;
+  };
+  month_to_date: {
+    estimated_input_tokens: number;
+    estimated_cost_micros: number;
+  };
+  items: Array<{
+    provider: string;
+    model: string;
+    estimated_input_tokens: number;
+    estimated_cost_micros: number;
+    status: string;
+    error_type: string | null;
+    created_at: string;
+  }>;
+};
+export type IndexedDocument = {
+  id: string;
+  storage_object_id: string;
+  status: string;
+  version: number;
+  chunk_count: number;
+  owner_user_id: string | null;
+  can_manage_access: boolean;
+};
+export type IndexingJob = {
+  id: string;
+  document_id: string;
+  status: string;
+  processed_chunks: number;
+  total_chunks: number;
+  error_type: string | null;
+};
+export type VectorSearchHit = {
+  id: string;
+  score: number;
+  payload: {
+    document_id: string;
+    storage_object_id: string;
+    text: string;
+    ordinal: number;
+  };
+};

@@ -4,15 +4,17 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 export function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
+  if (!value) return "Not available";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : dateFormatter.format(date);
+  return Number.isNaN(date.getTime())
+    ? "Not available"
+    : dateFormatter.format(date);
 }
 
 export function formatRelativeDate(value: string | null | undefined): string {
-  if (!value) return "—";
+  if (!value) return "Not available";
   const timestamp = new Date(value).getTime();
-  if (Number.isNaN(timestamp)) return "—";
+  if (Number.isNaN(timestamp)) return "Not available";
   const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
   if (seconds < 60) return "Just now";
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;

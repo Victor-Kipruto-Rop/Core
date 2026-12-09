@@ -6,7 +6,7 @@ import "./globals.css";
 
 const publicOrigin = process.env.NEXT_PUBLIC_APP_URL;
 const metadataBase = publicOrigin ? new URL(publicOrigin) : undefined;
-const title = `${BRAND.name} — ${BRAND.descriptor}`;
+const title = `${BRAND.name}: ${BRAND.descriptor}`;
 const socialImages = metadataBase
   ? [
       {

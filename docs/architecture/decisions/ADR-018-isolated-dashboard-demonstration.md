@@ -20,4 +20,3 @@ Use the reference page's compact grouped navigation, dense overview, tables, act
 - Local storage holds only example resources and demonstration conversations. Clearing browser storage or using Reset demo restores seed state.
 - Generic resource pages and deterministic simulations do not implement the future connector, orchestration, RAG, billing, security, or monitoring services. Their real workflows remain governed by the phase roadmap.
 - Authenticated workspace acceptance remains dependent on the existing Keycloak callback configuration.
-

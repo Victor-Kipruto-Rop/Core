@@ -1,86 +1,132 @@
 // @vitest-environment node
 
 import { NextRequest } from "next/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sessionStoreMocks = vi.hoisted(() => ({
+  deleteAuthSession: vi.fn(),
+  readAuthSession: vi.fn(),
+  updateAuthSession: vi.fn(),
+  storeOidcTransaction: vi.fn(),
+}));
+const refreshMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/auth/session-store", () => sessionStoreMocks);
+vi.mock("@/lib/auth/token-refresh", () => ({
+  refreshOidcSession: refreshMock,
+}));
+
 import { OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
 import { POST } from "./route";
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-});
+const sessionId = "I".repeat(43);
+const storedSession = {
+  accessToken: "old-access",
+  refreshToken: "old-refresh",
+};
 
-function request(refreshToken?: string) {
-  return new NextRequest("http://localhost:3001/api/auth/refresh", {
+function request(sessionCookie = sessionId) {
+  return new NextRequest("https://dashboard.example.test/api/auth/refresh", {
     method: "POST",
-    headers: refreshToken
-      ? { cookie: `${OIDC_COOKIE_NAMES.refreshToken}=${refreshToken}` }
-      : undefined,
+    headers: {
+      origin: "https://dashboard.example.test",
+      cookie: `${OIDC_COOKIE_NAMES.session}=${sessionCookie}`,
+    },
   });
 }
 
+beforeEach(() => {
+  sessionStoreMocks.readAuthSession.mockResolvedValue(storedSession);
+  sessionStoreMocks.updateAuthSession.mockResolvedValue(true);
+  refreshMock.mockResolvedValue({
+    status: "refreshed",
+    session: {
+      accessToken: "new-access",
+      refreshToken: "new-refresh",
+    },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+});
+
 describe("OIDC refresh", () => {
-  it("requires a refresh session cookie", async () => {
-    vi.stubEnv(
-      "NEXT_PUBLIC_KEYCLOAK_ISSUER",
-      "http://localhost:8080/realms/data-platform",
+  it("requires an opaque session cookie", async () => {
+    const response = await POST(
+      new NextRequest("https://dashboard.example.test/api/auth/refresh", {
+        method: "POST",
+        headers: { origin: "https://dashboard.example.test" },
+      }),
     );
+
+    expect(response.status).toBe(401);
+    expect(sessionStoreMocks.readAuthSession).not.toHaveBeenCalled();
+  });
+
+  it("rotates tokens in Redis without exposing them in browser cookies", async () => {
+    const response = await POST(request());
+
+    expect(response.status).toBe(200);
+    expect(sessionStoreMocks.readAuthSession).toHaveBeenCalledWith(sessionId);
+    expect(refreshMock).toHaveBeenCalledWith(storedSession);
+    expect(sessionStoreMocks.updateAuthSession).toHaveBeenCalledWith(
+      sessionId,
+      {
+        accessToken: "new-access",
+        refreshToken: "new-refresh",
+      },
+    );
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)?.value).toBe(
+      sessionId,
+    );
+    expect(response.cookies.get("dp_access")).toBeUndefined();
+    expect(response.cookies.get("dp_refresh")).toBeUndefined();
+  });
+
+  it("deletes the Redis session and clears the cookie when refresh expires", async () => {
+    refreshMock.mockResolvedValue({ status: "expired" });
 
     const response = await POST(request());
 
     expect(response.status).toBe(401);
+    expect(sessionStoreMocks.deleteAuthSession).toHaveBeenCalledWith(sessionId);
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)?.value).toBe("");
   });
 
-  it("rotates access and refresh cookies", async () => {
-    vi.stubEnv(
-      "NEXT_PUBLIC_KEYCLOAK_ISSUER",
-      "http://localhost:8080/realms/data-platform",
-    );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            access_token: "new-access",
-            refresh_token: "new-refresh",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      ),
-    );
+  it("reports provider outages without expiring the session", async () => {
+    refreshMock.mockResolvedValue({ status: "unavailable" });
 
-    const response = await POST(request("old-refresh"));
+    const response = await POST(request());
 
-    expect(response.status).toBe(200);
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.accessToken)?.value).toBe(
-      "new-access",
-    );
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.refreshToken)?.value).toBe(
-      "new-refresh",
-    );
+    expect(response.status).toBe(503);
+    expect(sessionStoreMocks.deleteAuthSession).not.toHaveBeenCalled();
+    expect(response.cookies.get(OIDC_COOKIE_NAMES.session)).toBeUndefined();
   });
 
-  it("clears session cookies when refresh is expired", async () => {
-    vi.stubEnv(
-      "NEXT_PUBLIC_KEYCLOAK_ISSUER",
-      "http://localhost:8080/realms/data-platform",
-    );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ error: "invalid_grant" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
+  it("reports Redis failures explicitly", async () => {
+    sessionStoreMocks.readAuthSession.mockRejectedValue(
+      new Error("Redis unavailable"),
     );
 
-    const response = await POST(request("expired-refresh"));
+    const response = await POST(request());
 
-    expect(response.status).toBe(401);
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.accessToken)?.value).toBe("");
-    expect(response.cookies.get(OIDC_COOKIE_NAMES.refreshToken)?.value).toBe(
-      "",
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: "AUTHENTICATION_SERVICE_UNAVAILABLE",
+    });
+  });
+
+  it("rejects cross-origin refresh requests", async () => {
+    const response = await POST(
+      new NextRequest("https://dashboard.example.test/api/auth/refresh", {
+        method: "POST",
+        headers: { origin: "https://attacker.example" },
+      }),
     );
+
+    expect(response.status).toBe(403);
+    expect(sessionStoreMocks.readAuthSession).not.toHaveBeenCalled();
   });
 });

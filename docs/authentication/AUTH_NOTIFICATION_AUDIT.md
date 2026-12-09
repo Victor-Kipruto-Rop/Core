@@ -1,6 +1,6 @@
 # Authentication Notification Audit
 
-Status: **IN_PROGRESS — local auth notifications verified; external/production flows remain open**
+Status: **IN_PROGRESS: local auth notifications verified; external/production flows remain open**
 
 Audit date: 2026-12-08
 

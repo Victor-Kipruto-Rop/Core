@@ -1,15 +1,21 @@
+import { randomUUID } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 import {
   getKeycloakIssuer,
   getKeycloakServerIssuer,
   getPublicAppOrigin,
-  OIDC_CALLBACK_PATH,
   OIDC_COOKIE_NAMES,
-  oidcTransactionCookieName,
+  LEGACY_OIDC_COOKIE_NAMES,
+  OIDC_CALLBACK_PATH,
   safeReturnTo,
+  secureAuthCookie,
   type OidcTransaction,
 } from "@/lib/auth/oidc";
+import {
+  consumeOidcTransaction,
+  createAuthSession,
+} from "@/lib/auth/session-store";
 import {
   AUTH_NOTIFICATION_FLASH_PATH,
   AUTH_NOTIFICATION_FLASH_TTL_SECONDS,
@@ -22,7 +28,12 @@ type AuthFailureReason =
   | "configuration_error"
   | "expired_session"
   | "invalid_transaction"
-  | "service_unavailable";
+  | "service_unavailable"
+  | "email_verification_required"
+  | "account_disabled"
+  | "account_conflict"
+  | "provider_cancelled"
+  | "provider_unavailable";
 
 function isOidcTransaction(value: unknown): value is OidcTransaction {
   return (
@@ -39,16 +50,6 @@ function isOidcTransaction(value: unknown): value is OidcTransaction {
     "returnTo" in value &&
     typeof value.returnTo === "string"
   );
-}
-
-function readTransaction(value: string | undefined): OidcTransaction | null {
-  if (!value) return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return isOidcTransaction(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 function classifyTokenError(value: unknown, status: number): AuthFailureReason {
@@ -77,11 +78,15 @@ function classifyTokenError(value: unknown, status: number): AuthFailureReason {
 function authFailure(
   request: NextRequest,
   reason: AuthFailureReason,
-  cookieName: string | null,
+  legacyTransactionCookie: string | null,
   appOrigin: string,
   transaction?: OidcTransaction,
+  stage?: string,
 ) {
-  console.error("OIDC callback failed", { reason });
+  console.error("OIDC callback failed", {
+    reason,
+    ...(stage ? { stage } : {}),
+  });
   const errorUrl = new URL("/auth/error", appOrigin);
   errorUrl.searchParams.set("reason", reason);
   if (transaction) {
@@ -91,13 +96,97 @@ function authFailure(
     );
   }
   const response = NextResponse.redirect(errorUrl);
-  if (cookieName) {
-    response.cookies.set(cookieName, "", {
+  if (legacyTransactionCookie) {
+    response.cookies.set(legacyTransactionCookie, "", {
       maxAge: 0,
       path: OIDC_CALLBACK_PATH,
     });
   }
   return response;
+}
+
+function isProvisioningResponse(
+  value: unknown,
+): value is { data: { user: object; workspaces: unknown[] } } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "data" in value &&
+    typeof value.data === "object" &&
+    value.data !== null &&
+    "user" in value.data &&
+    typeof value.data.user === "object" &&
+    value.data.user !== null &&
+    "workspaces" in value.data &&
+    Array.isArray(value.data.workspaces)
+  );
+}
+
+async function provisionIdentity(
+  accessToken: string,
+): Promise<AuthFailureReason | null> {
+  const appEnvironment =
+    process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
+  const configuredApiUrl =
+    process.env.API_BASE_URL?.trim() ||
+    (appEnvironment === "development"
+      ? process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || "http://localhost:8000"
+      : "");
+  let provisionUrl: URL;
+  try {
+    if (!configuredApiUrl) return "service_unavailable";
+    provisionUrl = new URL("/api/v1/auth/provision", configuredApiUrl);
+  } catch {
+    console.error("OIDC identity provisioning failed", {
+      stage: "api_url",
+    });
+    return "service_unavailable";
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(provisionUrl, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${accessToken}`,
+        "X-Correlation-ID": randomUUID(),
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    console.error("OIDC identity provisioning failed", {
+      stage: "api_request",
+    });
+    return "service_unavailable";
+  }
+  if (!response.ok) {
+    console.error("OIDC identity provisioning failed", {
+      stage: "api_response",
+      status: response.status,
+    });
+    if (response.status === 403) return "account_disabled";
+    if (response.status === 409) return "account_conflict";
+    return "service_unavailable";
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    console.error("OIDC identity provisioning failed", {
+      stage: "api_response_body",
+    });
+    return "service_unavailable";
+  }
+  if (!isProvisioningResponse(payload)) {
+    console.error("OIDC identity provisioning failed", {
+      stage: "api_response_shape",
+    });
+    return "service_unavailable";
+  }
+  return null;
 }
 
 function isTokenResponse(value: unknown): value is {
@@ -126,20 +215,66 @@ export async function GET(request: NextRequest) {
   const appOrigin = getPublicAppOrigin(request);
   const state = request.nextUrl.searchParams.get("state");
   const code = request.nextUrl.searchParams.get("code");
-  const cookieName = state ? oidcTransactionCookieName(state) : null;
-  const transaction = cookieName
-    ? readTransaction(request.cookies.get(cookieName)?.value)
-    : null;
+  const providerError = request.nextUrl.searchParams.get("error");
+  const legacyTransactionCookie =
+    state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `dp_oidc_tx_${state}` : null;
   if (!issuer || !serverIssuer || !appOrigin) {
     return authFailure(
       request,
       "configuration_error",
-      cookieName,
+      legacyTransactionCookie,
       appOrigin ?? request.nextUrl.origin,
     );
   }
-  if (!code || !state || !transaction || transaction.state !== state) {
-    return authFailure(request, "invalid_transaction", cookieName, appOrigin);
+  let transaction: OidcTransaction | null = null;
+  if (state && /^[A-Za-z0-9_-]{32}$/.test(state)) {
+    try {
+      transaction = await consumeOidcTransaction(state);
+    } catch {
+      return authFailure(
+        request,
+        "service_unavailable",
+        legacyTransactionCookie,
+        appOrigin,
+        undefined,
+        "oidc_transaction_store",
+      );
+    }
+  }
+  if (providerError === "access_denied") {
+    return authFailure(
+      request,
+      "provider_cancelled",
+      legacyTransactionCookie,
+      appOrigin,
+      transaction ?? undefined,
+    );
+  }
+  if (
+    providerError === "temporarily_unavailable" ||
+    providerError === "server_error"
+  ) {
+    return authFailure(
+      request,
+      "provider_unavailable",
+      legacyTransactionCookie,
+      appOrigin,
+      transaction ?? undefined,
+    );
+  }
+  if (
+    !code ||
+    !state ||
+    !transaction ||
+    !isOidcTransaction(transaction) ||
+    transaction.state !== state
+  ) {
+    return authFailure(
+      request,
+      "invalid_transaction",
+      legacyTransactionCookie,
+      appOrigin,
+    );
   }
 
   let tokenResponse: Response;
@@ -162,9 +297,10 @@ export async function GET(request: NextRequest) {
     return authFailure(
       request,
       "service_unavailable",
-      cookieName,
+      legacyTransactionCookie,
       appOrigin,
       transaction,
+      "token_exchange_request",
     );
   }
 
@@ -175,25 +311,27 @@ export async function GET(request: NextRequest) {
     return authFailure(
       request,
       tokenResponse.ok ? "service_unavailable" : "invalid_transaction",
-      cookieName,
+      legacyTransactionCookie,
       appOrigin,
       transaction,
+      "token_exchange_response_body",
     );
   }
   if (!tokenResponse.ok) {
     return authFailure(
       request,
       classifyTokenError(tokenBody, tokenResponse.status),
-      cookieName,
+      legacyTransactionCookie,
       appOrigin,
       transaction,
+      "token_exchange_rejected",
     );
   }
   if (!isTokenResponse(tokenBody)) {
     return authFailure(
       request,
       "invalid_transaction",
-      cookieName,
+      legacyTransactionCookie,
       appOrigin,
       transaction,
     );
@@ -213,7 +351,16 @@ export async function GET(request: NextRequest) {
       return authFailure(
         request,
         "invalid_transaction",
-        cookieName,
+        legacyTransactionCookie,
+        appOrigin,
+        transaction,
+      );
+    }
+    if (payload.email_verified === false) {
+      return authFailure(
+        request,
+        "email_verification_required",
+        legacyTransactionCookie,
         appOrigin,
         transaction,
       );
@@ -224,9 +371,38 @@ export async function GET(request: NextRequest) {
       error instanceof TypeError
         ? "service_unavailable"
         : "invalid_transaction",
-      cookieName,
+      legacyTransactionCookie,
       appOrigin,
       transaction,
+      "id_token_verification",
+    );
+  }
+
+  const provisioningFailure = await provisionIdentity(tokenBody.access_token);
+  if (provisioningFailure) {
+    return authFailure(
+      request,
+      provisioningFailure,
+      legacyTransactionCookie,
+      appOrigin,
+      transaction,
+    );
+  }
+
+  let sessionId: string;
+  try {
+    sessionId = await createAuthSession({
+      accessToken: tokenBody.access_token,
+      refreshToken: tokenBody.refresh_token,
+    });
+  } catch {
+    return authFailure(
+      request,
+      "service_unavailable",
+      legacyTransactionCookie,
+      appOrigin,
+      transaction,
+      "auth_session_store",
     );
   }
 
@@ -235,33 +411,35 @@ export async function GET(request: NextRequest) {
   const destination = new URL(returnTo, appOrigin);
   destination.searchParams.set("authNotification", notificationFlash.eventId);
   const response = NextResponse.redirect(destination);
-  response.cookies.set(OIDC_COOKIE_NAMES.accessToken, tokenBody.access_token, {
+  response.cookies.set(OIDC_COOKIE_NAMES.session, sessionId, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: secureAuthCookie(appOrigin),
     sameSite: "lax",
-    maxAge: 300,
+    maxAge: 1800,
     path: "/",
   });
-  response.cookies.set(
-    OIDC_COOKIE_NAMES.refreshToken,
-    tokenBody.refresh_token,
-    {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 1800,
-      path: "/",
-    },
-  );
+  response.cookies.delete(LEGACY_OIDC_COOKIE_NAMES.accessToken);
+  response.cookies.delete(LEGACY_OIDC_COOKIE_NAMES.refreshToken);
+  for (const name of [
+    LEGACY_OIDC_COOKIE_NAMES.state,
+    LEGACY_OIDC_COOKIE_NAMES.verifier,
+    LEGACY_OIDC_COOKIE_NAMES.nonce,
+    LEGACY_OIDC_COOKIE_NAMES.returnTo,
+  ]) {
+    response.cookies.set(name, "", {
+      maxAge: 0,
+      path: OIDC_CALLBACK_PATH,
+    });
+  }
   response.cookies.set(notificationFlash.cookieName, notificationFlash.value, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: secureAuthCookie(appOrigin),
     sameSite: "lax",
     maxAge: AUTH_NOTIFICATION_FLASH_TTL_SECONDS,
     path: AUTH_NOTIFICATION_FLASH_PATH,
   });
-  if (cookieName) {
-    response.cookies.set(cookieName, "", {
+  if (legacyTransactionCookie) {
+    response.cookies.set(legacyTransactionCookie, "", {
       maxAge: 0,
       path: OIDC_CALLBACK_PATH,
     });

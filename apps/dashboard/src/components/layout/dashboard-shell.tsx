@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { Command as CommandMenu } from "cmdk";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Workspace } from "@/lib/api/client";
@@ -33,6 +33,7 @@ import { authNotify } from "@/lib/notifications/auth-events";
 import { BrandLogo } from "@/components/branding/brand-logo";
 import { BRAND } from "@/lib/branding/brand-config";
 import { queryKeys } from "@/lib/query-keys";
+import { NotificationBell } from "@/features/notifications/notification-bell";
 import { AccessDenied, ErrorState, LoadingState } from "../ui/feedback";
 
 function routeFor(slug: string, path: string) {
@@ -93,9 +94,18 @@ function BreadcrumbTrail({
     pipelines: "Pipelines",
     "pipeline-runs": "Pipeline runs",
     datasets: "Datasets",
+    "data-catalog": "Data catalog",
+    glossary: "Business glossary",
     storage: "Cloud storage",
     processing: "Processing",
     "audit-logs": "Audit logs",
+    monitoring: "Monitoring",
+    services: "Services",
+    "data-operations": "Data operations",
+    infrastructure: "Infrastructure",
+    alerts: "Alerts",
+    logs: "Logs",
+    traces: "Traces",
     settings: "Settings",
     versions: "Versions",
   };
@@ -353,8 +363,8 @@ function CommandPalette({
                     <CommandMenu.Item
                       key={item.key}
                       onSelect={() => {
-                        router.push(item.href);
                         setOpen(false);
+                        window.setTimeout(() => router.push(item.href), 50);
                       }}
                       value={`${item.label} ${item.detail}`}
                     >
@@ -601,7 +611,10 @@ export function DashboardShell({
   workspaceSlug: string;
 }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const onboardingParameter = searchParams.get("onboarding");
   const [collapsed, setCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -630,6 +643,34 @@ export function DashboardShell({
     () => new Set(accessQuery.data?.permissions ?? []),
     [accessQuery.data?.permissions],
   );
+  const onboardingPath = routeFor(workspaceSlug, "onboarding");
+  const sourceSetupPath = routeFor(workspaceSlug, "data-sources");
+  const onboardingCompleted = accessQuery.data?.onboarding_completed;
+  const ownerSourceSetup =
+    onboardingCompleted === false &&
+    accessQuery.data?.role === "owner" &&
+    pathname === sourceSetupPath &&
+    onboardingParameter === "1";
+
+  useEffect(() => {
+    if (
+      onboardingCompleted === false &&
+      pathname !== onboardingPath &&
+      !ownerSourceSetup
+    ) {
+      router.replace(onboardingPath);
+    } else if (onboardingCompleted === true && pathname === onboardingPath) {
+      router.replace(routeFor(workspaceSlug, "overview"));
+    }
+  }, [
+    onboardingCompleted,
+    onboardingParameter,
+    onboardingPath,
+    ownerSourceSetup,
+    pathname,
+    router,
+    workspaceSlug,
+  ]);
 
   useEffect(() => {
     try {
@@ -711,6 +752,14 @@ export function DashboardShell({
       </div>
     );
   }
+  if (
+    (onboardingCompleted === false &&
+      pathname !== onboardingPath &&
+      !ownerSourceSetup) ||
+    (onboardingCompleted === true && pathname === onboardingPath)
+  ) {
+    return <LoadingState label="Preparing workspace" />;
+  }
 
   const accountName =
     identityQuery.data?.display_name || identityQuery.data?.email || "Account";
@@ -755,6 +804,10 @@ export function DashboardShell({
               </kbd>
             </button>
             <ThemeButton />
+            <NotificationBell
+              workspaceId={workspace.id}
+              workspaceSlug={workspaceSlug}
+            />
             <Link
               className="icon-button help-button"
               aria-label="Frontend guide"

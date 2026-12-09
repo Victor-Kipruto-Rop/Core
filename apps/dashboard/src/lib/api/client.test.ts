@@ -17,6 +17,23 @@ function response(data: unknown): Response {
 }
 
 describe("connector operation API client", () => {
+  it("loads a workspace-scoped data source by its id for setup resumption", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        response({ id: "source-1", credential_id: "credential-1" }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const source = await api.dataSource("workspace/id", "source/id");
+
+    expect(source.data.id).toBe("source-1");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace%2Fid/data-sources/source%2Fid",
+    );
+  });
+
   it("uses the workspace-scoped endpoints and keeps preview and sync payload shapes", async () => {
     const fetchMock = vi
       .fn()
@@ -151,7 +168,212 @@ describe("connector operation API client", () => {
   });
 });
 
+describe("storage upload API client", () => {
+  it("forwards an abort signal for cancellable direct uploads", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        id: "object-1",
+        object_key: "workspaces/workspace/documents/file.txt",
+        checksum_sha256: "a".repeat(64),
+        byte_size: 7,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+    const controller = new AbortController();
+
+    await api.uploadStorageObject(
+      "workspace",
+      {
+        connection_id: "connection-1",
+        layer: "documents",
+        filename: "file.txt",
+        content_type: "text/plain",
+        content_base64: "eA==",
+        idempotency_key: "upload-1",
+      },
+      controller.signal,
+    );
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace/storage/uploads",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
+  });
+});
+
+describe("dataset catalog API client", () => {
+  it("loads workspace-scoped lineage without exposing storage locations", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        nodes: [{ id: "dataset-1", type: "dataset", label: "Orders" }],
+        edges: [],
+        truncated: false,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+    const controller = new AbortController();
+
+    const lineage = await api.datasetLineage(
+      "workspace/id",
+      "dataset/id",
+      controller.signal,
+    );
+
+    expect(lineage.nodes[0]?.label).toBe("Orders");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace%2Fid/datasets/dataset%2Fid/lineage",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
+  });
+
+  it("updates catalog metadata through the workspace-scoped dataset route", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        id: "dataset-1",
+        business_domain: "finance",
+        catalog_tags: ["finance"],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.updateDatasetCatalog("workspace/id", "dataset/id", {
+      business_domain: "finance",
+      catalog_tags: ["finance"],
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace%2Fid/datasets/dataset%2Fid/catalog",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("PATCH");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      business_domain: "finance",
+      catalog_tags: ["finance"],
+    });
+  });
+
+  it("uses workspace-scoped routes for classification review and glossary changes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response([
+          {
+            field_name: "customer_email",
+            classification: null,
+            suggested_classification: "restricted",
+            reviewed: false,
+            reviewed_at: null,
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        response({
+          field_name: "customer_email",
+          classification: "confidential",
+          suggested_classification: "restricted",
+          reviewed: true,
+          reviewed_at: "2026-01-01T00:00:00Z",
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          id: "term-1",
+          term: "Customer",
+          definition: "A person with an account.",
+          dataset_id: "dataset-1",
+          field_name: "customer_email",
+        }),
+      )
+      .mockResolvedValueOnce(response({ id: "term-1", term: "Client" }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const classifications = await api.fieldClassifications(
+      "workspace/id",
+      "dataset/id",
+    );
+    await api.updateFieldClassification(
+      "workspace/id",
+      "dataset/id",
+      "customer email",
+      "confidential",
+    );
+    await api.createGlossaryTerm("workspace/id", {
+      term: "Customer",
+      definition: "A person with an account.",
+      dataset_id: "dataset-1",
+      field_name: "customer_email",
+    });
+    await api.updateGlossaryTerm("workspace/id", "term/id", {
+      term: "Client",
+    });
+
+    expect(classifications[0]?.reviewed).toBe(false);
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      [
+        "/api/backend/workspaces/workspace%2Fid/datasets/dataset%2Fid/classifications",
+        undefined,
+      ],
+      [
+        "/api/backend/workspaces/workspace%2Fid/datasets/dataset%2Fid/classifications",
+        "PUT",
+      ],
+      ["/api/backend/workspaces/workspace%2Fid/glossary-terms", "POST"],
+      [
+        "/api/backend/workspaces/workspace%2Fid/glossary-terms/term%2Fid",
+        "PATCH",
+      ],
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      field_name: "customer email",
+      classification: "confidential",
+    });
+  });
+});
+
 describe("workspace invitation API client", () => {
+  it("loads authenticated pending invitations and accepts by scoped ID", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response([
+          {
+            id: "invitation-1",
+            workspace_id: "workspace-1",
+            workspace_name: "Analytics",
+            role_name: "Analyst",
+            invited_by: "Workspace owner",
+            expires_at: "2026-07-01T00:00:00Z",
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        response({
+          workspace_id: "workspace-1",
+          status: "accepted",
+          already_accepted: false,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const invitations = await api.pendingInvitations();
+    await api.acceptPendingInvitation("invitation/1");
+
+    expect(invitations).toHaveLength(1);
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      ["/api/backend/invitations/pending", undefined],
+      ["/api/backend/invitations/invitation%2F1/accept", "POST"],
+    ]);
+  });
+
   it("uses the preview and acceptance endpoints with token bodies", async () => {
     const fetchMock = vi
       .fn()
@@ -187,6 +409,26 @@ describe("workspace invitation API client", () => {
     expect(
       fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body))),
     ).toEqual([{ token: "invite-token" }, { token: "invite-token" }]);
+  });
+});
+
+describe("workspace onboarding API client", () => {
+  it("completes onboarding through the workspace-scoped endpoint", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        response({ workspace_id: "workspace/1", onboarding_completed: true }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const result = await api.completeWorkspaceOnboarding("workspace/1");
+
+    expect(result.data.onboarding_completed).toBe(true);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace%2F1/onboarding/complete",
+    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
   });
 });
 

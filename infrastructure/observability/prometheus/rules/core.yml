@@ -1,0 +1,125 @@
+groups:
+  - name: core-platform
+    interval: 30s
+    rules:
+      - alert: CoreApiUnavailable
+        expr: up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: api
+        annotations:
+          summary: Core API metrics endpoint is unavailable
+          description: Prometheus has failed to scrape the API metrics endpoint for one minute.
+
+      - alert: CoreWorkerUnavailable
+        expr: up{job="worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: worker
+        annotations:
+          summary: Core worker metrics endpoint is unavailable
+          description: Prometheus has failed to scrape the Celery worker for two minutes.
+
+      - alert: CoreSchedulerUnavailable
+        expr: up{job="scheduler"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          service: scheduler
+        annotations:
+          summary: Core scheduler metrics endpoint is unavailable
+          description: Prometheus has failed to scrape the Celery scheduler for two minutes.
+
+      - alert: CorePostgresUnavailable
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: PostgreSQL exporter cannot reach the database
+          description: The PostgreSQL exporter reports the database as unavailable.
+
+      - alert: CoreRedisUnavailable
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: redis
+        annotations:
+          summary: Redis exporter cannot reach Redis
+          description: The Redis exporter reports Redis as unavailable.
+
+      - alert: CoreApiHighErrorRate
+        expr: |
+          sum(rate(core_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(core_http_requests_total[5m])), 0.001)
+          > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: Core API server error rate is above 5%
+          description: More than five percent of API requests returned a server error over five minutes.
+
+      - alert: CoreApiHighP95Latency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(core_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: Core API p95 latency exceeds one second
+          description: The measured API request p95 has exceeded one second for five minutes.
+
+      - alert: CoreHostCpuHigh
+        expr: |
+          1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: Host CPU utilization is above 90%
+          description: Measured host CPU utilization has remained above 90% for ten minutes.
+
+      - alert: CoreHostMemoryHigh
+        expr: |
+          1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: Host memory utilization is above 90%
+          description: Measured host memory utilization has remained above 90% for ten minutes.
+
+      - alert: CoreHostDiskSpaceLow
+        expr: |
+          (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) < 0.1
+        for: 10m
+        labels:
+          severity: critical
+          service: host
+        annotations:
+          summary: Host filesystem has less than 10% free space
+          description: A measured host filesystem has remained below 10% free space for ten minutes.
+
+      - alert: CoreTelemetryCollectionUnavailable
+        expr: up{job="otel-collector"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          service: telemetry
+        annotations:
+          summary: OpenTelemetry Collector is unavailable
+          description: The collector metrics endpoint has not been scrapeable for two minutes.

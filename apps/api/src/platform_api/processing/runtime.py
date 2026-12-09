@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import duckdb
 import polars as pl
@@ -20,6 +20,16 @@ class ProcessingResult:
     quarantined_record_count: int
     quality_errors: list[dict[str, object]]
     output_checksum: str
+
+
+class _TypedPolarsOperations(Protocol):
+    def with_columns(self, *expressions: pl.Expr) -> pl.DataFrame: ...
+
+    def filter(self, predicate: pl.Expr) -> pl.DataFrame: ...
+
+
+def _with_columns(frame: pl.DataFrame, expression: pl.Expr) -> pl.DataFrame:
+    return cast(_TypedPolarsOperations, frame).with_columns(expression)
 
 
 def process_records(
@@ -84,13 +94,13 @@ def _apply_operations(
             if column not in frame.columns:
                 continue
             if dtype == "integer":
-                frame = frame.with_columns(pl.col(column).cast(pl.Int64, strict=False))
+                frame = _with_columns(frame, pl.col(column).cast(pl.Int64, strict=False))
             elif dtype == "float":
-                frame = frame.with_columns(pl.col(column).cast(pl.Float64, strict=False))
+                frame = _with_columns(frame, pl.col(column).cast(pl.Float64, strict=False))
             elif dtype == "string":
-                frame = frame.with_columns(pl.col(column).cast(pl.String, strict=False))
+                frame = _with_columns(frame, pl.col(column).cast(pl.String, strict=False))
             elif dtype == "boolean":
-                frame = frame.with_columns(pl.col(column).cast(pl.Boolean, strict=False))
+                frame = _with_columns(frame, pl.col(column).cast(pl.Boolean, strict=False))
         elif op == "filter":
             frame = _filter_frame(frame, operation)
         elif op == "drop":
@@ -100,7 +110,7 @@ def _apply_operations(
         elif op == "fill":
             column = str(operation["column"])
             if column in frame.columns:
-                frame = frame.with_columns(pl.col(column).fill_null(operation["value"]))
+                frame = _with_columns(frame, pl.col(column).fill_null(operation["value"]))
     return frame
 
 
@@ -123,7 +133,7 @@ def _filter_frame(frame: pl.DataFrame, operation: dict[str, object]) -> pl.DataF
         predicate = expression.lt(operation["value"])
     else:
         return frame
-    return frame.filter(predicate)
+    return cast(_TypedPolarsOperations, frame).filter(predicate)
 
 
 def _rule_failures(

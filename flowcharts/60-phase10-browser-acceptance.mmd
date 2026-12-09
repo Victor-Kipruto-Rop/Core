@@ -1,0 +1,7 @@
+flowchart LR
+    test[Playwright monitoring acceptance] --> session[Fixture-backed session state]
+    session --> workspace[Workspace summary and alert route]
+    workspace --> acknowledge[Authorized alert acknowledgement]
+    session --> admin[Platform monitoring route]
+    admin -->|non-admin| denied[Access denied]
+    session -.->|live OIDC credentials unavailable| oidc[Authenticated Keycloak browser gate]

@@ -1,6 +1,228 @@
 # Phase 03 Completion Report
 
-## Current reconciliation — 2026-12-08
+## 2026-12-09 Redis-backed OIDC sessions and identity provisioning
+
+The browser OIDC transaction is now kept in Redis and consumed atomically with
+`GETDEL`; the PKCE verifier and nonce are not stored in browser cookies. After
+the authorization-code exchange and ID-token validation, the callback calls
+FastAPI identity provisioning before it creates a dashboard session. FastAPI
+validates the access token, synchronizes the identity, and returns active
+workspace memberships with their roles and permissions. Access and refresh
+tokens stay in Redis behind a SHA-256-keyed opaque session identifier; the
+browser receives only the `HttpOnly` session cookie. Compose attaches the
+dashboard and Redis to the dedicated internal `auth_sessions` network. Refresh,
+logout, and the dashboard API proxy use the server-side session.
+
+Verification on 2026-12-09:
+
+- Dashboard tests passed 111/111, including OIDC callback, provisioning
+  failure, transaction replay, session storage, refresh, logout, and API proxy
+  cases. Focused OIDC/session/proxy tests passed 44/44.
+- The full Python suite passed 407 tests, with 8 infrastructure-dependent
+  skips, and coverage reached 70.69%, above the 70% gate.
+- Dashboard lint, typecheck, and production build passed. Pyright, focused Ruff
+  lint/format, and `docker compose config --quiet` passed. The Docker API and
+  dashboard images built successfully.
+- Redis-backed transaction consume-once and session create/read/update/delete
+  behavior was exercised against a disposable Redis service. No persistent
+  volumes were changed.
+- The production-built dashboard login route was also run on an isolated
+  internal Docker network with disposable Redis. It returned the Keycloak
+  redirect, stored a single-use PKCE transaction with a ten-minute TTL, and
+  issued no browser cookies. The smoke-test containers/network were removed;
+  active services and persistent volumes were left untouched.
+- The eight Python skips remain infrastructure-dependent. Google
+  duplicate-email linking has separate authorized-account acceptance under
+  P03-09; the authorized GitHub callback, production SMTP, and production
+  deployment acceptance remain open in the tracker.
+
+## 2026-12-09 invitation email-link acceptance and role authority
+
+The focused Chromium email-link browser suite passed 7/7 with deterministic
+API fixtures. It covers token removal from the visible URL, review of the
+workspace and assigned role, acceptance by the matching verified identity,
+authorized workspace dashboard entry, sign-in/registration continuation,
+account switching, invalid/expired/revoked link states, Axe checks, and
+mobile-width overflow.
+
+The API now also prevents administrators from granting the owner role either
+through invitations or membership updates. Focused invitation, onboarding, and
+membership lifecycle tests passed 36/36. The dashboard unit suite passed
+100/100; lint, typecheck, and production build passed. Pyright, focused Ruff
+lint/format, and Prettier passed. The full Python suite passed 405 tests, with
+8 infrastructure-dependent skips and 70.60% coverage. The skipped tests
+require unavailable local PostgreSQL, MySQL, MongoDB, Redis, MinIO, or Qdrant.
+These browser fixtures verify the dashboard interaction, not production
+identity providers or SMTP.
+
+## 2026-12-09 WebKit and OIDC follow-up
+
+The rebuilt local dashboard passed the full WebKit browser suite twice, including the final
+refreshed image: 23 passed, 7 intentionally skipped each time. The local disposable-account TOTP
+and recovery-code flow passed end to end in WebKit.
+A production-built image on the explicitly configured local HTTP development origin had been
+dropping its OIDC transaction cookie in WebKit; cookie security now follows the validated origin.
+HTTPS and nonlocal HTTP origins retain Secure cookies. The targeted OIDC unit suite and the 75-test
+dashboard unit suite passed. At that verification point no authorized provider
+callback had been exercised; the later Google duplicate-email linking
+acceptance is recorded under P03-09 in the tracker. Authorized GitHub callback,
+sender-domain, and expired-action recovery gaps remain open.
+
+## 2026-12-09 password-recovery acceptance
+
+The focused Chromium browser acceptance passed 1/1 against the local Keycloak realm, Mailpit, and
+the Compose dashboard. It verifies the generic unknown-account response, the three-email
+per-account limit, the generated reset token's exact 900-second lifetime, invalid and replayed
+links, password-policy and mismatch feedback, password-update audit storage, online and offline
+refresh-token revocation, and sign-in with the new password. The test's `finally` cleanup also
+completed successfully and deleted its disposable account.
+
+The exact command was:
+
+```sh
+CORE_E2E_PORT=3000 CORE_E2E_EXTERNAL_SERVER=1 \
+CORE_KEYCLOAK_E2E_URL=http://localhost:3000/api/auth/login \
+pnpm --dir apps/dashboard exec playwright test \
+  tests/e2e/keycloak-password-recovery.spec.ts \
+  --config playwright.config.ts --project=chromium
+```
+
+This is local acceptance only. Production SMTP/sender authentication and the historical
+expired-action/`KC_RESTART` and multi-tab recovery scenarios remain open.
+
+The same recovery acceptance was attempted in WebKit but could not start: the installed
+Playwright MiniBrowser exits because the host is missing `libavif.so.16`. No WebKit recovery
+result is claimed.
+
+## 2026-12-09 authentication failure recovery classification
+
+The Keycloak theme no longer assumes every invalid action link is for password
+reset. Generic recovery guidance explains how to restart email verification
+or request another password-reset link. Dashboard `invalid_transaction`
+guidance matches the callback behavior observed for invalid links, while
+restricted account provisioning maps to an account support message.
+Verification resend remains in Keycloak's existing action flow; no public
+resend endpoint was introduced.
+
+Verification:
+
+- The 125-test dashboard Vitest suite passed. Dashboard lint and typecheck
+  passed, the production dashboard build completed, and
+  `docker compose config --quiet` passed.
+- Three focused Chromium browser tests passed: invalid-password retry,
+  registration verification-email resend with the second message confirmed in
+  Mailpit, and password recovery including invalid and replayed links.
+- Actual expired-token timeout behavior and the historical `KC_RESTART`
+  cookie-loss, multi-tab, and successful post-recovery dashboard-entry paths
+  remain open. No authorized external-provider failure/recovery test is
+  claimed.
+
+## 2026-12-09 GitHub broker local acceptance
+
+The live Keycloak GitHub broker was verified without exposing provider
+credentials. The local realm reports GitHub enabled, with `read:user
+user:email` scope, `trustEmail=false`, and provider-token storage disabled.
+Chromium followed the live OAuth authorization redirect and verified its
+Keycloak broker callback URI. A simulated `access_denied` result returned to
+Keycloak's sign-in page with an accessible GitHub-specific notice and did not
+create a dashboard session.
+
+The focused broker browser test passed 1/1, and the five provider utility
+unit tests passed with `uv run pytest --no-cov`. This is not a successful
+authorized GitHub callback: GitHub account sign-in, linking, duplicate-email
+behavior, and actual user-authorized cancellation remain open because no
+authorized disposable GitHub test account is available.
+
+## 2026-12-09 MFA enrollment and audit follow-up
+
+The focused Chromium MFA acceptance passed 1/1 against local Keycloak and the Compose dashboard.
+It verifies both the no-enrollment path and a user with `CONFIGURE_TOTP` and
+`CONFIGURE_RECOVERY_AUTHN_CODES` required actions. An invalid setup code stays on the enrollment
+form, marks the field invalid, and exposes the associated inline error; a valid code activates
+TOTP. Axe passed on the invalid-code state after correcting dark-mode error-text contrast.
+Recovery-code setup cannot complete until the user acknowledges the instructions. The
+test confirms Keycloak persists an `UPDATE_TOTP` event for the enrolled user without including
+the TOTP secret or recovery code, then signs in with both TOTP and a recovery code. Both
+disposable users are removed in teardown.
+
+`configure_recovery_codes.py` now enables the `UPDATE_TOTP` realm event idempotently; the checked-in
+realm enables the same event. Enrollment remains per-user: Keycloak required actions decide who
+must enroll, rather than imposing MFA on every account.
+
+## 2026-12-09 MFA challenge and lost-factor recovery
+
+The focused Chromium MFA acceptance passed 1/1 against the local Keycloak and
+dashboard. In addition to enrollment, it verifies an invalid TOTP challenge
+with associated accessible feedback and retry, invalid and already-consumed
+recovery-code errors, replacement TOTP/recovery-code enrollment, and successful
+sign-in with both replacement factors. Axe passed on both invalid-code states.
+An authorized recovery also revoked an active Keycloak session; the acceptance
+verified that the dashboard refresh endpoint returned 401 after the operation.
+
+`recover_lost_mfa.py` implements the operator-led path for users who lose both
+factors. It requires an exact username, enabled account with verified email,
+operator credentials, a case reference, and explicit independent-identity and
+recovery-approval confirmations. It logs the user out, removes only Keycloak
+OTP/recovery-code credentials, clears brute-force state, and requires both MFA
+enrollment actions. Existing passwords and other credentials are preserved.
+The realm now stores Keycloak admin events with event details disabled; test
+evidence confirms the account mutation event contains neither TOTP nor recovery
+secrets. The command emits a structured case record. It is an operations
+mechanism, not a public self-service bypass; production operators must follow
+their approved identity-verification process.
+
+The Keycloak challenge theme accepts paste of a full authenticator code and
+associates invalid TOTP/recovery errors with their inputs. Keycloak brute-force
+protection remains authoritative for challenge retry limits.
+
+The expanded scenario could not be launched in WebKit because the host is
+missing `libavif.so.16`; the complete updated acceptance passed in Chromium.
+
+## Workspace invitation acceptance and membership onboarding
+
+The authenticated entry flow now lists pending invitations only for the
+matching, verified application identity. The API accepts by invitation ID
+without exposing raw email-link tokens and revalidates identity, expiration,
+workspace status, role scope, and membership state before creating or
+reactivating a membership. The original email-token acceptance path remains
+available and now shares these validation requirements. Both paths record an
+invitation acceptance audit event.
+
+New workspace owners and invited members receive per-membership onboarding
+state. Completion is idempotent and audited; the migration backfills existing
+memberships as complete so existing users retain their current entry behavior.
+See [ADR-028](../architecture/decisions/ADR-028-workspace-entry-invitations-and-onboarding.md)
+and [flow 23](../../flowcharts/23-phase03-workspace-entry-and-invitations.md),
+plus the dedicated email-link [flow 25](../../flowcharts/25-phase03-invitation-acceptance.md).
+
+Email-link acceptance previews safe workspace/role details and removes the raw
+token from the browser address before continuing. Sign-in and registration
+preserve the invitation through the OIDC return path; acceptance requires the
+active verified invited identity. The API locks and revalidates the invitation,
+workspace, role, and membership before committing membership
+creation/reactivation, token consumption, and the audit event together.
+Administrators cannot grant owner-only privileges through invitations or
+membership updates. Failed email delivery is reported, and a resend rotates
+the invitation token.
+
+Verification on 2026-12-09:
+
+- The focused invitation, onboarding, and workspace-access API tests passed
+  (36 tests including role-assignment guards); acceptance assertions
+  cover the audit event and token-free audit metadata.
+- The 7-test Chromium email-link browser suite verifies signed-in acceptance
+  through authorized workspace entry, identity matching, sign-in/registration
+  return URLs, already-accepted and invalid/expired/revoked link states,
+  accessibility, and mobile overflow. API responses are deterministic fixtures.
+- The full Python suite passed 405 tests, with 8 infrastructure-dependent
+  skips and 70.60% coverage; dashboard unit tests passed 100/100, and
+  dashboard lint/typecheck/build, Pyright, Ruff, and Prettier passed.
+- Existing live local Mailpit invitation-delivery acceptance remains valid;
+  this does not claim production SMTP or sender-domain verification.
+- The production schema migration was applied online to local Compose
+  PostgreSQL; revision `c1d2e3f4a5b6` backfilled all 7 existing memberships.
+
+## Current reconciliation: 2026-12-08
 
 The MinIO, orchestration-failure, and coverage results below are historical
 snapshots. Local MinIO now passes an authenticated Compose object test, and the
@@ -9,7 +231,7 @@ remains open at 56.08%. Authorized Google/GitHub callbacks, account linking,
 production email, and the expired-flow recovery proof remain open. See the
 [remaining work tracker](PHASE_01_TO_08_REMAINING_WORK_TRACKER.md).
 
-## 2026-12-08 external integration and coverage follow-up — IN_PROGRESS
+## 2026-12-08 external integration and coverage follow-up: IN_PROGRESS
 
 - The repository's strict Compose integration command (`make test-integration`)
   passed PostgreSQL, Redis, and Qdrant from an isolated one-off API container.
@@ -35,7 +257,7 @@ production email, and the expired-flow recovery proof remain open. See the
 
 Earlier sections below are historical snapshots.
 
-## 2026-12-08 supported recovery codes and registration follow-up — IN_PROGRESS
+## 2026-12-08 supported recovery codes and registration follow-up: IN_PROGRESS
 
 The local Keycloak image was pinned to 26.3.5 so recovery authentication codes
 use a supported Keycloak feature. A private database backup was made before the
@@ -68,10 +290,11 @@ the code inputs. Screenshots are in `docs/authentication/screenshots/`.
 Existing workspace settings provide invitation send/list/revoke controls, and
 local Mailpit delivery is verified.
 
-Google/GitHub providers are enabled locally, but authorized-account callbacks,
-real provider cancellation/error, and account linking remain unverified.
-Production SMTP/domain settings and an approved accessible MinIO image remain
-external blockers. PostgreSQL, Redis, and Qdrant are healthy in the Compose
+Google/GitHub providers are enabled locally. This historical snapshot preceded
+the authorized Google duplicate-email linking acceptance recorded under
+P03-09; the authorized GitHub callback and real provider cancellation/error
+remain unverified. Production SMTP/domain settings remain external blockers.
+PostgreSQL, Redis, and Qdrant are healthy in the Compose
 internal network; their real integration tests passed from a one-off API
 container. MinIO remains unavailable.
 
@@ -82,7 +305,7 @@ against 70%). Dashboard lint, typecheck, and 65 Vitest tests passed.
 Earlier dated sections below are historical verification snapshots and do not
 override this status.
 
-## 2026-12-08 authentication icon presentation — IN_PROGRESS
+## 2026-12-08 authentication icon presentation: IN_PROGRESS
 
 Removed the icon tile fills and outlines from the Keycloak data network and
 the dashboard auth entry. Decorative icons above error messages were removed
@@ -102,7 +325,7 @@ error layout without a decorative icon.
 Successful sign-in and provider flows remain unverified, so Phase 03 remains
 IN_PROGRESS.
 
-## 2026-12-08 authentication textbox follow-up — IN_PROGRESS
+## 2026-12-08 authentication textbox follow-up: IN_PROGRESS
 
 Keycloak's shared input wrappers now use a consistent 48px desktop / 50px
 mobile textbox system. Password visibility buttons sit inside the same border
@@ -123,7 +346,7 @@ unverified without a configured test account and OAuth clients.
 The optimized dashboard build stopped during webpack compilation with no
 module-level error in the emitted diagnostics; it remains an open quality gate.
 
-## 2026-12-08 login UI follow-up — IN_PROGRESS
+## 2026-12-08 login UI follow-up: IN_PROGRESS
 
 The Core Keycloak login and registration pages now filter social identity
 providers in the FreeMarker template, before rendering. Only Keycloak-supplied
@@ -280,17 +503,17 @@ Remaining:
 
 ## Test results
 
-| Check | Result |
-| --- | --- |
-| `uv run pytest --no-cov` | 101 passed, 4 host-infrastructure skips |
-| `uv run pytest` | Tests ran, but coverage gate failed: 53.30% vs 70% |
-| Dashboard lint | Passed |
-| Dashboard typecheck | Passed |
-| Dashboard Vitest | 64 passed |
-| In-network PostgreSQL/Redis/Qdrant integration tests | 3 passed |
-| In-network MinIO integration test | Skipped; no available service image |
-| Authentication screenshot/Axe/overflow matrix | 48 cases passed |
-| Compose PostgreSQL/Redis/Qdrant health | Healthy |
+| Check                                                | Result                                             |
+| ---------------------------------------------------- | -------------------------------------------------- |
+| `uv run pytest --no-cov`                             | 101 passed, 4 host-infrastructure skips            |
+| `uv run pytest`                                      | Tests ran, but coverage gate failed: 53.30% vs 70% |
+| Dashboard lint                                       | Passed                                             |
+| Dashboard typecheck                                  | Passed                                             |
+| Dashboard Vitest                                     | 64 passed                                          |
+| In-network PostgreSQL/Redis/Qdrant integration tests | 3 passed                                           |
+| In-network MinIO integration test                    | Skipped; no available service image                |
+| Authentication screenshot/Axe/overflow matrix        | 48 cases passed                                    |
+| Compose PostgreSQL/Redis/Qdrant health               | Healthy                                            |
 
 ## Verification evidence
 

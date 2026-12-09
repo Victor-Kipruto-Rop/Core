@@ -22,6 +22,8 @@ authority for workspace membership and permissions.
   cookie, restricts API path roots, checks same-origin mutating requests, adds
   correlation IDs, disables caching and returns sanitized upstream errors.
 - Workspace-aware query keys and permission-aware navigation.
+- Membership-aware dashboard entry, pending invitation review, and persistent
+  per-membership onboarding with server-side authorization and audit events.
 - Metadata views for data sources, connectors, pipelines and versions, pipeline
   runs and tasks, datasets and versions, audit logs, and workspace summary.
 - Server-side pagination and search for data sources, pipelines and datasets;
@@ -69,6 +71,8 @@ or live API authorization as verified.
 - [ADR-015: Dashboard BFF and workspace authorization](../architecture/decisions/ADR-015-dashboard-bff-and-workspace-scope.md)
 - [Phase 04 dashboard request flow](../../flowcharts/15-phase04-dashboard-request-flow.md)
 - [Phase 04 architecture flowcharts 32–43](../../flowcharts/README.md)
+- [ADR-028: Workspace entry, invitations, and onboarding](../architecture/decisions/ADR-028-workspace-entry-invitations-and-onboarding.md)
+- [Workspace entry and invitation flow](../../flowcharts/23-phase03-workspace-entry-and-invitations.md)
 - [Frontend documentation](../frontend/README.md)
 - [Dashboard runbook](../runbooks/dashboard.md)
 
@@ -88,3 +92,25 @@ The public `/demo` route offers a reference-inspired dashboard with browser-loca
 ## Live visual parity extension
 
 Authenticated workspace pages now use the demo's compact sidebar, grouped navigation, header, page spacing and card styling. The overview matches the demo's metric, chart and list structure using authorized API responses. Future metrics are labeled unavailable and future navigation entries are disabled. See [ADR-019](../architecture/decisions/ADR-019-live-dashboard-visual-parity.md), [flow](../../flowcharts/18-phase04-live-dashboard-visual-parity.md), and the [verification report](PHASE_04_LIVE_VISUAL_PARITY_REPORT.md).
+
+## Owner workspace provisioning extension
+
+Workspace owners now receive a resumable provisioning wizard after workspace
+creation. The flow saves a default source sync preference, records an explicit
+team invitation/skip decision, and allows an optional source to be configured
+and tested before review. Invited-member onboarding remains unchanged. Source
+setup saves the source before testing because the connector test API operates
+on persisted sources; a failed test leaves setup pending for retry or skip.
+
+Readiness is computed by the API from the active workspace and owner
+membership, saved preferences, an explicit team decision, and either a
+successfully tested source or an explicit source skip. Completion remains
+audited and server-guarded. Typed resumable state is stored in the reserved
+`workspace.settings.workspace_setup` key and preserved during settings edits.
+The saved sync preference is applied to source creation when the connector
+supports it. See [ADR-029](../architecture/decisions/ADR-029-owner-workspace-provisioning.md)
+and [flow 24](../../flowcharts/24-phase04-workspace-provisioning.md).
+
+The owner may enter the data-source page before membership onboarding is
+complete only through the wizard's `onboarding=1` route. API permissions remain
+authoritative for source creation, credential use, and connection testing.

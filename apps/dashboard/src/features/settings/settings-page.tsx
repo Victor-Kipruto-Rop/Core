@@ -14,6 +14,7 @@ import { api } from "@/lib/api/client";
 import { queryKeys } from "@/lib/query-keys";
 import { authNotify } from "@/lib/notifications/auth-events";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { NotificationSettings } from "../notifications/notification-settings";
 
 export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
   const { workspace, permissions, accessQuery } =
@@ -311,6 +312,10 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
           header. No sensitive session data is stored in browser storage.
         </div>
       </Section>
+      <NotificationSettings
+        workspaceId={workspace.id}
+        canManage={permissions.has("notifications.manage")}
+      />
     </Page>
   );
 }

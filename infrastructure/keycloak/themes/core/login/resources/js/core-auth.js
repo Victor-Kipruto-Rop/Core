@@ -401,10 +401,25 @@
       if (!otpValue) return;
       otpValue.value = otpDigits.map((input) => input.value).join("");
     };
+    const fillOtp = (value) => {
+      const digits = value.replace(/\D/g, "").slice(0, otpDigits.length);
+      otpDigits.forEach((digit, index) => {
+        digit.value = digits[index] ?? "";
+      });
+      syncOtp();
+      otpDigits[
+        Math.max(0, Math.min(digits.length, otpDigits.length) - 1)
+      ]?.focus();
+    };
 
     otpDigits.forEach((input, index) => {
       input.addEventListener("input", () => {
-        input.value = input.value.replace(/\D/g, "").slice(-1);
+        const entered = input.value.replace(/\D/g, "");
+        if (entered.length > 1) {
+          fillOtp(entered);
+          return;
+        }
+        input.value = entered.slice(-1);
         syncOtp();
         if (input.value && index < otpDigits.length - 1) {
           otpDigits[index + 1].focus();
@@ -427,16 +442,9 @@
       });
       input.addEventListener("paste", (event) => {
         event.preventDefault();
-        const digits = event.clipboardData
-          ?.getData("text")
-          .replace(/\D/g, "")
-          .slice(0, otpDigits.length);
+        const digits = event.clipboardData?.getData("text");
         if (!digits) return;
-        otpDigits.forEach((digit, digitIndex) => {
-          digit.value = digits[digitIndex] ?? "";
-        });
-        syncOtp();
-        otpDigits[Math.min(digits.length, otpDigits.length) - 1]?.focus();
+        fillOtp(digits);
       });
     });
 

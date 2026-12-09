@@ -1,19 +1,30 @@
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./session-store", () => ({
+  storeOidcTransaction: vi.fn(),
+}));
+
+import { storeOidcTransaction } from "./session-store";
 import {
   createOidcAuthorizationRedirect,
   getKeycloakIssuer,
   getPublicAppOrigin,
-  oidcTransactionCookieName,
+  secureAuthCookie,
 } from "./oidc";
 
 describe("OIDC authorization redirects", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
+  beforeEach(() => {
+    vi.mocked(storeOidcTransaction).mockResolvedValue();
   });
 
-  it("uses PKCE and keeps the return path on the dashboard origin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.mocked(storeOidcTransaction).mockReset();
+  });
+
+  it("uses PKCE and stores state, nonce, verifier, and return path server-side", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",
       "http://localhost:8080/realms/data-platform/",
@@ -21,12 +32,14 @@ describe("OIDC authorization redirects", () => {
     const request = new NextRequest(
       "http://localhost:3001/api/auth/register?returnTo=%2F%2Fevil.example",
     );
-    const response = createOidcAuthorizationRedirect(request, "registrations");
+    const response = await createOidcAuthorizationRedirect(
+      request,
+      "registrations",
+    );
     const location = new URL(response.headers.get("location") ?? "");
     const state = location.searchParams.get("state");
-    const cookieName = state ? oidcTransactionCookieName(state) : null;
-    const cookie = cookieName ? response.cookies.get(cookieName) : undefined;
-    const transaction = cookie ? JSON.parse(cookie.value) : null;
+    const storedTransaction =
+      vi.mocked(storeOidcTransaction).mock.calls[0]?.[1];
 
     expect(location.pathname).toBe(
       "/realms/data-platform/protocol/openid-connect/registrations",
@@ -35,25 +48,20 @@ describe("OIDC authorization redirects", () => {
       "http://localhost:3001/api/auth/callback",
     );
     expect(location.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(cookieName).toBeTruthy();
-    expect(response.cookies.getAll().map(({ name }) => name)).toEqual([
-      cookieName,
-    ]);
-    expect(transaction).toMatchObject({
+    expect(response.cookies.getAll()).toEqual([]);
+    expect(storedTransaction).toMatchObject({
       state,
       nonce: location.searchParams.get("nonce"),
       returnTo: "/",
     });
-    expect(cookie?.httpOnly).toBe(true);
-    expect(cookie?.sameSite).toBe("lax");
-    expect(cookie?.path).toBe("/api/auth/callback");
-    const verifier = transaction?.verifier;
-    expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
-      location.searchParams.get("code_challenge"),
-    );
+    expect(
+      createHash("sha256")
+        .update(storedTransaction?.verifier ?? "")
+        .digest("base64url"),
+    ).toBe(location.searchParams.get("code_challenge"));
   });
 
-  it("can request interactive login when changing the authenticated account", () => {
+  it("can request interactive login when changing the authenticated account", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",
       "http://localhost:8080/realms/data-platform",
@@ -62,13 +70,13 @@ describe("OIDC authorization redirects", () => {
       "http://localhost:3001/api/auth/login?prompt=login&returnTo=%2F",
     );
 
-    const response = createOidcAuthorizationRedirect(request, "auth");
+    const response = await createOidcAuthorizationRedirect(request, "auth");
     const location = new URL(response.headers.get("location") ?? "");
 
     expect(location.searchParams.get("prompt")).toBe("login");
   });
 
-  it("uses the configured public origin for OIDC callbacks", () => {
+  it("uses the configured public origin for OIDC callbacks", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",
       "http://localhost:8080/realms/data-platform",
@@ -78,7 +86,7 @@ describe("OIDC authorization redirects", () => {
       "http://dashboard-container:3000/api/auth/login",
     );
 
-    const response = createOidcAuthorizationRedirect(request, "auth");
+    const response = await createOidcAuthorizationRedirect(request, "auth");
     const location = new URL(response.headers.get("location") ?? "");
 
     expect(location.searchParams.get("redirect_uri")).toBe(
@@ -87,16 +95,16 @@ describe("OIDC authorization redirects", () => {
     expect(getPublicAppOrigin(request)).toBe("http://localhost:3000");
   });
 
-  it("isolates pending authentication transactions across tabs", () => {
+  it("isolates pending authentication transactions across tabs", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",
       "http://localhost:8080/realms/data-platform",
     );
-    const first = createOidcAuthorizationRedirect(
+    const first = await createOidcAuthorizationRedirect(
       new NextRequest("http://localhost:3001/api/auth/login?returnTo=%2Ffirst"),
       "auth",
     );
-    const second = createOidcAuthorizationRedirect(
+    const second = await createOidcAuthorizationRedirect(
       new NextRequest(
         "http://localhost:3001/api/auth/login?returnTo=%2Fsecond",
       ),
@@ -111,34 +119,36 @@ describe("OIDC authorization redirects", () => {
 
     expect(firstState).toBeTruthy();
     expect(secondState).toBeTruthy();
-    expect(first.cookies.getAll().map(({ name }) => name)).toEqual([
-      `dp_oidc_tx_${firstState}`,
-    ]);
-    expect(second.cookies.getAll().map(({ name }) => name)).toEqual([
-      `dp_oidc_tx_${secondState}`,
-    ]);
     expect(firstState).not.toBe(secondState);
+    expect(storeOidcTransaction).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(storeOidcTransaction).mock.calls[0]?.[0]).toBe(firstState);
+    expect(vi.mocked(storeOidcTransaction).mock.calls[1]?.[0]).toBe(
+      secondState,
+    );
   });
 
-  it("uses secure transaction cookies in production", () => {
+  it("does not redirect to Keycloak when Redis cannot store the transaction", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",
-      "https://identity.example.test/realms/data-platform",
+      "http://localhost:8080/realms/data-platform",
     );
-    vi.stubEnv("NODE_ENV", "production");
-    const response = createOidcAuthorizationRedirect(
-      new NextRequest("https://dashboard.example.test/api/auth/login"),
+    vi.mocked(storeOidcTransaction).mockRejectedValue(
+      new Error("Redis unavailable"),
+    );
+
+    const response = await createOidcAuthorizationRedirect(
+      new NextRequest("http://localhost:3001/api/auth/login"),
       "auth",
     );
-    const state = new URL(
-      response.headers.get("location") ?? "",
-    ).searchParams.get("state");
-    const cookieName = state ? oidcTransactionCookieName(state) : null;
 
-    expect(cookieName).toBeTruthy();
-    expect(cookieName ? response.cookies.get(cookieName)?.secure : false).toBe(
-      true,
+    expect(response.headers.get("location")).toBe(
+      "http://localhost:3001/auth/error?reason=service_unavailable",
     );
+  });
+
+  it("keeps cookies secure for a nonlocal HTTP origin", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
+    expect(secureAuthCookie("http://dashboard.example.test")).toBe(true);
   });
 
   it("allows an HTTP loopback issuer only for explicitly configured local development", () => {

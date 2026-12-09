@@ -1,0 +1,14 @@
+flowchart LR
+    operator[Platform operator] --> identity[Authenticated principal]
+    identity --> admin{Platform administrator?}
+    admin -->|no| denied[403 access denied]
+    admin -->|yes| api[Platform monitoring API]
+    api --> services[Prometheus service health]
+    api --> infrastructure[Infrastructure metrics]
+    api --> slo[SLO and error-budget status]
+    api --> alerts[Alertmanager alerts and silences]
+    alerts --> history[(PostgreSQL incident and action history)]
+    services --> dashboard[Platform monitoring pages]
+    infrastructure --> dashboard
+    slo --> dashboard
+    alerts --> dashboard

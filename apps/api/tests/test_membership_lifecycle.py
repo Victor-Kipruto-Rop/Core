@@ -13,12 +13,12 @@ from platform_api.core.auth import Principal
 from platform_api.core.workspace_context import WorkspaceContext
 
 
-def make_context(workspace: object) -> WorkspaceContext:
+def make_context(workspace: object, role_key: str = "owner") -> WorkspaceContext:
     return WorkspaceContext(
         principal=Principal("actor-id", "user", "subject", "issuer", None, None),
         workspace=workspace,
         membership=SimpleNamespace(user_id=uuid4()),
-        role=SimpleNamespace(id=uuid4(), key="owner"),
+        role=SimpleNamespace(id=uuid4(), key=role_key),
         permissions=frozenset({"members.remove", "members.update"}),
         correlation_id="request-id",
     )
@@ -139,7 +139,11 @@ async def test_member_removal_revokes_authorization_and_is_audited() -> None:
 
     assert membership.status == "removed"
     assert membership.authorization_version == 3
-    assert session.add.call_args.args[0].action == "membership.removed"
+    added_records = [call.args[0] for call in session.add.call_args_list]
+    audit_record = next(record for record in added_records if hasattr(record, "action"))
+    outbox_event = next(record for record in added_records if hasattr(record, "event_type"))
+    assert audit_record.action == "membership.removed"
+    assert outbox_event.event_type == "workspace.member_removed"
     session.commit.assert_awaited_once()
 
 
@@ -176,3 +180,36 @@ async def test_member_role_update_increments_authorization_version_and_audits() 
     audit = session.add.call_args.args[0]
     assert audit.action == "membership.updated"
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_administrator_cannot_promote_member_to_owner() -> None:
+    workspace = SimpleNamespace(id=uuid4(), status="active", deleted_at=None)
+    analyst_role = SimpleNamespace(id=uuid4(), key="analyst")
+    owner_role = SimpleNamespace(id=uuid4(), key="owner")
+    membership = SimpleNamespace(
+        id=uuid4(),
+        workspace_id=workspace.id,
+        role_id=analyst_role.id,
+        role="analyst",
+        status="active",
+        suspended_at=None,
+        authorization_version=1,
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[workspace, membership, analyst_role, owner_role]),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await update_member(
+            membership.id,
+            MembershipUpdate(role_key="owner"),
+            make_context(workspace, role_key="administrator"),
+            session,
+        )
+
+    assert error.value.status_code == 403
+    assert membership.role == "analyst"
+    session.commit.assert_not_awaited()

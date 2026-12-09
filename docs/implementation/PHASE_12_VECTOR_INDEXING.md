@@ -7,4 +7,4 @@
 - Testing: Real embedding fixture and vector operation integration.
 - Acceptance: Index records have provenance and cleanup behavior.
 - Definition of done: Implemented and verified.
-- Status: Not started.
+- Status: In progress. See [checklist](PHASE_12_CHECKLIST.md), [test report](PHASE_12_TEST_REPORT.md), and [completion report](PHASE_12_COMPLETION_REPORT.md).

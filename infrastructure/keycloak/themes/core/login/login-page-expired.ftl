@@ -11,6 +11,8 @@
             description=msg("authExpiredDescription")
             primaryLabel=msg("authExpiredAction")
             primaryHref=restartHref
-            icon="clock" />
+            icon="clock"
+            secondaryLabel=msg("authRecoveryAction")
+            secondaryHref=url.loginResetCredentialsUrl />
     </#if>
 </@layout.registrationLayout>

@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-  Visitor[Visitor] --> Demo[/demo route]
+  Visitor[Visitor] --> Demo["/demo route"]
   Demo --> Shell[Responsive demonstration shell]
   Shell --> Store[Demo provider]
   Store --> Local[Browser local storage]
@@ -10,8 +10,7 @@ flowchart LR
   Shell --> Charts[Lazy loaded charts]
   Shell --> Builder[Lazy loaded pipeline canvas]
   Shell --> Feedback[Root toast service]
-  Visitor --> Live[/w workspace routes]
+  Visitor --> Live["/w workspace routes"]
   Live --> BFF[Authenticated same-origin BFF]
   BFF --> API[Real platform API]
 ```
-

@@ -66,7 +66,7 @@ function PreviewTable({ preview }: { preview: SourcePreview }) {
                 return (
                   <td key={column}>
                     {value === null || value === undefined
-                      ? "—"
+                      ? "N/A"
                       : typeof value === "object"
                         ? JSON.stringify(value)
                         : String(value)}
@@ -135,6 +135,7 @@ export function SourceOperationsDrawer({
   connectorStatus,
   connectorError,
   onRetryConnector,
+  onTestSuccess,
   canUpdate,
 }: {
   open: boolean;
@@ -145,6 +146,7 @@ export function SourceOperationsDrawer({
   connectorStatus: "pending" | "error" | "success";
   connectorError?: unknown;
   onRetryConnector: () => void;
+  onTestSuccess?: () => void | Promise<void>;
   canUpdate: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -235,6 +237,7 @@ export function SourceOperationsDrawer({
       await queryClient.invalidateQueries({
         queryKey: ["workspace", workspaceId, "data-sources"],
       });
+      await onTestSuccess?.();
     },
     onError: (error) => notify.fromError(error),
   });

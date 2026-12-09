@@ -1,0 +1,95 @@
+services:
+  api:
+    environment:
+      RAW_STORAGE_BACKEND: s3
+
+  worker:
+    entrypoint: ["/bin/sh", "/workspace/dagster-distributed/entrypoint.sh"]
+    environment:
+      ORCHESTRATION_EXECUTION_MODE: distributed
+      RAW_STORAGE_BACKEND: s3
+      DAGSTER_S3_BUCKET: ${DAGSTER_S3_BUCKET:?Set a private shared Dagster output bucket}
+      DAGSTER_HOME: /workspace/dagster-distributed
+      DAGSTER_POSTGRES_DB: ${DAGSTER_POSTGRES_DB:-data_platform_dagster}
+      DAGSTER_POSTGRES_SSLMODE: ${DAGSTER_POSTGRES_SSLMODE:-prefer}
+      DAGSTER_POSTGRES_URL: ${DAGSTER_POSTGRES_URL:-}
+    volumes:
+      - ./infrastructure/dagster/distributed:/workspace/dagster-distributed:ro
+
+  scheduler:
+    entrypoint: ["/bin/sh", "/workspace/dagster-distributed/entrypoint.sh"]
+    environment:
+      ORCHESTRATION_EXECUTION_MODE: distributed
+      RAW_STORAGE_BACKEND: s3
+      DAGSTER_S3_BUCKET: ${DAGSTER_S3_BUCKET:?Set a private shared Dagster output bucket}
+      DAGSTER_HOME: /workspace/dagster-distributed
+      DAGSTER_POSTGRES_DB: ${DAGSTER_POSTGRES_DB:-data_platform_dagster}
+      DAGSTER_POSTGRES_SSLMODE: ${DAGSTER_POSTGRES_SSLMODE:-prefer}
+      DAGSTER_POSTGRES_URL: ${DAGSTER_POSTGRES_URL:-}
+    volumes:
+      - ./infrastructure/dagster/distributed:/workspace/dagster-distributed:ro
+
+  dagster-step-worker:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    profiles: ["distributed"]
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/bin/sh", "/workspace/dagster-distributed/entrypoint.sh"]
+    command:
+      - /workspace/.venv/bin/celery
+      - -A
+      - platform_api.orchestration.celery_steps:app
+      - worker
+      - --loglevel=info
+      - --pool=prefork
+      - --concurrency=2
+      - --queues=dagster
+      - --prefetch-multiplier=1
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-data_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-data_platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-development-only}
+      DATABASE_POOL_SIZE: 0
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ORCHESTRATION_TASK_TIMEOUT_SECONDS: ${ORCHESTRATION_TASK_TIMEOUT_SECONDS:-300}
+      ORCHESTRATION_MAX_ATTEMPTS: ${ORCHESTRATION_MAX_ATTEMPTS:-3}
+      ORCHESTRATION_RETRY_BACKOFF_SECONDS: ${ORCHESTRATION_RETRY_BACKOFF_SECONDS:-5}
+      ORCHESTRATION_EXECUTION_MODE: distributed
+      RAW_STORAGE_BACKEND: s3
+      RAW_STORAGE_PATH: /workspace/data/raw
+      DAGSTER_S3_BUCKET: ${DAGSTER_S3_BUCKET:?Set a private shared Dagster output bucket}
+      DAGSTER_HOME: /workspace/dagster-distributed
+      DAGSTER_POSTGRES_DB: ${DAGSTER_POSTGRES_DB:-data_platform_dagster}
+      DAGSTER_POSTGRES_SSLMODE: ${DAGSTER_POSTGRES_SSLMODE:-prefer}
+      DAGSTER_POSTGRES_URL: ${DAGSTER_POSTGRES_URL:-}
+      QDRANT_URL: http://qdrant:6333
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL_DOCKER:-http://minio:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-data-platform}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-development-only}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-data-platform}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      CREDENTIAL_ENCRYPTION_PROVIDER: ${CREDENTIAL_ENCRYPTION_PROVIDER:-fernet}
+      CREDENTIAL_KMS_KEY_ID: ${CREDENTIAL_KMS_KEY_ID:-}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      API_KEY_DIGEST_SECRET: ${API_KEY_DIGEST_SECRET:-development-only-api-key-secret}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/data-platform}
+      OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-data-platform-api}
+    volumes:
+      - ./infrastructure/dagster/distributed:/workspace/dagster-distributed:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - internal

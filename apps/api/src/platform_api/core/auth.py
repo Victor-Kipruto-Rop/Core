@@ -65,6 +65,9 @@ PERMISSIONS = [
     ("storage.connections.manage", "Manage storage connections", "storage", "manage"),
     ("storage.holds.manage", "Manage storage legal holds", "storage", "manage"),
     ("audit_logs.read", "Read audit logs", "audit_logs", "read"),
+    ("monitoring.read", "Read workspace monitoring", "monitoring", "read"),
+    ("monitoring.alerts.manage", "Acknowledge workspace alerts", "monitoring", "alerts_manage"),
+    ("notifications.manage", "Manage notification channels", "notifications", "manage"),
 ]
 
 
@@ -79,7 +82,17 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         key
         for key, *_ in PERMISSIONS
         if (
-            key.startswith(("connectors.", "data_sources.", "pipelines.", "datasets.", "storage."))
+            key.startswith(
+                (
+                    "connectors.",
+                    "data_sources.",
+                    "pipelines.",
+                    "datasets.",
+                    "storage.",
+                    "monitoring.",
+                    "notifications.",
+                )
+            )
             and key != "storage.holds.manage"
         )
         or key in {"workspace.read", "audit_logs.read"}
@@ -91,6 +104,7 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "pipelines.read",
         "data_sources.read",
         "audit_logs.read",
+        "monitoring.read",
     ),
     "ai_developer": (
         "workspace.read",
@@ -98,6 +112,7 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "datasets.read",
         "pipelines.read",
         "data_sources.read",
+        "monitoring.read",
     ),
     "viewer": (
         "workspace.read",
@@ -105,6 +120,7 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "datasets.read",
         "pipelines.read",
         "data_sources.read",
+        "monitoring.read",
     ),
 }
 
@@ -272,3 +288,12 @@ def generate_api_key(environment: str = "live") -> tuple[str, str, str]:
         hashlib.sha256,
     ).hexdigest()
     return raw, digest, raw[:12]
+
+
+async def require_platform_admin(
+    principal: Principal = Depends(get_principal),
+) -> Principal:
+    allowed_subjects = frozenset(get_settings().platform_admin_subjects)
+    if principal.principal_type != "user" or principal.subject not in allowed_subjects:
+        raise HTTPException(status_code=403, detail="Platform administrator access required")
+    return principal

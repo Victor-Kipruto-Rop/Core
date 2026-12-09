@@ -1,6 +1,7 @@
 export const queryKeys = {
   me: ["identity", "me"] as const,
   workspaces: ["workspaces"] as const,
+  pendingInvitations: ["invitations", "pending"] as const,
   workspaceSearch: (search: string) =>
     ["workspaces", "search", search] as const,
   commandSearch: (workspaceId: string, resource: string, search: string) =>
@@ -8,6 +9,10 @@ export const queryKeys = {
   workspace: (workspaceId: string) => ["workspace", workspaceId] as const,
   access: (workspaceId: string) =>
     ["workspace", workspaceId, "access"] as const,
+  workspaceOnboarding: (workspaceId: string) =>
+    ["workspace", workspaceId, "onboarding"] as const,
+  workspaceReadiness: (workspaceId: string) =>
+    ["workspace", workspaceId, "onboarding", "readiness"] as const,
   overview: (workspaceId: string) =>
     ["workspace", workspaceId, "overview"] as const,
   connectors: ["connectors"] as const,
@@ -30,6 +35,8 @@ export const queryKeys = {
     ["workspace", workspaceId, "credentials", "metadata"] as const,
   dataSources: (workspaceId: string, page: number, search = "") =>
     ["workspace", workspaceId, "data-sources", { page, search }] as const,
+  dataSource: (workspaceId: string, sourceId: string) =>
+    ["workspace", workspaceId, "data-sources", sourceId] as const,
   sourceRuns: (workspaceId: string, sourceId: string, page = 1) =>
     [
       "workspace",
@@ -131,12 +138,28 @@ export const queryKeys = {
     ["workspace", workspaceId, "datasets", datasetId] as const,
   datasetVersions: (workspaceId: string, datasetId: string) =>
     ["workspace", workspaceId, "datasets", datasetId, "versions"] as const,
+  datasetLineage: (workspaceId: string, datasetId: string) =>
+    ["workspace", workspaceId, "datasets", datasetId, "lineage"] as const,
+  datasetFieldClassifications: (workspaceId: string, datasetId: string) =>
+    [
+      "workspace",
+      workspaceId,
+      "datasets",
+      datasetId,
+      "classifications",
+    ] as const,
+  glossaryTerms: (workspaceId: string, page = 1, search = "") =>
+    ["workspace", workspaceId, "glossary-terms", { page, search }] as const,
   processingRuns: (workspaceId: string, page: number) =>
     ["workspace", workspaceId, "processing-runs", { page }] as const,
   processingQuarantine: (workspaceId: string, runId: string) =>
     ["workspace", workspaceId, "processing-runs", runId, "quarantine"] as const,
   auditLogs: (workspaceId: string, page: number) =>
     ["workspace", workspaceId, "audit-logs", { page }] as const,
+  monitoring: (workspaceId: string, resource: string, params?: string) =>
+    ["workspace", workspaceId, "monitoring", resource, params] as const,
+  platformMonitoring: (resource: string, params?: string) =>
+    ["platform", "monitoring", resource, params] as const,
   storageExports: (workspaceId: string) =>
     ["workspace", workspaceId, "storage", "exports"] as const,
   storageRetention: (workspaceId: string) =>
