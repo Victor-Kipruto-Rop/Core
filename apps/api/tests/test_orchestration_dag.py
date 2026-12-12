@@ -83,6 +83,28 @@ def test_source_node_requires_resource_reference_and_rejects_secret_fields() -> 
     assert "inline_secret" in {item["code"] for item in secret.value.errors}
 
 
+@pytest.mark.parametrize(
+    ("task_type", "config", "error_code"),
+    [
+        ("transform.map", {"operations": []}, "invalid_transform_contract"),
+        ("transform.filter", {"operations": []}, "invalid_transform_contract"),
+        ("quality.validate", {"rules": []}, "invalid_quality_rule"),
+    ],
+)
+def test_processing_nodes_require_an_effective_configuration(
+    task_type: str, config: dict[str, object], error_code: str
+) -> None:
+    with pytest.raises(DagValidationError) as error:
+        validate_definition(
+            {
+                "nodes": [{"id": "process", "type": task_type, "config": config}],
+                "edges": [],
+            }
+        )
+
+    assert error_code in {item["code"] for item in error.value.errors}
+
+
 def test_secret_fields_are_rejected_in_any_node_configuration() -> None:
     with pytest.raises(DagValidationError) as error:
         validate_definition(

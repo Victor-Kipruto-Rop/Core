@@ -1,4 +1,24 @@
 flowchart TD
+ subgraph AU[Pipeline authoring]
+  AU1[Open visual builder] --> AU2[Load current version or saved draft]
+  AU2 --> AU3[Edit verified executable tasks]
+  AU3 --> AU4{Configuration is serializable?}
+  AU4 -->|No| AU3
+  AU4 -->|Yes| AU5[Autosave workspace draft with expected revision]
+  AU5 --> AU6[Validate and save immutable version]
+  AU6 --> AU7[Publish selected version]
+ end
+ subgraph RG[Grounded AI Playground]
+  RG1[Select workspace knowledge bases and retrieval controls] --> RG2[Retrieve evidence with ACL and consent checks]
+  RG2 --> RG3{Sufficient evidence?}
+  RG3 -->|No| RG4[Persist abstention]
+  RG3 -->|Yes| RG5[Stream guarded model response]
+  RG5 --> RG6[Validate citations and persist answer]
+  RG5 -. Client disconnect .-> RG7[Cancel provider stream and persist cancellation]
+  RG1 --> RG8[Run saved retrieval evaluation]
+  RG1 --> RG9[Compare configured allowlisted models]
+ end
+ AU7 --> C
  A([Start]) --> B{Trigger}
  B -->|Scheduled| C[Initialize run]
  B -->|Manual| C

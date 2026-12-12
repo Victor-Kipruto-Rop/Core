@@ -175,6 +175,72 @@ describe("connector operation API client", () => {
   });
 });
 
+describe("streamed RAG answer API client", () => {
+  it("parses incremental text and returns the persisted completion", async () => {
+    const run = {
+      id: "run-1",
+      conversation_id: "conversation-1",
+      query: "What happened?",
+      answer: "The event happened. [chunk-1]",
+      status: "completed",
+      strategy: "hybrid",
+      top_k: 5,
+      knowledge_base_ids: ["kb-1"],
+      evidence: [],
+      citations: [],
+      provider: "ollama",
+      model: "qwen3",
+      input_tokens: 12,
+      output_tokens: 7,
+      error_type: null,
+      prompt_template_id: null,
+      created_at: "2026-12-09T00:00:00Z",
+      completed_at: "2026-12-09T00:00:01Z",
+    };
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('event: delta\ndata: {"text":"The event "}\n'),
+        );
+        controller.enqueue(
+          encoder.encode(
+            `\nevent: delta\ndata: {"text":"happened."}\n\nevent: complete\ndata: ${JSON.stringify(run)}\n\n`,
+          ),
+        );
+        controller.close();
+      },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+    const onText = vi.fn();
+
+    const result = await api.streamRagAnswerTurn(
+      "workspace/id",
+      "conversation/id",
+      {
+        query: "What happened?",
+        knowledge_base_ids: ["kb-1"],
+        strategy: "hybrid",
+        top_k: 5,
+      },
+      onText,
+    );
+
+    expect(result.id).toBe("run-1");
+    expect(onText.mock.calls.flat()).toEqual(["The event ", "happened."]);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace%2Fid/rag/conversations/conversation%2Fid/turns/stream",
+    );
+  });
+});
+
 describe("knowledge base detail API client", () => {
   it("requests ACL-scoped index stats and document chunks", async () => {
     const fetchMock = vi
@@ -216,6 +282,112 @@ describe("knowledge base detail API client", () => {
       "/api/backend/workspaces/workspace%2Fid/knowledge-bases/kb%2Fid/index-stats",
       "/api/backend/workspaces/workspace%2Fid/knowledge-bases/kb%2Fid/documents/document%2Fid/chunks",
     ]);
+  });
+});
+
+describe("pipeline builder API client", () => {
+  it("loads the executable node catalog and templates", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response([
+          {
+            key: "source.extract",
+            label: "Extract source",
+            category: "source",
+            description: "Persist source records.",
+            required_config: ["source_id"],
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        response([
+          {
+            key: "ingest-and-verify",
+            name: "Source ingestion and manifest verification",
+            description: "Extract and verify.",
+            node_types: ["source.extract", "storage.verify_manifest"],
+            required_config: ["source_id"],
+          },
+        ]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const taskTypes = await api.pipelineTaskTypes("workspace/id");
+    const templates = await api.pipelineTemplates("workspace/id");
+
+    expect(taskTypes[0]?.key).toBe("source.extract");
+    expect(templates[0]?.key).toBe("ingest-and-verify");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/backend/workspaces/workspace%2Fid/task-types",
+      "/api/backend/workspaces/workspace%2Fid/pipeline-templates",
+    ]);
+  });
+
+  it("creates a pipeline from a template without sending credentials", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        pipeline: { id: "pipeline-1" },
+        version: { id: "version-1" },
+        template_key: "ingest-and-verify",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const result = await api.createPipelineFromTemplate(
+      "workspace/id",
+      "ingest/and verify",
+      { name: "CSV intake", source_id: "source-1" },
+    );
+
+    expect(result.data.template_key).toBe("ingest-and-verify");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/backend/workspaces/workspace%2Fid/pipelines/from-template/ingest%2Fand%20verify",
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      name: "CSV intake",
+      source_id: "source-1",
+    });
+  });
+
+  it("loads and revision-checks persisted builder drafts", async () => {
+    const draft = {
+      definition: { schema_version: 1, nodes: [], edges: [] },
+      revision: 3,
+      updated_at: "2026-12-13T00:00:00Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(draft))
+      .mockResolvedValueOnce(response({ ...draft, revision: 4 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const loaded = await api.pipelineDraft("workspace", "pipeline/id");
+    const saved = await api.savePipelineDraft("workspace", "pipeline/id", {
+      definition: draft.definition,
+      expected_revision: loaded.data.revision,
+    });
+
+    expect(saved.data.revision).toBe(4);
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline%2Fid/draft",
+        undefined,
+      ],
+      [
+        "/api/backend/workspaces/workspace/pipelines/pipeline%2Fid/draft",
+        "PUT",
+      ],
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      definition: draft.definition,
+      expected_revision: 3,
+    });
   });
 });
 

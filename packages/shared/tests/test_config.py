@@ -42,6 +42,20 @@ def test_rag_ollama_endpoint_rejects_embedded_credentials() -> None:
         Settings(rag_llm_ollama_url="http://user:password@ollama:11434", _env_file=None)
 
 
+def test_rag_comparison_models_are_parsed_and_unique() -> None:
+    settings = Settings(
+        rag_llm_comparison_models="qwen2.5:7b, llama3.1:8b ",
+        _env_file=None,
+    )
+
+    assert settings.rag_llm_comparison_models == ["qwen2.5:7b", "llama3.1:8b"]
+    with pytest.raises(ValidationError, match="must be unique"):
+        Settings(
+            rag_llm_comparison_models=["qwen2.5:7b", "QWEN2.5:7B"],
+            _env_file=None,
+        )
+
+
 def test_distributed_execution_requires_shared_s3_output_storage() -> None:
     with pytest.raises(ValidationError, match="RAW_STORAGE_BACKEND=s3"):
         Settings(orchestration_execution_mode="distributed", _env_file=None)

@@ -62,6 +62,25 @@ class PipelineVersion(Base, UUIDMixin, TimestampMixin):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PipelineDraft(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "pipeline_drafts"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "pipeline_id", name="uq_pipeline_draft_workspace"),
+        Index("ix_pipeline_draft_workspace_updated", "workspace_id", "updated_at"),
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    pipeline_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pipelines.id", ondelete="CASCADE"), nullable=False
+    )
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    definition: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
 class PipelineSchedule(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "pipeline_schedules"
     workspace_id: Mapped[uuid.UUID] = mapped_column(

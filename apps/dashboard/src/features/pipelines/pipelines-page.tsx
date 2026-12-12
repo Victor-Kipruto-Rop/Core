@@ -35,6 +35,10 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [templateDrawerOpen, setTemplateDrawerOpen] = useState(false);
+  const [selectedTemplateKey, setSelectedTemplateKey] = useState("");
+  const [templateName, setTemplateName] = useState("");
+  const [templateSourceId, setTemplateSourceId] = useState("");
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -61,6 +65,35 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
     },
     enabled: Boolean(workspace && permissions.has("pipelines.read")),
   });
+  const templatesQuery = useQuery({
+    queryKey: [
+      "workspace",
+      workspace?.id ?? workspaceSlug,
+      "pipeline-templates",
+    ],
+    queryFn: ({ signal }) => {
+      if (!workspace) throw new Error("Workspace not found");
+      return api.pipelineTemplates(workspace.id, signal);
+    },
+    enabled: Boolean(workspace && permissions.has("pipelines.create")),
+  });
+  const sourcesQuery = useQuery({
+    queryKey: [
+      "workspace",
+      workspace?.id ?? workspaceSlug,
+      "template-data-sources",
+    ],
+    queryFn: ({ signal }) => {
+      if (!workspace) throw new Error("Workspace not found");
+      return api.dataSources(workspace.id, 1, signal);
+    },
+    enabled: Boolean(
+      workspace &&
+      templateDrawerOpen &&
+      permissions.has("pipelines.create") &&
+      permissions.has("data_sources.read"),
+    ),
+  });
   const createMutation = useMutation({
     mutationFn: (values: CreateValues) => {
       if (!workspace) throw new Error("Workspace not found");
@@ -83,6 +116,43 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
     },
     onError: (error) => notify.fromError(error),
   });
+  const createFromTemplateMutation = useMutation({
+    mutationFn: () => {
+      if (!workspace) throw new Error("Workspace not found");
+      if (!selectedTemplateKey || !templateName.trim() || !templateSourceId) {
+        throw new Error("Choose a template, name, and data source.");
+      }
+      return api.createPipelineFromTemplate(workspace.id, selectedTemplateKey, {
+        name: templateName.trim(),
+        source_id: templateSourceId,
+      });
+    },
+    onSuccess: async (result) => {
+      notify.success("Pipeline created from template.");
+      setTemplateDrawerOpen(false);
+      await queryClient.invalidateQueries({
+        queryKey: ["workspace", workspace?.id ?? "", "pipelines"],
+      });
+      window.location.assign(
+        `/w/${encodeURIComponent(workspaceSlug)}/pipelines/${result.data.pipeline.id}`,
+      );
+    },
+    onError: (error) => notify.fromError(error),
+  });
+  useEffect(() => {
+    if (!selectedTemplateKey && templatesQuery.data?.length) {
+      setSelectedTemplateKey(templatesQuery.data[0].key);
+    }
+  }, [selectedTemplateKey, templatesQuery.data]);
+  useEffect(() => {
+    const activeSources = sourcesQuery.data?.data ?? [];
+    if (
+      activeSources.length > 0 &&
+      !activeSources.some((source) => source.id === templateSourceId)
+    ) {
+      setTemplateSourceId(activeSources[0].id);
+    }
+  }, [sourcesQuery.data, templateSourceId]);
   const columns = useMemo<ColumnDef<Pipeline, unknown>[]>(
     () => [
       {
@@ -143,16 +213,25 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
     <Page>
       <PageHeader
         title="Pipelines"
-        description="Manage pipeline definitions and version history. Execution is not enabled yet."
+        description="Build, validate, publish, and monitor workspace pipelines."
         actions={
           permissions.has("pipelines.create") ? (
-            <button
-              className="button button-primary"
-              onClick={() => setDrawerOpen(true)}
-              type="button"
-            >
-              <Plus size={16} /> New pipeline
-            </button>
+            <div className="form-actions">
+              <button
+                className="button button-secondary"
+                onClick={() => setTemplateDrawerOpen(true)}
+                type="button"
+              >
+                Create from template
+              </button>
+              <button
+                className="button button-primary"
+                onClick={() => setDrawerOpen(true)}
+                type="button"
+              >
+                <Plus size={16} /> New pipeline
+              </button>
+            </div>
           ) : undefined
         }
       />
@@ -206,6 +285,123 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
           onSubmit={(values) => createMutation.mutate(values)}
           pending={createMutation.isPending}
         />
+      </Drawer>
+      <Drawer
+        description="Templates use executable source and storage tasks. Credentials remain in the selected data source."
+        onOpenChange={setTemplateDrawerOpen}
+        open={templateDrawerOpen}
+        title="Create pipeline from template"
+      >
+        {templatesQuery.isPending ? (
+          <LoadingState label="Loading pipeline templates" />
+        ) : templatesQuery.isError ? (
+          <ErrorState
+            error={templatesQuery.error}
+            onRetry={() => void templatesQuery.refetch()}
+          />
+        ) : templatesQuery.data.length === 0 ? (
+          <EmptyState
+            title="No executable templates"
+            description="No verified pipeline templates are currently available."
+          />
+        ) : !permissions.has("data_sources.read") ? (
+          <AccessDenied />
+        ) : (
+          <form
+            className="form-stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              createFromTemplateMutation.mutate();
+            }}
+          >
+            <label className="form-field">
+              <span>Template</span>
+              <select
+                onChange={(event) => setSelectedTemplateKey(event.target.value)}
+                value={selectedTemplateKey}
+              >
+                {templatesQuery.data.map((template) => (
+                  <option key={template.key} value={template.key}>
+                    {template.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              {
+                templatesQuery.data.find(
+                  (template) => template.key === selectedTemplateKey,
+                )?.description
+              }
+            </p>
+            <label className="form-field">
+              <span>Pipeline name</span>
+              <input
+                maxLength={255}
+                minLength={2}
+                onChange={(event) => setTemplateName(event.target.value)}
+                required
+                value={templateName}
+              />
+            </label>
+            {sourcesQuery.isPending ? (
+              <LoadingState label="Loading data sources" />
+            ) : sourcesQuery.isError ? (
+              <ErrorState
+                error={sourcesQuery.error}
+                onRetry={() => void sourcesQuery.refetch()}
+              />
+            ) : (
+              <label className="form-field">
+                <span>Data source</span>
+                <select
+                  onChange={(event) => setTemplateSourceId(event.target.value)}
+                  required
+                  value={templateSourceId}
+                >
+                  <option value="">Choose a data source</option>
+                  {sourcesQuery.data.data.map((source) => (
+                    <option key={source.id} value={source.id}>
+                      {source.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {sourcesQuery.data?.data.length === 0 && (
+              <p role="status">
+                Create a data source before using this template.
+              </p>
+            )}
+            {createFromTemplateMutation.isError && (
+              <ErrorState error={createFromTemplateMutation.error} />
+            )}
+            <div className="form-actions">
+              <button
+                className="button button-secondary"
+                onClick={() => setTemplateDrawerOpen(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button button-primary"
+                disabled={
+                  createFromTemplateMutation.isPending ||
+                  sourcesQuery.isPending ||
+                  sourcesQuery.isError ||
+                  !templateName.trim() ||
+                  !templateSourceId
+                }
+                type="submit"
+              >
+                {createFromTemplateMutation.isPending
+                  ? "Creating…"
+                  : "Create pipeline"}
+              </button>
+            </div>
+          </form>
+        )}
       </Drawer>
     </Page>
   );

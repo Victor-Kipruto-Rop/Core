@@ -7,6 +7,7 @@ from platform_api.rag.providers import (
     LLMProviderError,
     _is_private_ollama_endpoint,
     complete_chat,
+    stream_chat,
 )
 from platform_shared import Settings
 
@@ -127,6 +128,81 @@ async def test_private_ollama_request_uses_configured_model_and_timeout(
     assert result.input_tokens == 5
     assert result.output_tokens == 3
     assert result.provider == "ollama"
+
+
+@pytest.mark.asyncio
+async def test_comparison_model_override_requires_allowlisting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call_args: dict[str, object] = {}
+
+    async def fake_acompletion(**kwargs: object) -> ModelResponse:
+        call_args.update(kwargs)
+        return _response()
+
+    monkeypatch.setattr("platform_api.rag.providers._acompletion", fake_acompletion)
+    settings = Settings(
+        rag_llm_provider="ollama",
+        rag_llm_model="qwen2.5:7b",
+        rag_llm_comparison_models=["llama3.1:8b"],
+        rag_llm_ollama_url="http://ollama:11434",
+        _env_file=None,
+    )
+
+    result = await complete_chat(
+        [ChatMessage(role="user", content="question")],
+        model_override="llama3.1:8b",
+        settings=settings,
+    )
+
+    assert call_args["model"] == "ollama_chat/llama3.1:8b"
+    assert result.model == "llama3.1:8b"
+    with pytest.raises(LLMProviderError, match="model_not_authorized"):
+        await complete_chat(
+            [ChatMessage(role="user", content="question")],
+            model_override="unlisted-model",
+            settings=settings,
+        )
+
+
+@pytest.mark.asyncio
+async def test_private_ollama_stream_returns_tokens_and_completion_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call_args: dict[str, object] = {}
+
+    async def fake_acompletion(**kwargs: object) -> object:
+        call_args.update(kwargs)
+
+        async def chunks():
+            yield {"id": "stream-1", "choices": [{"delta": {"content": "Grounded "}}]}
+            yield {"choices": [{"delta": {"content": "answer."}}]}
+            yield {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 4}}
+
+        return chunks()
+
+    monkeypatch.setattr("platform_api.rag.providers._acompletion", fake_acompletion)
+    settings = Settings(
+        rag_llm_provider="ollama",
+        rag_llm_model="qwen3",
+        rag_llm_ollama_url="http://ollama:11434",
+        _env_file=None,
+    )
+
+    events = [
+        event
+        async for event in stream_chat(
+            [ChatMessage(role="user", content="question")],
+            settings=settings,
+        )
+    ]
+
+    assert call_args["stream"] is True
+    assert [event.content for event in events[:-1]] == ["Grounded ", "answer."]
+    assert events[-1].completion is not None
+    assert events[-1].completion.content == "Grounded answer."
+    assert events[-1].completion.input_tokens == 9
+    assert events[-1].completion.output_tokens == 4
 
 
 @pytest.mark.asyncio

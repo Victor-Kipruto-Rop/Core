@@ -69,6 +69,171 @@ async function request<T, TResponse = Envelope<T>>(
   return payload as TResponse;
 }
 
+function isRAGRun(value: unknown): value is RAGRun {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const run = value as Record<string, unknown>;
+  return (
+    typeof run.id === "string" &&
+    typeof run.conversation_id === "string" &&
+    typeof run.query === "string" &&
+    typeof run.status === "string" &&
+    Array.isArray(run.evidence) &&
+    Array.isArray(run.citations)
+  );
+}
+
+async function streamRagAnswerTurn(
+  workspaceId: string,
+  conversationId: string,
+  payload: AnswerRagTurnPayload,
+  onText: (text: string) => void,
+  signal?: AbortSignal,
+): Promise<RAGRun> {
+  const path = `workspaces/${encodeURIComponent(workspaceId)}/rag/conversations/${encodeURIComponent(conversationId)}/turns/stream`;
+  const requestId = crypto.randomUUID();
+  const timeoutSignal = AbortSignal.timeout(180_000);
+  const requestSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
+  const response = await fetch(`/api/backend/${path}`, {
+    method: "POST",
+    headers: {
+      Accept: "text/event-stream",
+      "Content-Type": "application/json",
+      "X-Correlation-ID": requestId,
+    },
+    body: JSON.stringify(payload),
+    credentials: "same-origin",
+    cache: "no-store",
+    signal: requestSignal,
+  });
+  const responseRequestId =
+    response.headers.get("x-correlation-id") ?? requestId;
+  if (!response.ok) {
+    let responsePayload: unknown = null;
+    try {
+      responsePayload = await response.json();
+    } catch {
+      responsePayload = null;
+    }
+    const error = parseApiError(
+      responsePayload,
+      response.status,
+      responseRequestId,
+    );
+    if (
+      typeof window !== "undefined" &&
+      (error.code === "SESSION_EXPIRED" ||
+        (response.status === 401 &&
+          /^workspaces(?:\/|$)/.test(path.replace(/^\/+/, ""))))
+    ) {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
+    throw error;
+  }
+  if (!response.body) {
+    throw new ApiError(
+      "The service returned an empty stream.",
+      response.status,
+      "INVALID_RESPONSE",
+      responseRequestId,
+    );
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let completedRun: RAGRun | null = null;
+  const consumeEvent = (block: string) => {
+    let eventName = "message";
+    const data: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (data.length === 0) return;
+    let value: unknown;
+    try {
+      value = JSON.parse(data.join("\n"));
+    } catch {
+      throw new ApiError(
+        "The service returned an invalid stream event.",
+        response.status,
+        "INVALID_RESPONSE",
+        responseRequestId,
+      );
+    }
+    if (
+      eventName === "delta" &&
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      typeof (value as Record<string, unknown>).text === "string"
+    ) {
+      onText((value as Record<string, string>).text);
+      return;
+    }
+    if (eventName === "complete") {
+      if (!isRAGRun(value)) {
+        throw new ApiError(
+          "The service returned an invalid completion event.",
+          response.status,
+          "INVALID_RESPONSE",
+          responseRequestId,
+        );
+      }
+      completedRun = value;
+      return;
+    }
+    if (eventName === "error") {
+      const errorType =
+        typeof value === "object" &&
+        value !== null &&
+        !Array.isArray(value) &&
+        typeof (value as Record<string, unknown>).error_type === "string"
+          ? (value as Record<string, string>).error_type
+          : "STREAM_FAILED";
+      throw new ApiError(
+        "The answer stream could not be completed.",
+        502,
+        errorType,
+        responseRequestId,
+      );
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder
+        .decode(value, { stream: !done })
+        .replaceAll("\r\n", "\n");
+      let separator = buffer.indexOf("\n\n");
+      while (separator >= 0) {
+        consumeEvent(buffer.slice(0, separator));
+        buffer = buffer.slice(separator + 2);
+        if (completedRun) break;
+        separator = buffer.indexOf("\n\n");
+      }
+      if (completedRun || done) break;
+    }
+    if (!completedRun && buffer.trim()) consumeEvent(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+  if (!completedRun) {
+    throw new ApiError(
+      "The answer stream ended before completion.",
+      response.status,
+      "INCOMPLETE_STREAM",
+      responseRequestId,
+    );
+  }
+  return completedRun;
+}
+
 export const api = {
   me: async (signal?: AbortSignal) =>
     (await request<UserProfile>("auth/me", { signal })).data,
@@ -723,6 +888,29 @@ export const api = {
       { signal: options.signal },
     );
   },
+  pipelineTaskTypes: async (workspaceId: string, signal?: AbortSignal) =>
+    (
+      await request<PipelineTaskType[]>(
+        `workspaces/${encodeURIComponent(workspaceId)}/task-types`,
+        { signal },
+      )
+    ).data,
+  pipelineTemplates: async (workspaceId: string, signal?: AbortSignal) =>
+    (
+      await request<PipelineTemplate[]>(
+        `workspaces/${encodeURIComponent(workspaceId)}/pipeline-templates`,
+        { signal },
+      )
+    ).data,
+  createPipelineFromTemplate: async (
+    workspaceId: string,
+    templateKey: string,
+    payload: PipelineTemplateInstantiatePayload,
+  ) =>
+    request<PipelineTemplateCreateResult>(
+      `workspaces/${encodeURIComponent(workspaceId)}/pipelines/from-template/${encodeURIComponent(templateKey)}`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
   createPipeline: async (workspaceId: string, payload: PipelineCreatePayload) =>
     request<Pipeline>(
       `workspaces/${encodeURIComponent(workspaceId)}/pipelines`,
@@ -739,6 +927,24 @@ export const api = {
     request<Pipeline>(
       `workspaces/${encodeURIComponent(workspaceId)}/pipelines/${encodeURIComponent(pipelineId)}`,
       { signal },
+    ),
+  pipelineDraft: async (
+    workspaceId: string,
+    pipelineId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<PipelineDraft>(
+      `workspaces/${encodeURIComponent(workspaceId)}/pipelines/${encodeURIComponent(pipelineId)}/draft`,
+      { signal },
+    ),
+  savePipelineDraft: async (
+    workspaceId: string,
+    pipelineId: string,
+    payload: PipelineDraftSavePayload,
+  ) =>
+    request<PipelineDraft>(
+      `workspaces/${encodeURIComponent(workspaceId)}/pipelines/${encodeURIComponent(pipelineId)}/draft`,
+      { method: "PUT", body: JSON.stringify(payload) },
     ),
   updatePipeline: async (
     workspaceId: string,
@@ -1374,6 +1580,97 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
       180_000,
     ),
+  streamRagAnswerTurn,
+  ragPromptTemplates: async (workspaceId: string, signal?: AbortSignal) =>
+    request<{ items: RAGPromptTemplate[] }, { items: RAGPromptTemplate[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/prompt-templates`,
+      { signal },
+    ),
+  createRagPromptTemplate: async (
+    workspaceId: string,
+    payload: RAGPromptTemplatePayload,
+  ) =>
+    request<RAGPromptTemplate, RAGPromptTemplate>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/prompt-templates`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  updateRagPromptTemplate: async (
+    workspaceId: string,
+    templateId: string,
+    payload: RAGPromptTemplatePayload & { expected_revision: number },
+  ) =>
+    request<RAGPromptTemplate, RAGPromptTemplate>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/prompt-templates/${encodeURIComponent(templateId)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  deleteRagPromptTemplate: async (workspaceId: string, templateId: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/prompt-templates/${encodeURIComponent(templateId)}`,
+      { method: "DELETE" },
+    ),
+  ragEvaluationSets: async (workspaceId: string, signal?: AbortSignal) =>
+    request<{ items: RAGEvaluationSet[] }, { items: RAGEvaluationSet[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/evaluation-sets`,
+      { signal },
+    ),
+  createRagEvaluationSet: async (
+    workspaceId: string,
+    payload: RAGEvaluationSetPayload,
+  ) =>
+    request<RAGEvaluationSet, RAGEvaluationSet>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/evaluation-sets`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  updateRagEvaluationSet: async (
+    workspaceId: string,
+    evaluationSetId: string,
+    payload: RAGEvaluationSetPayload & { expected_revision: number },
+  ) =>
+    request<RAGEvaluationSet, RAGEvaluationSet>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/evaluation-sets/${encodeURIComponent(evaluationSetId)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  deleteRagEvaluationSet: async (
+    workspaceId: string,
+    evaluationSetId: string,
+  ) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/evaluation-sets/${encodeURIComponent(evaluationSetId)}`,
+      { method: "DELETE" },
+    ),
+  runRagEvaluation: async (
+    workspaceId: string,
+    evaluationSetId: string,
+    payload: { strategy: "semantic" | "keyword" | "hybrid"; top_k: number },
+  ) =>
+    request<RAGEvaluationRun, RAGEvaluationRun>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/evaluation-sets/${encodeURIComponent(evaluationSetId)}/runs`,
+      { method: "POST", body: JSON.stringify(payload) },
+      180_000,
+    ),
+  ragEvaluationRuns: async (
+    workspaceId: string,
+    evaluationSetId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: RAGEvaluationRun[] }, { items: RAGEvaluationRun[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/evaluation-sets/${encodeURIComponent(evaluationSetId)}/runs`,
+      { signal },
+    ),
+  ragComparisonModels: async (workspaceId: string, signal?: AbortSignal) =>
+    request<RAGComparisonModels, RAGComparisonModels>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/models`,
+      { signal },
+    ),
+  compareRagModels: async (
+    workspaceId: string,
+    payload: RAGModelComparisonPayload,
+  ) =>
+    request<RAGModelComparison, RAGModelComparison>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/model-comparisons`,
+      { method: "POST", body: JSON.stringify(payload) },
+      180_000,
+    ),
   auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal) =>
     request<AuditLog[], AuditLogPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/audit-logs?page=${page}&page_size=25`,
@@ -1950,6 +2247,44 @@ export type PipelinePage = {
   data: Pipeline[];
   pagination: Pagination;
   meta?: { request_id?: string };
+};
+
+export type PipelineTaskType = {
+  key: string;
+  label: string;
+  category: string;
+  description: string;
+  required_config: string[];
+};
+
+export type PipelineDraft = {
+  definition: Record<string, unknown>;
+  revision: number;
+  updated_at: string | null;
+};
+
+export type PipelineDraftSavePayload = {
+  definition: Record<string, unknown>;
+  expected_revision: number;
+};
+
+export type PipelineTemplate = {
+  key: string;
+  name: string;
+  description: string;
+  node_types: string[];
+  required_config: string[];
+};
+
+export type PipelineTemplateInstantiatePayload = {
+  name: string;
+  source_id: string;
+};
+
+export type PipelineTemplateCreateResult = {
+  pipeline: Pipeline;
+  version: PipelineVersion;
+  template_key: string;
 };
 
 export type PipelineVersion = {
@@ -2557,6 +2892,7 @@ export type RAGRun = {
   answer: string | null;
   status: string;
   strategy: "semantic" | "keyword" | "hybrid";
+  top_k: number;
   knowledge_base_ids: string[];
   evidence: RAGEvidence[];
   citations: RAGCitation[];
@@ -2564,7 +2900,9 @@ export type RAGRun = {
   model: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  latency_ms: number | null;
   error_type: string | null;
+  prompt_template_id: string | null;
   created_at: string;
   completed_at: string | null;
 };
@@ -2580,4 +2918,88 @@ export type AnswerRagTurnPayload = {
   strategy: "semantic" | "keyword" | "hybrid";
   top_k: number;
   semantic_min_score?: number | null;
+  prompt_template_id?: string | null;
+};
+
+export type RAGPromptTemplate = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string | null;
+  template: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RAGPromptTemplatePayload = Pick<
+  RAGPromptTemplate,
+  "name" | "description" | "template"
+>;
+
+export type RAGEvaluationCase = {
+  query: string;
+  knowledge_base_ids: string[];
+  expected_document_ids: string[];
+};
+
+export type RAGEvaluationSet = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string | null;
+  cases: RAGEvaluationCase[];
+  revision: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RAGEvaluationSetPayload = Pick<
+  RAGEvaluationSet,
+  "name" | "description" | "cases"
+>;
+
+export type RAGEvaluationRun = {
+  id: string;
+  evaluation_set_id: string;
+  strategy: "semantic" | "keyword" | "hybrid";
+  top_k: number;
+  status: string;
+  metrics: Record<string, number>;
+  results: Array<Record<string, unknown>>;
+  error_type: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+
+export type RAGComparisonModels = {
+  provider: string | null;
+  configured: boolean;
+  models: string[];
+  comparison_enabled: boolean;
+};
+
+export type RAGModelComparisonPayload = {
+  query: string;
+  knowledge_base_ids: string[];
+  strategy: "semantic" | "keyword" | "hybrid";
+  top_k: number;
+  semantic_min_score?: number | null;
+  prompt_template_id?: string | null;
+  models: string[];
+};
+
+export type RAGModelComparison = {
+  id: string;
+  query: string;
+  strategy: string;
+  top_k: number;
+  knowledge_base_ids: string[];
+  prompt_template_id: string | null;
+  evidence: RAGEvidence[];
+  results: Array<Record<string, unknown>>;
+  status: string;
+  error_type: string | null;
+  created_at: string;
+  completed_at: string | null;
 };

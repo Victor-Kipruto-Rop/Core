@@ -19,29 +19,155 @@ class TaskType:
     key: str
     available: bool
     required_config: frozenset[str] = frozenset()
+    label: str = ""
+    description: str = ""
+
+    @property
+    def category(self) -> str:
+        return self.key.partition(".")[0]
+
+
+def _task_type(
+    key: str,
+    *,
+    available: bool,
+    required_config: frozenset[str] = frozenset(),
+    label: str,
+    description: str,
+) -> TaskType:
+    return TaskType(key, available, required_config, label, description)
 
 
 TASK_TYPES: dict[str, TaskType] = {
-    "control.start": TaskType("control.start", True),
-    "control.end": TaskType("control.end", True),
-    "control.join": TaskType("control.join", True),
-    "control.fail": TaskType("control.fail", True),
-    "source.extract": TaskType("source.extract", True, frozenset({"source_id"})),
-    "source.test_connection": TaskType("source.test_connection", True, frozenset({"source_id"})),
-    "source.discover_schema": TaskType("source.discover_schema", True, frozenset({"source_id"})),
-    "storage.verify_manifest": TaskType("storage.verify_manifest", True),
-    "storage.verify_checksum": TaskType("storage.verify_checksum", True),
-    "storage.inspect_object": TaskType("storage.inspect_object", True),
-    "control.condition": TaskType("control.condition", True, frozenset({"operator", "left"})),
-    "control.delay": TaskType("control.delay", True, frozenset({"seconds"})),
-    "event.emit": TaskType("event.emit", True, frozenset({"event_type"})),
-    "transform.filter": TaskType("transform.filter", True),
-    "transform.map": TaskType("transform.map", True, frozenset({"operations"})),
-    "transform.aggregate": TaskType("transform.aggregate", False),
-    "quality.validate": TaskType("quality.validate", True, frozenset({"rules"})),
-    "embeddings.generate": TaskType("embeddings.generate", False),
-    "vector.index": TaskType("vector.index", False),
-    "rag.query": TaskType("rag.query", False),
+    "control.start": _task_type(
+        "control.start",
+        available=True,
+        label="Start",
+        description="Mark the beginning of a pipeline branch.",
+    ),
+    "control.end": _task_type(
+        "control.end",
+        available=True,
+        label="End",
+        description="Mark the end of a pipeline branch.",
+    ),
+    "control.join": _task_type(
+        "control.join",
+        available=True,
+        label="Join",
+        description="Wait for all connected upstream tasks.",
+    ),
+    "control.fail": _task_type(
+        "control.fail",
+        available=True,
+        label="Fail pipeline",
+        description="Stop the run with a configured, non-sensitive message.",
+    ),
+    "source.extract": _task_type(
+        "source.extract",
+        available=True,
+        required_config=frozenset({"source_id"}),
+        label="Extract source",
+        description="Run the configured connector and persist raw-object manifests.",
+    ),
+    "source.test_connection": _task_type(
+        "source.test_connection",
+        available=True,
+        required_config=frozenset({"source_id"}),
+        label="Test connection",
+        description="Test a workspace data source using its stored credentials.",
+    ),
+    "source.discover_schema": _task_type(
+        "source.discover_schema",
+        available=True,
+        required_config=frozenset({"source_id"}),
+        label="Discover schema",
+        description="Discover and persist the configured source schema.",
+    ),
+    "storage.verify_manifest": _task_type(
+        "storage.verify_manifest",
+        available=True,
+        label="Verify manifest",
+        description="Verify workspace-owned raw-object manifest references.",
+    ),
+    "storage.verify_checksum": _task_type(
+        "storage.verify_checksum",
+        available=True,
+        label="Verify checksum",
+        description="Verify the checksum of workspace-owned raw objects.",
+    ),
+    "storage.inspect_object": _task_type(
+        "storage.inspect_object",
+        available=True,
+        label="Inspect object",
+        description="Inspect metadata for workspace-owned raw objects.",
+    ),
+    "control.condition": _task_type(
+        "control.condition",
+        available=True,
+        required_config=frozenset({"operator", "left"}),
+        label="Condition",
+        description="Route downstream work using an upstream output comparison.",
+    ),
+    "control.delay": _task_type(
+        "control.delay",
+        available=True,
+        required_config=frozenset({"seconds"}),
+        label="Delay",
+        description="Wait for a bounded duration while honoring cancellation.",
+    ),
+    "event.emit": _task_type(
+        "event.emit",
+        available=True,
+        required_config=frozenset({"event_type"}),
+        label="Emit event",
+        description="Write a workspace event to the durable outbox.",
+    ),
+    "transform.filter": _task_type(
+        "transform.filter",
+        available=True,
+        required_config=frozenset({"operations"}),
+        label="Filter records",
+        description="Apply the supported record transformation contract.",
+    ),
+    "transform.map": _task_type(
+        "transform.map",
+        available=True,
+        required_config=frozenset({"operations"}),
+        label="Transform records",
+        description="Rename, cast, filter, drop, or fill record columns.",
+    ),
+    "transform.aggregate": _task_type(
+        "transform.aggregate",
+        available=False,
+        label="Aggregate records",
+        description="Aggregation execution is not implemented.",
+    ),
+    "quality.validate": _task_type(
+        "quality.validate",
+        available=True,
+        required_config=frozenset({"rules"}),
+        label="Validate data quality",
+        description="Validate records and persist failed rows in quarantine.",
+    ),
+    "embeddings.generate": _task_type(
+        "embeddings.generate",
+        available=False,
+        label="Generate embeddings",
+        description="Embedding pipeline execution is not implemented.",
+    ),
+    "vector.index": _task_type(
+        "vector.index",
+        available=False,
+        label="Index vectors",
+        description="Vector indexing pipeline execution is not implemented.",
+    ),
+    "rag.query": _task_type(
+        "rag.query",
+        available=False,
+        label="Query knowledge base",
+        description="RAG pipeline execution is not implemented.",
+    ),
 }
 
 
@@ -171,13 +297,13 @@ def validate_definition(
                             "message": "Delay seconds must be a finite number from 0 to 86400.",
                         }
                     )
-            if task_type == "transform.map":
+            if task_type in {"transform.map", "transform.filter"}:
                 try:
                     from ..processing.contracts import TransformationContract
 
                     operations = config_mapping.get("operations")
-                    if not isinstance(operations, list):
-                        raise ValueError("operations must be a list")
+                    if not isinstance(operations, list) or not operations:
+                        raise ValueError("at least one transform operation is required")
                     TransformationContract(operations=cast(list[dict[str, object]], operations))
                 except (ValueError, TypeError) as exc:
                     errors.append(
@@ -191,8 +317,8 @@ def validate_definition(
                     from ..processing.contracts import QualityRule
 
                     rules = config_mapping.get("rules")
-                    if not isinstance(rules, list):
-                        raise ValueError("rules must be a list")
+                    if not isinstance(rules, list) or not rules:
+                        raise ValueError("at least one quality rule is required")
                     for raw_rule in cast(list[object], rules):
                         if not isinstance(raw_rule, Mapping):
                             raise ValueError("quality rule must be an object")

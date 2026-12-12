@@ -37,6 +37,7 @@ from .pipeline import (
     Checkpoint,
     Pipeline,
     PipelineDeadLetter,
+    PipelineDraft,
     PipelineEventSubscription,
     PipelineRun,
     PipelineRunMetric,
@@ -48,7 +49,14 @@ from .pipeline import (
     PipelineVersion,
 )
 from .processing import ProcessingRun, QuarantineRecord
-from .rag import RAGConversation, RAGRun
+from .rag import (
+    RAGConversation,
+    RAGEvaluationRun,
+    RAGEvaluationSet,
+    RAGModelComparison,
+    RAGPromptTemplate,
+    RAGRun,
+)
 from .storage import (
     StorageConnection,
     StorageExport,
@@ -94,6 +102,7 @@ __all__ = [
     "NotificationEscalationPolicy",
     "NotificationPreference",
     "Pipeline",
+    "PipelineDraft",
     "PipelineDeadLetter",
     "PipelineEventSubscription",
     "PipelineRun",
@@ -134,6 +143,10 @@ __all__ = [
     "QuarantineRecord",
     "RAGConversation",
     "RAGRun",
+    "RAGEvaluationRun",
+    "RAGEvaluationSet",
+    "RAGModelComparison",
+    "RAGPromptTemplate",
     "IndexedChunk",
     "EmbeddingUsage",
     "IndexedDocument",

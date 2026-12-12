@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     embedding_ollama_url: str = "http://localhost:11434"
     rag_llm_provider: Literal["openai", "ollama"] | None = None
     rag_llm_model: str | None = Field(default=None, min_length=1, max_length=255)
+    rag_llm_comparison_models: Annotated[list[str], NoDecode] = Field(default_factory=list)
     rag_llm_openai_api_key: SecretStr | None = None
     rag_llm_ollama_url: str = "http://localhost:11434"
     rag_llm_external_authorized: bool = False
@@ -150,6 +151,34 @@ class Settings(BaseSettings):
     @classmethod
     def parse_optional_rag_value(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("rag_llm_comparison_models", mode="before")
+    @classmethod
+    def parse_rag_llm_comparison_models(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [model.strip() for model in value.split(",") if model.strip()]
+        if isinstance(value, list):
+            models: list[str] = []
+            for model in cast(list[object], value):
+                if not isinstance(model, str):
+                    raise ValueError("RAG LLM comparison model names must be strings")
+                if model.strip():
+                    models.append(model.strip())
+            return models
+        return value
+
+    @field_validator("rag_llm_comparison_models")
+    @classmethod
+    def require_unique_rag_llm_comparison_models(cls, value: list[str]) -> list[str]:
+        if len({model.casefold() for model in value}) != len(value):
+            raise ValueError("RAG LLM comparison models must be unique")
+        if any(
+            len(model) > 255 or model.startswith(("openai/", "ollama_chat/")) for model in value
+        ):
+            raise ValueError(
+                "RAG LLM comparison model names must be bare and at most 255 characters"
+            )
+        return value
 
     @field_validator("rag_llm_ollama_url")
     @classmethod

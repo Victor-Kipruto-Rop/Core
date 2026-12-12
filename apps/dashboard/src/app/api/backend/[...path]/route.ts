@@ -71,11 +71,21 @@ async function forward(
     path[2] === "rag" &&
     path[3] === "conversations" &&
     path[5] === "turns";
-  const upstreamTimeoutMs = ragAnswerTurn
-    ? 175_000
-    : storageStream || notificationStream
-      ? 300_000
-      : 15_000;
+  const ragAnswerTurnStream =
+    method === "POST" &&
+    path.length === 7 &&
+    path[0] === "workspaces" &&
+    path[2] === "rag" &&
+    path[3] === "conversations" &&
+    path[5] === "turns" &&
+    path[6] === "stream";
+  const eventStream = notificationStream || ragAnswerTurnStream;
+  const upstreamTimeoutMs =
+    ragAnswerTurn || ragAnswerTurnStream
+      ? 175_000
+      : storageStream || notificationStream
+        ? 300_000
+        : 15_000;
   const publicInvitationPreview =
     method === "POST" && path.join("/") === "invitations/preview";
   if (
@@ -326,7 +336,7 @@ async function forward(
       upstreamContentType.includes("application/octet-stream")
     ) &&
     !(
-      notificationStream &&
+      eventStream &&
       upstream.ok &&
       upstreamContentType.includes("text/event-stream")
     )
@@ -394,7 +404,7 @@ async function forward(
   }
 
   if (
-    notificationStream &&
+    eventStream &&
     upstream.body &&
     upstreamContentType.includes("text/event-stream")
   ) {

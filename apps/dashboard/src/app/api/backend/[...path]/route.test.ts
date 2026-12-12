@@ -386,6 +386,49 @@ describe("RAG answer proxy timeout", () => {
     expect(response.status).toBe(200);
     expect(timeoutSpy).toHaveBeenCalledWith(175_000);
   });
+
+  it("preserves the authenticated streaming answer response", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("API_BASE_URL", "http://api.example.test");
+    sessionStoreMocks.readAuthSession.mockResolvedValue({
+      accessToken: "test-token",
+      refreshToken: "refresh-token",
+    });
+    mockCookies.mockResolvedValue({
+      get: vi.fn((name: string) =>
+        name === "dp_session" ? { value: "I".repeat(43) } : undefined,
+      ),
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('event: delta\ndata: {"text":"Hello"}\n\n', {
+        headers: { "content-type": "text/event-stream" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const path = [
+      "workspaces",
+      "workspace-id",
+      "rag",
+      "conversations",
+      "conversation-id",
+      "turns",
+      "stream",
+    ];
+
+    const response = await POST(request(path), {
+      params: Promise.resolve({ path }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(timeoutSpy).toHaveBeenCalledWith(175_000);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(response.headers.get("cache-control")).toContain("no-cache");
+    await expect(response.text()).resolves.toContain('"text":"Hello"');
+    expect(
+      new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("authorization"),
+    ).toBe("Bearer test-token");
+  });
 });
 
 describe("private storage stream proxy", () => {

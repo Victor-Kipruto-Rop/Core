@@ -236,6 +236,22 @@ export function PipelineDetailsPage({
     },
     enabled: Boolean(workspace && permissions.has("pipelines.read")),
   });
+  const draftQuery = useQuery({
+    queryKey: [
+      "workspace",
+      workspace?.id ?? workspaceSlug,
+      "pipelines",
+      pipelineId,
+      "draft",
+    ],
+    queryFn: ({ signal }) => {
+      if (!workspace) throw new Error("Workspace not found");
+      return api.pipelineDraft(workspace.id, pipelineId, signal);
+    },
+    enabled: Boolean(
+      workspace && builderOpen && permissions.has("pipelines.update"),
+    ),
+  });
   const comparisonQuery = useQuery<PipelineVersionComparison>({
     queryKey: queryKeys.pipelineVersionComparison(
       workspace?.id ?? workspaceSlug,
@@ -290,6 +306,15 @@ export function PipelineDetailsPage({
         }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.pipeline(workspace?.id ?? "", pipelineId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: [
+            "workspace",
+            workspace?.id ?? "",
+            "pipelines",
+            pipelineId,
+            "draft",
+          ],
         }),
       ]);
     },
@@ -537,7 +562,9 @@ export function PipelineDetailsPage({
                 </button>
                 <button
                   className="button button-secondary"
-                  disabled={pipeline.status === "archived"}
+                  disabled={
+                    pipeline.status === "archived" || versionsQuery.isPending
+                  }
                   onClick={() => setBuilderOpen((open) => !open)}
                   type="button"
                 >
@@ -629,20 +656,30 @@ export function PipelineDetailsPage({
           </div>
         }
       />
-      {builderOpen && (
-        <LivePipelineBuilder
-          workspaceId={workspace.id}
-          canReadSources={permissions.has("data_sources.read")}
-          pending={createVersion.isPending}
-          onClose={() => setBuilderOpen(false)}
-          onSave={(definition) =>
-            createVersion.mutate({
-              definition: JSON.stringify(definition),
-              change_description: "Created with visual builder",
-            })
-          }
-        />
-      )}
+      {builderOpen &&
+        (draftQuery.isPending ? (
+          <LoadingState label="Loading saved pipeline draft" />
+        ) : draftQuery.isError ? (
+          <ErrorState
+            error={draftQuery.error}
+            onRetry={() => void draftQuery.refetch()}
+          />
+        ) : draftQuery.data ? (
+          <LivePipelineBuilder
+            pipelineId={pipelineId}
+            workspaceId={workspace.id}
+            canReadSources={permissions.has("data_sources.read")}
+            pending={createVersion.isPending}
+            initialDraft={draftQuery.data.data}
+            onClose={() => setBuilderOpen(false)}
+            onSave={(definition) =>
+              createVersion.mutate({
+                definition: JSON.stringify(definition),
+                change_description: "Created with visual builder",
+              })
+            }
+          />
+        ) : null)}
       <div className="detail-grid">
         <div className="detail-card">
           <span>Status</span>

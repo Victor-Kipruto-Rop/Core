@@ -6,9 +6,9 @@ from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from kombu.exceptions import OperationalError
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,15 +23,22 @@ from ....models.audit import AuditLog, OutboxEvent
 from ....models.connector import DataSource
 from ....models.pipeline import (
     Pipeline,
+    PipelineDraft,
     PipelineRun,
     PipelineSchedule,
     PipelineScheduleOccurrence,
     PipelineVersion,
 )
 from ....orchestration.dag import TASK_TYPES, DagValidationError, validate_definition
+from ....orchestration.templates import (
+    PIPELINE_TEMPLATES,
+    build_template_definition,
+    pipeline_template_metadata,
+)
 from ....repositories.resources import PipelineRepository
 from ....schemas.resources import (
     PipelineCreate,
+    PipelineDraftWrite,
     PipelineResponse,
     PipelineUpdate,
     PipelineVersionCreate,
@@ -54,6 +61,13 @@ class PipelineRunCreate(BaseModel):
         if _contains_sensitive_value(self.parameters):
             raise ValueError("Execution parameters must not contain credentials.")
         return self
+
+
+class PipelineTemplateInstantiate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=255)
+    source_id: UUID
 
 
 async def _load_locked_pipeline(
@@ -232,6 +246,114 @@ async def list_pipelines(
     }
 
 
+@router.get("/workspaces/{workspace_id}/pipeline-templates")
+async def list_pipeline_templates(
+    workspace_id: UUID,
+    request: Request,
+    _context: WorkspaceContext = Depends(require_workspace_permission("pipelines.read")),
+) -> dict[str, object]:
+    return {
+        "data": [pipeline_template_metadata(template) for template in PIPELINE_TEMPLATES],
+        "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }
+
+
+@router.post("/workspaces/{workspace_id}/pipelines/from-template/{template_key}", status_code=201)
+async def create_pipeline_from_template(
+    workspace_id: UUID,
+    template_key: str,
+    payload: PipelineTemplateInstantiate,
+    request: Request,
+    context: WorkspaceContext = Depends(require_workspace_permission("pipelines.create")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    if "data_sources.read" not in context.permissions:
+        raise HTTPException(403, "Reading data sources is required to use this template.")
+    template = next(
+        (candidate for candidate in PIPELINE_TEMPLATES if candidate.key == template_key),
+        None,
+    )
+    if template is None:
+        raise ResourceNotFound("The requested pipeline template was not found.")
+    source = await session.scalar(
+        select(DataSource).where(
+            DataSource.id == payload.source_id,
+            DataSource.workspace_id == workspace_id,
+            DataSource.deleted_at.is_(None),
+        )
+    )
+    if source is None:
+        raise ResourceNotFound("The requested data source was not found.")
+    existing = await session.scalar(
+        select(Pipeline).where(
+            Pipeline.workspace_id == workspace_id,
+            Pipeline.name == payload.name,
+            Pipeline.deleted_at.is_(None),
+        )
+    )
+    if existing is not None:
+        raise ConflictError("A pipeline with this name already exists.")
+
+    definition = build_template_definition(template_key, str(payload.source_id))
+    validation = await _validate_resources(session, workspace_id, definition)
+    if validation["valid"] is not True:
+        raise ConflictError("The pipeline template is not valid for this workspace.")
+
+    pipeline = Pipeline(
+        workspace_id=workspace_id,
+        name=payload.name,
+        description=template.description,
+        status="draft",
+        created_by=context.membership.user_id if context.membership else None,
+    )
+    session.add(pipeline)
+    await session.flush()
+    canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    version = PipelineVersion(
+        workspace_id=workspace_id,
+        pipeline_id=pipeline.id,
+        version_number=1,
+        definition=definition,
+        configuration_hash=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        change_description=f"Created from template: {template.name}",
+        created_by=context.membership.user_id if context.membership else None,
+    )
+    session.add(version)
+    await session.flush()
+    pipeline.current_version_id = version.id
+    _record_lifecycle_audit(
+        session,
+        request,
+        context,
+        pipeline,
+        "pipeline.created_from_template",
+        f"Created from template: {template.name}",
+    )
+    session.add(
+        OutboxEvent(
+            workspace_id=workspace_id,
+            event_type="pipeline.version_created",
+            aggregate_type="pipeline_version",
+            aggregate_id=version.id,
+            payload={"pipeline_id": str(pipeline.id), "version_number": version.version_number},
+            status="pending",
+            attempt_count=0,
+            available_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    await session.refresh(pipeline)
+    await session.refresh(version)
+    return {
+        "data": {
+            "pipeline": PipelineResponse.model_validate(pipeline).model_dump(mode="json"),
+            "version": PipelineVersionResponse.model_validate(version).model_dump(mode="json"),
+            "template_key": template.key,
+        },
+        "meta": {"request_id": context.correlation_id},
+    }
+
+
 @router.post("/workspaces/{workspace_id}/pipelines", status_code=201)
 async def create_pipeline(
     workspace_id: UUID,
@@ -273,6 +395,111 @@ async def get_pipeline(
     return {
         "data": PipelineResponse.model_validate(row).model_dump(mode="json"),
         "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }
+
+
+@router.get("/workspaces/{workspace_id}/pipelines/{pipeline_id}/draft")
+async def get_pipeline_draft(
+    workspace_id: UUID,
+    pipeline_id: UUID,
+    request: Request,
+    _context: WorkspaceContext = Depends(require_workspace_permission("pipelines.read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    pipeline = await PipelineRepository(session).get(workspace_id, pipeline_id)
+    if pipeline is None:
+        raise ResourceNotFound("The requested pipeline was not found.")
+    draft = await session.scalar(
+        select(PipelineDraft).where(
+            PipelineDraft.workspace_id == workspace_id,
+            PipelineDraft.pipeline_id == pipeline_id,
+        )
+    )
+    if draft is not None:
+        definition = draft.definition
+        revision = draft.revision
+        updated_at = draft.updated_at.isoformat()
+    else:
+        version = (
+            await PipelineRepository(session).get_version(
+                workspace_id, pipeline_id, pipeline.current_version_id
+            )
+            if pipeline.current_version_id is not None
+            else None
+        )
+        definition: dict[str, object] = (
+            version.definition
+            if version is not None
+            else {"schema_version": 1, "nodes": [], "edges": []}
+        )
+        revision = 0
+        updated_at = None
+    return {
+        "data": {
+            "definition": definition,
+            "revision": revision,
+            "updated_at": updated_at,
+        },
+        "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }
+
+
+@router.put("/workspaces/{workspace_id}/pipelines/{pipeline_id}/draft")
+async def save_pipeline_draft(
+    workspace_id: UUID,
+    pipeline_id: UUID,
+    payload: PipelineDraftWrite,
+    request: Request,
+    context: WorkspaceContext = Depends(require_workspace_permission("pipelines.update")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    pipeline = await _load_locked_pipeline(session, workspace_id, pipeline_id)
+    if pipeline.status == "archived":
+        raise ConflictError("An archived pipeline cannot be edited.")
+    draft = await session.scalar(
+        select(PipelineDraft)
+        .where(
+            PipelineDraft.workspace_id == workspace_id,
+            PipelineDraft.pipeline_id == pipeline_id,
+        )
+        .with_for_update()
+    )
+    now = datetime.now(UTC)
+    if draft is None:
+        if payload.expected_revision != 0:
+            raise ConflictError("The pipeline draft changed; reload it before saving.")
+        draft = PipelineDraft(
+            workspace_id=workspace_id,
+            pipeline_id=pipeline_id,
+            revision=1,
+            definition=payload.definition,
+            updated_by=context.membership.user_id if context.membership else None,
+        )
+        session.add(draft)
+    else:
+        if draft.revision != payload.expected_revision:
+            raise ConflictError("The pipeline draft changed; reload it before saving.")
+        draft.definition = payload.definition
+        draft.revision += 1
+        draft.updated_by = context.membership.user_id if context.membership else None
+        draft.updated_at = now
+    _record_lifecycle_audit(
+        session,
+        request,
+        context,
+        pipeline,
+        "pipeline.draft_saved",
+        f"Pipeline draft autosaved at revision {draft.revision}",
+    )
+    await session.commit()
+    await session.refresh(draft)
+    return {
+        "data": {
+            "definition": draft.definition,
+            "revision": draft.revision,
+            "updated_at": draft.updated_at.isoformat(),
+        },
+        "meta": {"request_id": context.correlation_id},
     }
 
 
@@ -380,6 +607,14 @@ async def create_version(
             available_at=datetime.now(UTC),
         )
     )
+    draft = await session.scalar(
+        select(PipelineDraft).where(
+            PipelineDraft.workspace_id == workspace_id,
+            PipelineDraft.pipeline_id == pipeline_id,
+        )
+    )
+    if draft is not None:
+        await session.delete(draft)
     await session.commit()
     await session.refresh(version)
     return {
@@ -480,6 +715,14 @@ async def publish_pipeline(
         raise ConflictError("An archived pipeline cannot be published.")
     if pipeline.current_version_id is None:
         raise ConflictError("Create a pipeline version before publishing.")
+    draft = await session.scalar(
+        select(PipelineDraft).where(
+            PipelineDraft.workspace_id == workspace_id,
+            PipelineDraft.pipeline_id == pipeline_id,
+        )
+    )
+    if draft is not None:
+        raise ConflictError("Save the current draft as a version before publishing.")
     version = await PipelineRepository(session).get_version(
         workspace_id, pipeline_id, pipeline.current_version_id
     )
@@ -910,8 +1153,9 @@ async def run_pipeline(
     }
 
 
-@router.get("/task-types")
+@router.get("/workspaces/{workspace_id}/task-types")
 async def list_task_types(
+    workspace_id: UUID,
     request: Request,
     _context: WorkspaceContext = Depends(require_workspace_permission("pipelines.read")),
 ) -> dict[str, object]:
@@ -919,10 +1163,13 @@ async def list_task_types(
         "data": [
             {
                 "key": task.key,
-                "available": task.available,
+                "label": task.label,
+                "category": task.category,
+                "description": task.description,
                 "required_config": sorted(task.required_config),
             }
             for task in TASK_TYPES.values()
+            if task.available
         ],
         "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
     }

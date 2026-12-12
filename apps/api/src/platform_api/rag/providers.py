@@ -2,7 +2,7 @@
 
 import ipaddress
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Literal, cast
@@ -49,6 +49,12 @@ class ChatCompletion:
     response_id: str | None
 
 
+@dataclass(frozen=True)
+class ChatStreamEvent:
+    content: str
+    completion: ChatCompletion | None = None
+
+
 class LLMProviderError(Exception):
     def __init__(self, code: str, *, retryable: bool = False) -> None:
         super().__init__(code)
@@ -80,6 +86,26 @@ class _ProviderResponse(BaseModel):
 
     id: str | None = None
     choices: list[_ProviderChoice]
+    usage: _ProviderUsage | None = None
+
+
+class _ProviderStreamDelta(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    content: str | None = None
+
+
+class _ProviderStreamChoice(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    delta: _ProviderStreamDelta
+
+
+class _ProviderStreamResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str | None = None
+    choices: list[_ProviderStreamChoice]
     usage: _ProviderUsage | None = None
 
 
@@ -134,6 +160,7 @@ async def complete_chat(
     messages: Sequence[ChatMessage],
     *,
     external_content_authorized: bool = False,
+    model_override: str | None = None,
     settings: Settings | None = None,
 ) -> ChatCompletion:
     """Call the configured provider without logging or implicitly exporting prompts."""
@@ -146,6 +173,17 @@ async def complete_chat(
         raise LLMProviderError("provider_not_configured")
 
     model_name = model.strip()
+    if model_override is not None:
+        selected_model = model_override.strip()
+        allowed_models = {model_name, *config.rag_llm_comparison_models}
+        if (
+            not selected_model
+            or selected_model not in allowed_models
+            or selected_model.startswith(("openai/", "ollama_chat/"))
+        ):
+            raise LLMProviderError("model_not_authorized")
+        model_name = selected_model
+    selected_model_name = model_name
     api_key: str | None = None
     if provider == "openai":
         if not config.rag_llm_external_authorized or not external_content_authorized:
@@ -211,6 +249,135 @@ async def complete_chat(
     return _model_response(
         response,
         provider=provider,
-        model=model,
+        model=selected_model_name,
         latency_ms=round((perf_counter() - started_at) * 1000),
+    )
+
+
+async def stream_chat(
+    messages: Sequence[ChatMessage],
+    *,
+    external_content_authorized: bool = False,
+    model_override: str | None = None,
+    settings: Settings | None = None,
+) -> AsyncIterator[ChatStreamEvent]:
+    """Stream provider tokens and finish with persisted-call metadata."""
+    config = settings or get_settings()
+    provider = config.rag_llm_provider
+    model = config.rag_llm_model
+    if not messages:
+        raise LLMProviderError("empty_prompt")
+    if provider is None or model is None or not model.strip():
+        raise LLMProviderError("provider_not_configured")
+
+    model_name = model.strip()
+    if model_override is not None:
+        selected_model = model_override.strip()
+        allowed_models = {model_name, *config.rag_llm_comparison_models}
+        if (
+            not selected_model
+            or selected_model not in allowed_models
+            or selected_model.startswith(("openai/", "ollama_chat/"))
+        ):
+            raise LLMProviderError("model_not_authorized")
+        model_name = selected_model
+    selected_model_name = model_name
+    api_key: str | None = None
+    if provider == "openai":
+        if not config.rag_llm_external_authorized or not external_content_authorized:
+            raise LLMProviderError("external_provider_not_authorized")
+        api_key = (
+            config.rag_llm_openai_api_key.get_secret_value()
+            if config.rag_llm_openai_api_key
+            else ""
+        )
+        if not api_key:
+            raise LLMProviderError("provider_credentials_unavailable")
+        model_name = f"openai/{model_name}"
+    else:
+        if not _is_private_ollama_endpoint(config.rag_llm_ollama_url) and not (
+            config.rag_llm_external_authorized and external_content_authorized
+        ):
+            raise LLMProviderError("external_provider_not_authorized")
+        model_name = f"ollama_chat/{model_name}"
+
+    common_arguments: dict[str, str | int | list[dict[str, str]]] = {
+        "model": model_name,
+        "messages": [{"role": message.role, "content": message.content} for message in messages],
+        "timeout": config.rag_llm_timeout_seconds,
+        "max_tokens": config.rag_llm_max_output_tokens,
+        "num_retries": config.rag_llm_max_retries,
+    }
+    started_at = perf_counter()
+    try:
+        if provider == "openai":
+            response = await _acompletion(
+                **common_arguments,
+                api_key=api_key,
+                stream=True,
+                stream_options={"include_usage": True},
+            )
+        else:
+            response = await _acompletion(
+                **common_arguments,
+                base_url=config.rag_llm_ollama_url,
+                stream=True,
+            )
+        if not isinstance(response, AsyncIterable):
+            raise LLMProviderError("invalid_provider_response")
+        stream = cast(AsyncIterable[object], response)
+
+        collected = ""
+        response_id: str | None = None
+        usage: _ProviderUsage | None = None
+        async for chunk in stream:
+            try:
+                parsed = _ProviderStreamResponse.model_validate(chunk)
+            except ValidationError as exc:
+                raise LLMProviderError("invalid_provider_response") from exc
+            response_id = parsed.id or response_id
+            usage = parsed.usage or usage
+            if parsed.choices:
+                content = parsed.choices[0].delta.content
+                if content:
+                    collected += content
+                    yield ChatStreamEvent(content=content)
+    except RateLimitError as exc:
+        logger.warning(
+            "RAG provider request was rate limited",
+            extra={"provider": provider, "error_type": type(exc).__name__},
+        )
+        raise LLMProviderError("provider_rate_limited", retryable=True) from exc
+    except AuthenticationError as exc:
+        logger.error(
+            "RAG provider rejected configured credentials",
+            extra={"provider": provider, "error_type": type(exc).__name__},
+        )
+        raise LLMProviderError("provider_authentication_failed") from exc
+    except (Timeout, APIConnectionError) as exc:
+        logger.warning(
+            "RAG provider is unavailable",
+            extra={"provider": provider, "error_type": type(exc).__name__},
+        )
+        raise LLMProviderError("provider_unavailable", retryable=True) from exc
+    except APIError as exc:
+        logger.error(
+            "RAG provider request failed",
+            extra={"provider": provider, "error_type": type(exc).__name__},
+        )
+        raise LLMProviderError("provider_request_failed") from exc
+
+    if not collected.strip():
+        raise LLMProviderError("empty_provider_response")
+    yield ChatStreamEvent(
+        content="",
+        completion=ChatCompletion(
+            content=collected.strip(),
+            provider=provider,
+            model=selected_model_name,
+            input_tokens=usage.prompt_tokens if usage else None,
+            output_tokens=usage.completion_tokens if usage else None,
+            latency_ms=round((perf_counter() - started_at) * 1000),
+            response_id=response_id,
+        ),
     )

@@ -369,11 +369,77 @@
 }
 .live-builder-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 190px;
+  grid-template-columns: minmax(170px, 210px) minmax(0, 1fr) minmax(
+      210px,
+      250px
+    );
   gap: 12px;
 }
+.live-builder-library,
+.live-builder-inspector {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background);
+}
+.live-builder-library {
+  max-height: 430px;
+  overflow: auto;
+}
+.live-builder-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+.live-builder-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-foreground);
+}
+.live-builder-task-list {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.live-builder-task {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-foreground);
+  text-align: left;
+  cursor: pointer;
+}
+.live-builder-task:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.live-builder-task strong {
+  font-size: 12px;
+}
+.live-builder-task span {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.live-builder-canvas-layout {
+  min-width: 0;
+}
 .live-builder-flow {
-  height: 360px;
+  height: min(60vh, 480px);
+  min-height: 360px;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -383,10 +449,8 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
+  max-height: 480px;
+  overflow: auto;
 }
 .live-builder-inspector h3 {
   margin: 0;
@@ -402,13 +466,21 @@
   gap: 5px;
   font-size: 12px;
 }
-.live-builder-inspector select {
+.live-builder-inspector select,
+.live-builder-inspector input,
+.live-builder-inspector textarea {
   width: 100%;
   min-width: 0;
   padding: 6px;
   border: 1px solid var(--color-border);
   border-radius: 6px;
   background: var(--color-surface);
+  color: var(--color-foreground);
+}
+.live-builder-inspector textarea {
+  resize: vertical;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
 }
 @media (max-width: 1100px) {
   .app-shell {
@@ -450,6 +522,10 @@
   }
   .live-builder-layout {
     grid-template-columns: 1fr;
+  }
+  .live-builder-library,
+  .live-builder-inspector {
+    max-height: none;
   }
   .live-builder-heading {
     flex-wrap: wrap;

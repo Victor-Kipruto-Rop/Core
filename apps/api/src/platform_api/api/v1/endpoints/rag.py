@@ -1,11 +1,14 @@
 """Permission-aware hybrid retrieval endpoints."""
 
 import asyncio
+import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Literal, cast
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from platform_shared import get_settings
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
@@ -15,9 +18,12 @@ from ....core.workspace_context import WorkspaceContext, require_workspace_permi
 from ....database.session import get_db_session
 from ....models.audit import AuditLog
 from ....models.dataset import Dataset, DatasetVersion
-from ....models.rag import RAGConversation, RAGRun
-from ....models.storage import StorageObject
-from ....models.vector import KnowledgeBase
+from ....models.rag import RAGConversation, RAGPromptTemplate, RAGRun
+from ....rag.access import (
+    external_content_is_authorized,
+    load_active_knowledge_bases,
+    query_embedding_is_authorized,
+)
 from ....rag.analytical import (
     AnalyticalQuery,
     build_analytical_statement,
@@ -25,10 +31,16 @@ from ....rag.analytical import (
 )
 from ....rag.analytical_source import AnalyticalSourceError, load_dataset_table
 from ....rag.generation import grounded_messages, has_sufficient_evidence, validate_answer_citations
-from ....rag.providers import LLMProviderError, complete_chat
+from ....rag.prompts import render_prompt_template
+from ....rag.providers import (
+    ChatCompletion,
+    ChatStreamEvent,
+    LLMProviderError,
+    complete_chat,
+    stream_chat,
+)
 from ....rag.retrieval import WorkspaceHybridRetriever
 from ....vector.engine import VectorOperationError
-from ....vector.usage import embedding_provider_is_authorized
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/rag", tags=["rag"])
 
@@ -56,7 +68,7 @@ class ConversationCreate(BaseModel):
 
 
 class AnswerRequest(RetrievalRequest):
-    pass
+    prompt_template_id: UUID | None = None
 
 
 class AnalyticalRequest(BaseModel):
@@ -84,6 +96,7 @@ def _run_payload(run: RAGRun) -> dict[str, object]:
         "answer": run.answer,
         "status": run.status,
         "strategy": run.strategy,
+        "top_k": run.top_k,
         "knowledge_base_ids": run.knowledge_base_ids,
         "evidence": run.evidence,
         "citations": run.citations,
@@ -91,7 +104,9 @@ def _run_payload(run: RAGRun) -> dict[str, object]:
         "model": run.model,
         "input_tokens": run.input_tokens,
         "output_tokens": run.output_tokens,
+        "latency_ms": run.latency_ms,
         "error_type": run.error_type,
+        "prompt_template_id": str(run.prompt_template_id) if run.prompt_template_id else None,
         "created_at": run.created_at.isoformat(),
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
     }
@@ -117,6 +132,11 @@ async def _owned_conversation(
     return conversation
 
 
+async def _wait_for_request_disconnect(request: Request) -> None:
+    while not await request.is_disconnected():  # noqa: ASYNC110 -- the ASGI check is non-blocking.
+        await asyncio.sleep(0.1)
+
+
 @router.post("/retrieve")
 async def retrieve(
     workspace_id: UUID,
@@ -124,28 +144,17 @@ async def retrieve(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.read")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    knowledge_bases = list(
-        (
-            await session.scalars(
-                select(KnowledgeBase).where(
-                    KnowledgeBase.workspace_id == workspace_id,
-                    KnowledgeBase.id.in_(body.knowledge_base_ids),
-                    KnowledgeBase.status == "active",
-                    KnowledgeBase.deleted_at.is_(None),
-                )
-            )
-        ).all()
+    knowledge_bases = await load_active_knowledge_bases(
+        session,
+        workspace_id,
+        body.knowledge_base_ids,
     )
-    if len(knowledge_bases) != len(body.knowledge_base_ids):
+    if knowledge_bases is None:
         raise HTTPException(404, "One or more knowledge bases are unavailable")
     settings = get_settings()
-    if body.strategy in {"semantic", "hybrid"} and any(
-        not embedding_provider_is_authorized(
-            kb.provider,
-            settings.embedding_ollama_url,
-            kb.external_embedding_authorized,
-        )
-        for kb in knowledge_bases
+    if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
+        knowledge_bases,
+        settings,
     ):
         raise HTTPException(403, "External query embedding is not authorized")
 
@@ -366,34 +375,43 @@ async def answer_conversation(
     conversation = await _owned_conversation(session, context, workspace_id, conversation_id)
     if context.membership is None:
         raise HTTPException(403, "User-owned conversations require a workspace membership")
-    knowledge_bases = list(
-        (
-            await session.scalars(
-                select(KnowledgeBase).where(
-                    KnowledgeBase.workspace_id == workspace_id,
-                    KnowledgeBase.id.in_(body.knowledge_base_ids),
-                    KnowledgeBase.status == "active",
-                    KnowledgeBase.deleted_at.is_(None),
-                )
-            )
-        ).all()
+    knowledge_bases = await load_active_knowledge_bases(
+        session,
+        workspace_id,
+        body.knowledge_base_ids,
     )
-    if len(knowledge_bases) != len(body.knowledge_base_ids):
+    if knowledge_bases is None:
         raise HTTPException(404, "One or more knowledge bases are unavailable")
     settings = get_settings()
-    if body.strategy in {"semantic", "hybrid"} and any(
-        not embedding_provider_is_authorized(
-            kb.provider,
-            settings.embedding_ollama_url,
-            kb.external_embedding_authorized,
-        )
-        for kb in knowledge_bases
+    if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
+        knowledge_bases,
+        settings,
     ):
         raise HTTPException(403, "External query embedding is not authorized")
 
     question = body.query.strip()
     if not question:
         raise HTTPException(422, "Query must not be blank")
+    prompt_template = None
+    additional_instructions = None
+    if body.prompt_template_id is not None:
+        prompt_template = await session.scalar(
+            select(RAGPromptTemplate).where(
+                RAGPromptTemplate.id == body.prompt_template_id,
+                RAGPromptTemplate.workspace_id == workspace_id,
+            )
+        )
+        if prompt_template is None:
+            raise HTTPException(404, "Prompt template is unavailable")
+        additional_instructions = render_prompt_template(
+            prompt_template.template,
+            {
+                "question": question,
+                "knowledge_base_names": ", ".join(kb.name for kb in knowledge_bases),
+                "retrieval_strategy": body.strategy,
+                "top_k": str(body.top_k),
+            },
+        )
     run = RAGRun(
         workspace_id=workspace_id,
         conversation_id=conversation.id,
@@ -405,6 +423,7 @@ async def answer_conversation(
         knowledge_base_ids=[str(kb.id) for kb in knowledge_bases],
         evidence=[],
         citations=[],
+        prompt_template_id=prompt_template.id if prompt_template else None,
     )
     session.add(run)
     await session.commit()
@@ -446,41 +465,17 @@ async def answer_conversation(
         await session.commit()
         return _run_payload(run)
 
-    storage_object_ids: set[UUID] = set()
-    all_sources_identified = True
-    for item in evidence:
-        source_value = item.get("source")
-        if not isinstance(source_value, dict):
-            all_sources_identified = False
-            continue
-        source = cast(dict[str, object], source_value)
-        storage_object_id = source.get("storage_object_id")
-        if not isinstance(storage_object_id, str):
-            all_sources_identified = False
-            continue
-        try:
-            storage_object_ids.add(UUID(storage_object_id))
-        except ValueError:
-            all_sources_identified = False
-    source_objects = list(
-        (
-            await session.scalars(
-                select(StorageObject).where(StorageObject.id.in_(storage_object_ids))
-            )
-        ).all()
-    )
-    external_content_authorized = (
-        all_sources_identified
-        and bool(storage_object_ids)
-        and len(source_objects) == len(storage_object_ids)
-        and all(obj.metadata_.get("external_llm_allowed") is True for obj in source_objects)
+    external_content_authorized = await external_content_is_authorized(
+        session,
+        workspace_id,
+        evidence,
     )
     run.status = "generating"
     await session.commit()
 
     try:
         completion = await complete_chat(
-            grounded_messages(question, evidence),
+            grounded_messages(question, evidence, additional_instructions),
             external_content_authorized=external_content_authorized,
         )
         evidence_by_id: dict[str, dict[str, object]] = {}
@@ -540,3 +535,225 @@ async def answer_conversation(
     )
     await session.commit()
     return _run_payload(run)
+
+
+@router.post("/conversations/{conversation_id}/turns/stream")
+async def stream_conversation_answer(
+    workspace_id: UUID,
+    conversation_id: UUID,
+    body: AnswerRequest,
+    request: Request,
+    context: WorkspaceContext = Depends(require_workspace_permission("datasets.read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> StreamingResponse:
+    conversation = await _owned_conversation(session, context, workspace_id, conversation_id)
+    if context.membership is None:
+        raise HTTPException(403, "User-owned conversations require a workspace membership")
+    membership = context.membership
+    knowledge_bases = await load_active_knowledge_bases(
+        session,
+        workspace_id,
+        body.knowledge_base_ids,
+    )
+    if knowledge_bases is None:
+        raise HTTPException(404, "One or more knowledge bases are unavailable")
+    settings = get_settings()
+    if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
+        knowledge_bases,
+        settings,
+    ):
+        raise HTTPException(403, "External query embedding is not authorized")
+
+    question = body.query.strip()
+    if not question:
+        raise HTTPException(422, "Query must not be blank")
+    prompt_template = None
+    additional_instructions = None
+    if body.prompt_template_id is not None:
+        prompt_template = await session.scalar(
+            select(RAGPromptTemplate).where(
+                RAGPromptTemplate.id == body.prompt_template_id,
+                RAGPromptTemplate.workspace_id == workspace_id,
+            )
+        )
+        if prompt_template is None:
+            raise HTTPException(404, "Prompt template is unavailable")
+        additional_instructions = render_prompt_template(
+            prompt_template.template,
+            {
+                "question": question,
+                "knowledge_base_names": ", ".join(kb.name for kb in knowledge_bases),
+                "retrieval_strategy": body.strategy,
+                "top_k": str(body.top_k),
+            },
+        )
+
+    run = RAGRun(
+        workspace_id=workspace_id,
+        conversation_id=conversation.id,
+        created_by_user_id=membership.user_id,
+        query=question,
+        status="retrieving",
+        strategy=body.strategy,
+        top_k=body.top_k,
+        knowledge_base_ids=[str(kb.id) for kb in knowledge_bases],
+        evidence=[],
+        citations=[],
+        prompt_template_id=prompt_template.id if prompt_template else None,
+    )
+    session.add(run)
+    await session.commit()
+    try:
+        retriever = WorkspaceHybridRetriever(
+            session,
+            context,
+            knowledge_bases,
+            strategy=body.strategy,
+            top_k=body.top_k,
+            semantic_min_score=body.semantic_min_score,
+        )
+        nodes = await retriever.aretrieve(question)
+    except VectorOperationError as exc:
+        run.status = "failed"
+        run.error_type = str(exc)[:100]
+        run.completed_at = datetime.now(UTC)
+        await session.commit()
+        raise HTTPException(503, str(exc)) from exc
+
+    evidence: list[dict[str, object]] = [
+        {
+            "citation_id": node.node.node_id,
+            "text": node.node.get_content(),
+            "score": node.score,
+            "source": node.node.metadata,
+        }
+        for node in nodes
+    ]
+    run.evidence = evidence
+    conversation.updated_at = datetime.now(UTC)
+    if conversation.title == "New conversation":
+        conversation.title = question[:255]
+    evidence_by_id: dict[str, dict[str, object]] = {}
+    for item in evidence:
+        citation_id = item.get("citation_id")
+        if isinstance(citation_id, str):
+            evidence_by_id[citation_id] = item
+    await session.commit()
+
+    async def stream_events() -> AsyncIterator[str]:
+        if not has_sufficient_evidence(evidence):
+            run.status = "abstained"
+            run.answer = "I don't have enough evidence to answer that question."
+            run.completed_at = datetime.now(UTC)
+            await session.commit()
+            yield "event: complete\ndata: " + json.dumps(_run_payload(run)) + "\n\n"
+            return
+
+        external_content_authorized = await external_content_is_authorized(
+            session,
+            workspace_id,
+            evidence,
+        )
+        run.status = "generating"
+        await session.commit()
+        completion: ChatCompletion | None = None
+        disconnect_task = asyncio.create_task(_wait_for_request_disconnect(request))
+        provider_stream = stream_chat(
+            grounded_messages(question, evidence, additional_instructions),
+            external_content_authorized=external_content_authorized,
+        )
+        try:
+            while True:
+                next_event: asyncio.Future[ChatStreamEvent] = asyncio.ensure_future(
+                    anext(provider_stream)
+                )
+                completed, _ = await asyncio.wait(
+                    (next_event, disconnect_task),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if disconnect_task in completed:
+                    next_event.cancel()
+                    await asyncio.gather(next_event, return_exceptions=True)
+                    run.status = "cancelled"
+                    run.error_type = "request_cancelled"
+                    run.completed_at = datetime.now(UTC)
+                    await session.commit()
+                    return
+                try:
+                    event = next_event.result()
+                except StopAsyncIteration:
+                    break
+                if event.completion is not None:
+                    completion = event.completion
+                elif event.content:
+                    yield ("event: delta\ndata: " + json.dumps({"text": event.content}) + "\n\n")
+            if completion is None:
+                raise LLMProviderError("invalid_provider_response")
+            citation_ids = validate_answer_citations(
+                completion.content,
+                set(evidence_by_id),
+            )
+        except (asyncio.CancelledError, GeneratorExit):
+            run.status = "cancelled"
+            run.error_type = "request_cancelled"
+            run.completed_at = datetime.now(UTC)
+            await session.commit()
+            raise
+        except LLMProviderError as exc:
+            run.status = "failed"
+            run.error_type = exc.code[:100]
+            run.completed_at = datetime.now(UTC)
+            await session.commit()
+            yield (
+                "event: error\ndata: "
+                + json.dumps({"error_type": exc.code, "run": _run_payload(run)})
+                + "\n\n"
+            )
+            return
+        finally:
+            disconnect_task.cancel()
+            await asyncio.gather(disconnect_task, return_exceptions=True)
+
+        run.answer = completion.content
+        run.citations = [
+            {
+                "citation_id": citation_id,
+                "source": evidence_by_id[citation_id].get("source", {}),
+            }
+            for citation_id in citation_ids
+        ]
+        run.status = "completed"
+        run.provider = completion.provider
+        run.model = completion.model
+        run.input_tokens = completion.input_tokens
+        run.output_tokens = completion.output_tokens
+        run.latency_ms = completion.latency_ms
+        run.completed_at = datetime.now(UTC)
+        session.add(
+            AuditLog(
+                workspace_id=workspace_id,
+                actor_id=membership.user_id,
+                actor_type=context.principal.principal_type,
+                action="rag.answer_stream",
+                resource_type="rag_run",
+                resource_id=run.id,
+                outcome="success",
+                request_id=context.correlation_id,
+                created_at=datetime.now(UTC),
+                metadata_={
+                    "conversation_id": str(conversation.id),
+                    "knowledge_base_ids": [str(kb.id) for kb in knowledge_bases],
+                    "strategy": body.strategy,
+                    "evidence_count": len(evidence),
+                    "citation_count": len(citation_ids),
+                },
+            )
+        )
+        await session.commit()
+        yield "event: complete\ndata: " + json.dumps(_run_payload(run)) + "\n\n"
+
+    return StreamingResponse(
+        stream_events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

@@ -1,9 +1,10 @@
+import json
 from collections.abc import Mapping
 from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .common import ORMModel
 
@@ -88,9 +89,27 @@ class PipelineResponse(ORMModel):
     updated_at: datetime
 
 
-class PipelineVersionCreate(BaseModel):
+class PipelineDefinitionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     definition: dict[str, object]
+
+    @model_validator(mode="after")
+    def reject_oversized_or_secret_definitions(self) -> "PipelineDefinitionPayload":
+        encoded = json.dumps(self.definition, separators=(",", ":"), allow_nan=False)
+        if len(encoded.encode("utf-8")) > 262_144:
+            raise ValueError("Pipeline definitions must not exceed 256 KiB.")
+        if _contains_secret_key(self.definition):
+            raise ValueError("Pipeline definitions must reference stored credentials.")
+        return self
+
+
+class PipelineVersionCreate(PipelineDefinitionPayload):
     change_description: str | None = Field(default=None, max_length=1000)
+
+
+class PipelineDraftWrite(PipelineDefinitionPayload):
+    expected_revision: int = Field(ge=0)
 
 
 class PipelineVersionResponse(ORMModel):
