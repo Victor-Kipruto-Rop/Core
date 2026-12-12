@@ -6,6 +6,7 @@ from pydantic import ValidationError
 def test_development_defaults_are_safe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("POSTGRES_HOST", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
     settings = Settings(app_env="development", _env_file=None)
     assert settings.app_env == "development"
     assert settings.app_name == "Core API"
@@ -23,7 +24,11 @@ def test_database_pool_size_can_disable_pooling_for_async_worker_threads() -> No
     assert settings.database_pool_size == 0
 
 
-def test_rag_provider_defaults_are_disabled_and_empty_compose_values_are_unset() -> None:
+def test_rag_provider_defaults_are_disabled_and_empty_compose_values_are_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RAG_LLM_EXTERNAL_AUTHORIZED", raising=False)
+    monkeypatch.delenv("RAG_LLM_OPENAI_API_KEY", raising=False)
     settings = Settings(rag_llm_provider="", rag_llm_model="", _env_file=None)
 
     assert settings.rag_llm_provider is None

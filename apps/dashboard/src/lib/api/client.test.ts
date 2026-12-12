@@ -16,6 +16,13 @@ function response(data: unknown): Response {
   );
 }
 
+function directResponse(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 describe("connector operation API client", () => {
   it("loads a workspace-scoped data source by its id for setup resumption", async () => {
     const fetchMock = vi
@@ -168,6 +175,50 @@ describe("connector operation API client", () => {
   });
 });
 
+describe("knowledge base detail API client", () => {
+  it("requests ACL-scoped index stats and document chunks", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        directResponse({
+          provider: "openai",
+          model: "text-embedding-3-small",
+          dimension: 1536,
+          point_count: 7,
+        }),
+      )
+      .mockResolvedValueOnce(
+        directResponse({
+          items: [
+            {
+              id: "chunk-1",
+              ordinal: 0,
+              text: "visible text",
+              source_start: 0,
+              source_end: 12,
+            },
+          ],
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const stats = await api.knowledgeBaseIndexStats("workspace/id", "kb/id");
+    const chunks = await api.knowledgeBaseDocumentChunks(
+      "workspace/id",
+      "kb/id",
+      "document/id",
+    );
+
+    expect(stats.point_count).toBe(7);
+    expect(chunks.items[0]?.text).toBe("visible text");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/backend/workspaces/workspace%2Fid/knowledge-bases/kb%2Fid/index-stats",
+      "/api/backend/workspaces/workspace%2Fid/knowledge-bases/kb%2Fid/documents/document%2Fid/chunks",
+    ]);
+  });
+});
+
 describe("storage upload API client", () => {
   it("forwards an abort signal for cancellable direct uploads", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
@@ -200,6 +251,118 @@ describe("storage upload API client", () => {
     );
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
+  });
+
+  it("sends external LLM consent separately from embedding consent", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        id: "object-1",
+        object_key: "workspaces/workspace/documents/file.txt",
+        checksum_sha256: "a".repeat(64),
+        byte_size: 7,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await api.uploadStorageObject("workspace", {
+      connection_id: "connection-1",
+      layer: "documents",
+      filename: "file.txt",
+      content_type: "text/plain",
+      content_base64: "eA==",
+      idempotency_key: "upload-1",
+      external_embedding_allowed: false,
+      external_llm_allowed: true,
+    });
+
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).toMatchObject({
+      external_embedding_allowed: false,
+      external_llm_allowed: true,
+    });
+  });
+});
+
+describe("RAG API client", () => {
+  it("uses workspace-scoped conversation and answer routes with direct responses", async () => {
+    const conversation = {
+      id: "conversation-1",
+      workspace_id: "workspace/id",
+      title: "Annual reports",
+      created_at: "2026-12-09T00:00:00Z",
+      updated_at: "2026-12-09T00:00:00Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ items: [conversation] })),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify(conversation)))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ conversation, turns: [] })),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "run-1",
+            conversation_id: conversation.id,
+            query: "Question",
+            answer: "Answer",
+            status: "completed",
+            strategy: "hybrid",
+            knowledge_base_ids: ["kb-1"],
+            evidence: [],
+            citations: [],
+            provider: "openai",
+            model: "configured-model",
+            input_tokens: 3,
+            output_tokens: 2,
+            error_type: null,
+            created_at: "2026-12-09T00:00:00Z",
+            completed_at: "2026-12-09T00:00:01Z",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+
+    await api.ragConversations("workspace/id");
+    await api.createRagConversation("workspace/id", "Annual reports");
+    await api.ragConversation("workspace/id", "conversation/id");
+    await api.answerRagTurn("workspace/id", "conversation/id", {
+      query: "Question",
+      knowledge_base_ids: ["kb-1"],
+      strategy: "hybrid",
+      top_k: 8,
+    });
+    expect(timeoutSpy).toHaveBeenLastCalledWith(180_000);
+
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => [url, init?.method]),
+    ).toEqual([
+      ["/api/backend/workspaces/workspace%2Fid/rag/conversations", undefined],
+      ["/api/backend/workspaces/workspace%2Fid/rag/conversations", "POST"],
+      [
+        "/api/backend/workspaces/workspace%2Fid/rag/conversations/conversation%2Fid",
+        undefined,
+      ],
+      [
+        "/api/backend/workspaces/workspace%2Fid/rag/conversations/conversation%2Fid/turns",
+        "POST",
+      ],
+    ]);
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body)),
+    ).toMatchObject({
+      query: "Question",
+      knowledge_base_ids: ["kb-1"],
+      strategy: "hybrid",
+      top_k: 8,
+    });
   });
 });
 

@@ -1,13 +1,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   knowledgeBases: vi.fn(),
+  createKnowledgeBase: vi.fn(),
   useWorkspaceScope: vi.fn(),
 }));
 vi.mock("@/lib/api/client", () => ({
-  api: { knowledgeBases: mocks.knowledgeBases },
+  api: {
+    knowledgeBases: mocks.knowledgeBases,
+    createKnowledgeBase: mocks.createKnowledgeBase,
+  },
 }));
 vi.mock("../workspaces/hooks", () => ({
   useWorkspaceScope: mocks.useWorkspaceScope,
@@ -69,5 +79,34 @@ describe("knowledge base workspace access", () => {
     renderPage();
     expect(screen.getByText(/access restricted/i)).toBeVisible();
     expect(mocks.knowledgeBases).not.toHaveBeenCalled();
+  });
+
+  it("defaults new knowledge bases to OpenAI without authorizing content export", async () => {
+    mocks.useWorkspaceScope.mockReturnValue({
+      workspace: { id: "workspace-1" },
+      permissions: new Set(["datasets.read", "datasets.create"]),
+    });
+    mocks.knowledgeBases.mockResolvedValue({ items: [], total: 0 });
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create knowledge base" }),
+    );
+
+    expect(screen.getByLabelText("Provider")).toHaveValue("openai");
+    expect(screen.getByLabelText("Embedding model")).toHaveValue(
+      "text-embedding-3-small",
+    );
+    expect(screen.getByLabelText("Vector dimension")).toHaveValue(1536);
+    expect(
+      screen.getByLabelText(
+        "Estimated price per million input tokens (micro-USD)",
+      ),
+    ).toHaveValue(20_000);
+    expect(
+      screen.getByRole("checkbox", {
+        name: /authorize sending document and search text to openai/i,
+      }),
+    ).not.toBeChecked();
   });
 });

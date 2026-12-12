@@ -1,0 +1,7 @@
+# ADR-037: Phase 13 authorized analytical retrieval
+
+- Status: Accepted; query execution and workspace-scoped route acceptance passed.
+- Context: Phase 13 needs read-only analytical evidence from stored datasets, with the same workspace authorization applied to catalog access and the exact data snapshot being queried. Arbitrary SQL would expose a much larger execution surface than this feature needs.
+- Decision: Accept a constrained query object containing schema fields, scalar filters, grouping, and allowlisted aggregates; never accept caller-supplied SQL. Resolve the dataset and latest committed, verified version within the authenticated workspace. Read only its checksum-verified Parquet object, register it as the sole DuckDB relation, bind filter values, disable DuckDB external access, and cap input size, uncompressed size, row count, execution threads, memory, and result count.
+- Consequences: Identifiers are checked against the registered dataset schema, and all values are bound parameters. The module currently supports local snapshots and configured workspace storage connections. Queries are limited to Parquet snapshots no larger than 64 MiB compressed, 256 MiB uncompressed, and one million rows; results are capped at 100 rows.
+- Limits: Unit tests verify local checksum validation and live PostgreSQL route tests use an in-memory Arrow table adapter. Live remote-object-store query acceptance and analytical relevance/performance benchmarks remain outstanding.

@@ -1,10 +1,13 @@
 """Focused Phase 12 chunk and extraction contracts."""
 
+import subprocess
 from io import BytesIO
+from pathlib import Path
 from typing import NoReturn
 from uuid import uuid4
 from zipfile import ZipFile
 
+import httpx
 import pytest
 from openpyxl import Workbook
 from platform_api.vector.engine import (
@@ -18,6 +21,7 @@ from platform_api.vector.engine import (
     semantic_chunk_text,
 )
 from platform_shared import Settings
+from pydantic import SecretStr
 from pypdf import PdfWriter
 
 
@@ -85,6 +89,16 @@ def test_rejects_unsupported_and_empty_documents() -> None:
         extract_text(b"not pdf", "application/pdf")
 
 
+def test_text_documents_detect_non_utf8_encodings() -> None:
+    text = "Résumé with café crème. " * 20
+    assert extract_text(text.encode("latin-1"), "text/plain") == text.strip()
+
+
+def test_text_documents_reject_ambiguous_short_encoding() -> None:
+    with pytest.raises(VectorOperationError, match="invalid_text_encoding"):
+        extract_text("Résumé".encode("latin-1"), "text/plain")
+
+
 def test_html_preserves_blocks_and_excludes_active_content() -> None:
     html = b"<h1>Title</h1><p>First &amp; second</p><script>secret()</script><p>Last</p>"
     result = extract_text(html, "text/html")
@@ -93,12 +107,41 @@ def test_html_preserves_blocks_and_excludes_active_content() -> None:
     assert "secret" not in result
 
 
-def test_scanned_pdf_requires_ocr() -> None:
+def test_scanned_pdf_runs_bounded_local_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
     writer = PdfWriter()
     writer.add_blank_page(width=200, height=200)
     payload = BytesIO()
     writer.write(payload)
-    with pytest.raises(VectorOperationError, match="ocr_required"):
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str | bytes]:
+        calls.append(command)
+        if command[0] == "/usr/bin/pdftoppm":
+            prefix = Path(command[-1])
+            page_number = command[command.index("-f") + 1]
+            Path(f"{prefix}-{page_number}.png").write_bytes(b"image")
+            return subprocess.CompletedProcess(command, 0, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(command, 0, stdout="Recognized text", stderr="")
+
+    monkeypatch.setattr(
+        "platform_api.vector.engine.shutil.which",
+        lambda executable: f"/usr/bin/{executable}",
+    )
+    monkeypatch.setattr("platform_api.vector.engine.subprocess.run", fake_run)
+
+    assert extract_text(payload.getvalue(), "application/pdf") == "Recognized text"
+    assert [command[0] for command in calls] == ["/usr/bin/pdftoppm", "/usr/bin/tesseract"]
+    assert all(isinstance(command, list) for command in calls)
+
+
+def test_scanned_pdf_reports_missing_ocr_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    payload = BytesIO()
+    writer.write(payload)
+    monkeypatch.setattr("platform_api.vector.engine.shutil.which", lambda _: None)
+
+    with pytest.raises(VectorOperationError, match="ocr_unavailable"):
         extract_text(payload.getvalue(), "application/pdf")
 
 
@@ -196,6 +239,65 @@ async def test_openai_without_credentials_never_sends_embedding_request(
     assert cache.closed
 
 
+@pytest.mark.parametrize(
+    ("provider_code", "expected_error"),
+    [
+        ("insufficient_quota", "embedding_provider_quota_exceeded"),
+        ("credit_balance_exhausted", "embedding_provider_quota_exceeded"),
+        ("rate_limit_exceeded", "embedding_provider_rate_limited"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_openai_rate_limit_response_is_classified(
+    monkeypatch: pytest.MonkeyPatch,
+    provider_code: str,
+    expected_error: str,
+) -> None:
+    class EmptyCache:
+        async def mget(self, keys: list[str]) -> list[None]:
+            return [None for _ in keys]
+
+        async def aclose(self) -> None:
+            return None
+
+    class RateLimitedClient:
+        def __init__(self, timeout: int) -> None:
+            pass
+
+        async def __aenter__(self) -> object:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def post(self, url: str, json: object, headers: dict[str, str]) -> httpx.Response:
+            return httpx.Response(
+                429,
+                json={"error": {"code": provider_code}},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(
+        "platform_api.vector.engine.get_settings",
+        lambda: Settings(embedding_openai_api_key=SecretStr("test-key")),
+    )
+
+    def create_cache(*args: object, **kwargs: object) -> EmptyCache:
+        return EmptyCache()
+
+    monkeypatch.setattr(
+        "platform_api.vector.engine.redis_async.Redis.from_url",
+        create_cache,
+    )
+    monkeypatch.setattr(
+        "platform_api.vector.engine.httpx.AsyncClient",
+        RateLimitedClient,
+    )
+
+    with pytest.raises(VectorOperationError, match=expected_error):
+        await embed(["synthetic text"], "openai", "text-embedding-3-small", 1536)
+
+
 @pytest.mark.asyncio
 async def test_collection_creation_only_on_missing_collection(
     monkeypatch: pytest.MonkeyPatch,
@@ -262,3 +364,60 @@ async def test_search_without_document_identity_returns_no_hits(
     monkeypatch.setattr(QdrantIndex, "_request", unexpected_request)
     result = await QdrantIndex().search("collection", [0.0, 1.0], uuid4(), 10)
     assert result == {"result": []}
+
+
+@pytest.mark.asyncio
+async def test_version_deletion_always_scopes_to_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[dict[str, object]] = []
+
+    async def capture(
+        self: QdrantIndex, method: str, path: str, payload: dict[str, object] | None = None
+    ) -> dict[str, object]:
+        assert method == "POST"
+        assert path.endswith("/points/delete?wait=true")
+        requests.append(payload or {})
+        return {"result": {}}
+
+    monkeypatch.setattr(QdrantIndex, "_request", capture)
+    document_id = uuid4()
+    await QdrantIndex().delete_document_version("collection", document_id, 2)
+    await QdrantIndex().delete_document_version("collection", document_id, 2, exclude=True)
+
+    document_filter = {"key": "document_id", "match": {"value": str(document_id)}}
+    version_filter = {"key": "version", "match": {"value": 2}}
+    assert requests == [
+        {"filter": {"must": [document_filter, version_filter]}},
+        {"filter": {"must": [document_filter], "must_not": [version_filter]}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_count_points_applies_workspace_and_document_access_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[dict[str, object]] = []
+
+    async def count(
+        self: QdrantIndex, method: str, path: str, payload: dict[str, object] | None = None
+    ) -> dict[str, object]:
+        assert method == "POST"
+        assert path.endswith("/points/count")
+        requests.append(payload or {})
+        return {"result": {"count": 3}}
+
+    monkeypatch.setattr(QdrantIndex, "_request", count)
+    point_filter: dict[str, object] = {
+        "must": [
+            {"key": "workspace_id", "match": {"value": str(uuid4())}},
+            {"key": "knowledge_base_id", "match": {"value": str(uuid4())}},
+        ],
+        "should": [
+            {"key": "owner_user_id", "match": {"value": str(uuid4())}},
+            {"key": "granted_user_ids", "match": {"value": str(uuid4())}},
+        ],
+    }
+
+    assert await QdrantIndex().count_points("collection", point_filter) == 3
+    assert requests == [{"exact": True, "filter": point_filter}]

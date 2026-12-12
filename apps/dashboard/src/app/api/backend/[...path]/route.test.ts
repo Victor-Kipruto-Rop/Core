@@ -347,6 +347,47 @@ describe("backend invitation proxy", () => {
   });
 });
 
+describe("RAG answer proxy timeout", () => {
+  it("allows a bounded local-provider answer call to complete", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("API_BASE_URL", "http://api.example.test");
+    sessionStoreMocks.readAuthSession.mockResolvedValue({
+      accessToken: "test-token",
+      refreshToken: "refresh-token",
+    });
+    mockCookies.mockResolvedValue({
+      get: vi.fn((name: string) =>
+        name === "dp_session" ? { value: "I".repeat(43) } : undefined,
+      ),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ status: "completed" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const path = [
+      "workspaces",
+      "workspace-id",
+      "rag",
+      "conversations",
+      "conversation-id",
+      "turns",
+    ];
+
+    const response = await POST(request(path), {
+      params: Promise.resolve({ path }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(timeoutSpy).toHaveBeenCalledWith(175_000);
+  });
+});
+
 describe("private storage stream proxy", () => {
   it("forwards only an authenticated storage stream and its attachment header", async () => {
     vi.stubEnv("APP_ENV", "production");

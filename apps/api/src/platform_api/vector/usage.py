@@ -2,6 +2,7 @@
 
 import ipaddress
 import math
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 from urllib.parse import urlsplit
@@ -19,6 +20,29 @@ DEFAULT_MONTHLY_TOKEN_LIMIT = 1_000_000
 DEFAULT_MONTHLY_BUDGET_MICROS = 25_000_000
 
 
+@dataclass(frozen=True)
+class EmbeddingConfiguration:
+    id: UUID
+    workspace_id: UUID
+    provider: str
+    model: str
+    dimension: int
+    external_embedding_authorized: bool
+    cost_per_million_tokens_micros: int
+
+
+def embedding_configuration(knowledge_base: KnowledgeBase) -> EmbeddingConfiguration:
+    return EmbeddingConfiguration(
+        id=knowledge_base.id,
+        workspace_id=knowledge_base.workspace_id,
+        provider=knowledge_base.provider,
+        model=knowledge_base.model,
+        dimension=knowledge_base.dimension,
+        external_embedding_authorized=knowledge_base.external_embedding_authorized,
+        cost_per_million_tokens_micros=knowledge_base.cost_per_million_tokens_micros,
+    )
+
+
 def embedding_provider_is_authorized(
     provider: str,
     ollama_url: str,
@@ -28,8 +52,14 @@ def embedding_provider_is_authorized(
         return external_embedding_authorized
     if provider != "ollama":
         return False
-    hostname = urlsplit(ollama_url).hostname
-    if hostname is None:
+    parsed_url = urlsplit(ollama_url)
+    hostname = parsed_url.hostname
+    if (
+        parsed_url.scheme not in {"http", "https"}
+        or hostname is None
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+    ):
         return False
     if hostname.casefold() in {"localhost", "ollama"} or hostname.casefold().endswith(
         (".internal", ".local", ".svc.cluster.local")
@@ -67,7 +97,7 @@ def workspace_embedding_quota(workspace: Workspace) -> tuple[int, int]:
 
 async def embed_with_quota(
     session: AsyncSession,
-    knowledge_base: KnowledgeBase,
+    knowledge_base: EmbeddingConfiguration,
     texts: list[str],
     *,
     job_id: UUID | None = None,

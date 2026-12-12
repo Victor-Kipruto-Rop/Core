@@ -26,11 +26,11 @@ export function KnowledgeBasesPage({
   const [form, setForm] = useState<KnowledgeBaseCreate>({
     name: "",
     description: "",
-    provider: "ollama",
-    model: "",
-    dimension: 768,
+    provider: "openai",
+    model: "text-embedding-3-small",
+    dimension: 1536,
     external_embedding_authorized: false,
-    cost_per_million_tokens_micros: 0,
+    cost_per_million_tokens_micros: 20_000,
     chunk_size: 800,
     chunk_overlap: 100,
     chunking_strategy: "fixed",
@@ -72,15 +72,23 @@ export function KnowledgeBasesPage({
         title="Knowledge bases"
         description="Index workspace documents and test vector search."
         actions={
-          permissions.has("datasets.create") ? (
-            <button
-              className="button button-primary"
-              onClick={() => setOpen(true)}
-              type="button"
+          <>
+            <Link
+              className="button button-secondary"
+              href={`/w/${encodeURIComponent(workspaceSlug)}/rag`}
             >
-              Create knowledge base
-            </button>
-          ) : undefined
+              Ask your knowledge base
+            </Link>
+            {permissions.has("datasets.create") && (
+              <button
+                className="button button-primary"
+                onClick={() => setOpen(true)}
+                type="button"
+              >
+                Create knowledge base
+              </button>
+            )}
+          </>
         }
       />
       {query.isPending ? (
@@ -160,10 +168,16 @@ export function KnowledgeBasesPage({
             <select
               value={form.provider}
               onChange={(event) => {
-                const provider = event.target.value;
+                const provider = event.target
+                  .value as KnowledgeBaseCreate["provider"];
                 setForm({
                   ...form,
                   provider,
+                  model:
+                    provider === "openai"
+                      ? "text-embedding-3-small"
+                      : "nomic-embed-text",
+                  dimension: provider === "openai" ? 1536 : 768,
                   external_embedding_authorized: false,
                   cost_per_million_tokens_micros:
                     provider === "openai" ? 20_000 : 0,

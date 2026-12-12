@@ -28,7 +28,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 _ACCEPTANCE_ENABLED = os.getenv("RUN_PHASE12_VECTOR_ACCEPTANCE") == "1"
 _ISSUER = "https://phase12-vector-acceptance.example.test"
-_PERMISSIONS = ("datasets.read", "datasets.update", "members.update", "workspace.read")
+_PERMISSIONS = (
+    "datasets.read",
+    "datasets.update",
+    "members.remove",
+    "members.update",
+    "workspace.read",
+)
 
 
 @pytest.mark.asyncio
@@ -45,6 +51,7 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
         workspace_ids = {"a": uuid.uuid4(), "b": uuid.uuid4()}
         user_names = ("owner", "grantee", "stranger", "foreign")
         user_ids = {name: uuid.uuid4() for name in user_names}
+        membership_ids = {name: uuid.uuid4() for name in user_names}
         subjects = {name: f"phase12-{name}-{uuid.uuid4()}" for name in user_names}
         role_ids = {"owner": uuid.uuid4(), "reader-a": uuid.uuid4(), "reader-b": uuid.uuid4()}
         collection = f"phase12-rbac-{uuid.uuid4().hex}"
@@ -92,7 +99,7 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                 ]
                 memberships = [
                     WorkspaceMembership(
-                        id=uuid.uuid4(),
+                        id=membership_ids[name],
                         workspace_id=workspace_ids["b" if name == "foreign" else "a"],
                         user_id=user_ids[name],
                         role="analyst",
@@ -338,6 +345,12 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                 )
                 assert hidden_before_grant.status_code == 200
                 assert hidden_before_grant.json()["items"] == []
+                hidden_stats = await client.get(
+                    f"{base_a}/index-stats",
+                    headers=headers["grantee"],
+                )
+                assert hidden_stats.status_code == 200
+                assert hidden_stats.json()["point_count"] == 0
 
                 denied_chunks = await client.get(
                     f"{base_a}/documents/{documents[0].id}/chunks",
@@ -359,6 +372,12 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                 )
                 visible_items = visible_after_grant.json()["items"]
                 assert [item["id"] for item in visible_items] == [str(documents[0].id)]
+                granted_stats = await client.get(
+                    f"{base_a}/index-stats",
+                    headers=headers["grantee"],
+                )
+                assert granted_stats.status_code == 200
+                assert granted_stats.json()["point_count"] == 1
 
                 chunks_response = await client.get(
                     f"{base_a}/documents/{documents[0].id}/chunks",
@@ -400,6 +419,12 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                 assert {
                     item["payload"]["document_id"] for item in stranger_search.json()["items"]
                 } == {str(documents[1].id)}
+                stranger_stats = await client.get(
+                    f"{base_a}/index-stats",
+                    headers=headers["stranger"],
+                )
+                assert stranger_stats.status_code == 200
+                assert stranger_stats.json()["point_count"] == 1
 
                 legacy_grant = await client.put(
                     f"{base_a}/documents/{documents[2].id}/grants",
@@ -416,6 +441,12 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                 assert {
                     item["payload"]["document_id"] for item in legacy_search.json()["items"]
                 } == {str(documents[0].id), str(documents[2].id)}
+                legacy_stats = await client.get(
+                    f"{base_a}/index-stats",
+                    headers=headers["grantee"],
+                )
+                assert legacy_stats.status_code == 200
+                assert legacy_stats.json()["point_count"] == 2
                 legacy_hybrid = await client.post(
                     f"{workspace_a}/rag/retrieve",
                     headers=headers["grantee"],
@@ -445,6 +476,12 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                 assert {
                     item["payload"]["document_id"] for item in after_revoke.json()["items"]
                 } == {str(documents[2].id)}
+                revoked_stats = await client.get(
+                    f"{base_a}/index-stats",
+                    headers=headers["grantee"],
+                )
+                assert revoked_stats.status_code == 200
+                assert revoked_stats.json()["point_count"] == 1
                 after_revoke_hybrid = await client.post(
                     f"{workspace_a}/rag/retrieve",
                     headers=headers["grantee"],
@@ -471,6 +508,108 @@ async def test_document_grants_gate_listing_chunks_and_live_vector_search(
                     json={"query": "matching query", "top_k": 10},
                 )
                 assert wrong_workspace_membership.status_code == 403
+                cross_workspace_hybrid = await client.post(
+                    f"{workspace_b}/rag/retrieve",
+                    headers=headers["foreign"],
+                    json={
+                        "query": "content",
+                        "knowledge_base_ids": [str(kb.id)],
+                        "strategy": "hybrid",
+                    },
+                )
+                assert cross_workspace_hybrid.status_code == 404
+                wrong_workspace_hybrid = await client.post(
+                    f"{workspace_a}/rag/retrieve",
+                    headers=headers["foreign"],
+                    json={
+                        "query": "content",
+                        "knowledge_base_ids": [str(kb.id)],
+                        "strategy": "hybrid",
+                    },
+                )
+                assert wrong_workspace_hybrid.status_code == 403
+
+                suspend_grantee = await client.patch(
+                    f"{workspace_a}/members/{membership_ids['grantee']}",
+                    headers=headers["owner"],
+                    json={"status": "suspended"},
+                )
+                assert suspend_grantee.status_code == 200
+                assert suspend_grantee.json()["data"]["status"] == "suspended"
+                suspended_documents = await client.get(
+                    f"{base_a}/documents",
+                    headers=headers["grantee"],
+                )
+                assert suspended_documents.status_code == 403
+                suspended_chunks = await client.get(
+                    f"{base_a}/documents/{documents[2].id}/chunks",
+                    headers=headers["grantee"],
+                )
+                assert suspended_chunks.status_code == 403
+                suspended_search = await client.post(
+                    f"{base_a}/search",
+                    headers=headers["grantee"],
+                    json={"query": "matching query", "top_k": 10},
+                )
+                assert suspended_search.status_code == 403
+                suspended_hybrid = await client.post(
+                    f"{workspace_a}/rag/retrieve",
+                    headers=headers["grantee"],
+                    json={
+                        "query": "content",
+                        "knowledge_base_ids": [str(kb.id)],
+                        "strategy": "hybrid",
+                    },
+                )
+                assert suspended_hybrid.status_code == 403
+
+                reactivate_grantee = await client.patch(
+                    f"{workspace_a}/members/{membership_ids['grantee']}",
+                    headers=headers["owner"],
+                    json={"status": "active"},
+                )
+                assert reactivate_grantee.status_code == 200
+                restored_search = await client.post(
+                    f"{base_a}/search",
+                    headers=headers["grantee"],
+                    json={"query": "matching query", "top_k": 10},
+                )
+                assert restored_search.status_code == 200
+                assert {
+                    item["payload"]["document_id"] for item in restored_search.json()["items"]
+                } == {str(documents[2].id)}
+
+                remove_grantee = await client.delete(
+                    f"{workspace_a}/members/{membership_ids['grantee']}",
+                    headers=headers["owner"],
+                )
+                assert remove_grantee.status_code == 204
+                removed_search = await client.post(
+                    f"{base_a}/search",
+                    headers=headers["grantee"],
+                    json={"query": "matching query", "top_k": 10},
+                )
+                assert removed_search.status_code == 403
+                removed_documents = await client.get(
+                    f"{base_a}/documents",
+                    headers=headers["grantee"],
+                )
+                assert removed_documents.status_code == 403
+                removed_chunks = await client.get(
+                    f"{base_a}/documents/{documents[2].id}/chunks",
+                    headers=headers["grantee"],
+                )
+                assert removed_chunks.status_code == 403
+                removed_hybrid = await client.post(
+                    f"{workspace_a}/rag/retrieve",
+                    headers=headers["grantee"],
+                    json={
+                        "query": "content",
+                        "knowledge_base_ids": [str(kb.id)],
+                        "strategy": "hybrid",
+                    },
+                )
+                assert removed_hybrid.status_code == 403
         finally:
             application.dependency_overrides.clear()
             try:

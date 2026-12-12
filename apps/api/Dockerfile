@@ -18,6 +18,10 @@ COPY packages/shared ./packages/shared
 COPY packages/schemas ./packages/schemas
 COPY packages/authentication ./packages/authentication
 
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y poppler-utils tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN --mount=type=cache,target=/tmp/uv-cache-app \
     uv sync --locked --no-dev --package platform-api
 

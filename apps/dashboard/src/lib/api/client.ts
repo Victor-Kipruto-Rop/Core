@@ -10,6 +10,7 @@ export const SESSION_EXPIRED_EVENT = "data-platform:session-expired";
 async function request<T, TResponse = Envelope<T>>(
   path: string,
   options: RequestInit = {},
+  timeoutMs = 20_000,
 ): Promise<TResponse> {
   const correlationId = crypto.randomUUID();
   const headers = new Headers(options.headers);
@@ -19,7 +20,7 @@ async function request<T, TResponse = Envelope<T>>(
     headers.set("Content-Type", "application/json");
   }
 
-  const timeoutSignal = AbortSignal.timeout(20_000);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signal = options.signal
     ? AbortSignal.any([options.signal, timeoutSignal])
     : timeoutSignal;
@@ -425,6 +426,7 @@ export const api = {
       content_base64: string;
       idempotency_key: string;
       external_embedding_allowed?: boolean;
+      external_llm_allowed?: boolean;
     },
     signal?: AbortSignal,
   ) =>
@@ -1221,6 +1223,25 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/documents`,
       { signal },
     ),
+  knowledgeBaseDocumentChunks: async (
+    workspaceId: string,
+    kbId: string,
+    documentId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: IndexedChunk[] }, { items: IndexedChunk[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(documentId)}/chunks`,
+      { signal },
+    ),
+  knowledgeBaseIndexStats: async (
+    workspaceId: string,
+    kbId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<KnowledgeBaseIndexStats, KnowledgeBaseIndexStats>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/index-stats`,
+      { signal },
+    ),
   knowledgeBaseJobs: async (
     workspaceId: string,
     kbId: string,
@@ -1235,7 +1256,7 @@ export const api = {
     kbId: string,
     signal?: AbortSignal,
   ) =>
-    request<KnowledgeBaseUsage>(
+    request<KnowledgeBaseUsage, KnowledgeBaseUsage>(
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/usage`,
       { signal },
     ),
@@ -1256,7 +1277,7 @@ export const api = {
     kbId: string,
     signal?: AbortSignal,
   ) =>
-    request<{ items: IndexSnapshot[] }>(
+    request<{ items: IndexSnapshot[] }, { items: IndexSnapshot[] }>(
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/snapshots`,
       { signal },
     ),
@@ -1323,6 +1344,35 @@ export const api = {
     request<{ items: VectorSearchHit[] }, { items: VectorSearchHit[] }>(
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/search`,
       { method: "POST", body: JSON.stringify({ query }) },
+    ),
+  ragConversations: async (workspaceId: string, signal?: AbortSignal) =>
+    request<{ items: RAGConversation[] }, { items: RAGConversation[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/conversations`,
+      { signal },
+    ),
+  createRagConversation: async (workspaceId: string, title: string) =>
+    request<RAGConversation, RAGConversation>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/conversations`,
+      { method: "POST", body: JSON.stringify({ title }) },
+    ),
+  ragConversation: async (
+    workspaceId: string,
+    conversationId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<RAGConversationDetail, RAGConversationDetail>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/conversations/${encodeURIComponent(conversationId)}`,
+      { signal },
+    ),
+  answerRagTurn: async (
+    workspaceId: string,
+    conversationId: string,
+    payload: AnswerRagTurnPayload,
+  ) =>
+    request<RAGRun, RAGRun>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/conversations/${encodeURIComponent(conversationId)}/turns`,
+      { method: "POST", body: JSON.stringify(payload) },
+      180_000,
     ),
   auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal) =>
     request<AuditLog[], AuditLogPage>(
@@ -2408,6 +2458,12 @@ export type IndexSnapshot = {
   checksum: string | null;
   created_at: string;
 };
+export type KnowledgeBaseIndexStats = {
+  provider: string;
+  model: string;
+  dimension: number;
+  point_count: number;
+};
 export type KnowledgeBaseUsage = {
   quota: {
     monthly_token_limit: number;
@@ -2436,6 +2492,13 @@ export type IndexedDocument = {
   owner_user_id: string | null;
   can_manage_access: boolean;
 };
+export type IndexedChunk = {
+  id: string;
+  ordinal: number;
+  text: string;
+  source_start: number;
+  source_end: number;
+};
 export type IndexingJob = {
   id: string;
   document_id: string;
@@ -2453,4 +2516,68 @@ export type VectorSearchHit = {
     text: string;
     ordinal: number;
   };
+};
+
+export type RAGConversation = {
+  id: string;
+  workspace_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RAGSource = {
+  workspace_id?: string;
+  knowledge_base_id?: string;
+  document_id?: string;
+  storage_object_id?: string;
+  version?: number;
+  ordinal?: number;
+  source_start?: number;
+  source_end?: number;
+  [key: string]: unknown;
+};
+
+export type RAGEvidence = {
+  citation_id: string;
+  text: string;
+  score: number | null;
+  source: RAGSource;
+};
+
+export type RAGCitation = {
+  citation_id: string;
+  source: RAGSource;
+};
+
+export type RAGRun = {
+  id: string;
+  conversation_id: string;
+  query: string;
+  answer: string | null;
+  status: string;
+  strategy: "semantic" | "keyword" | "hybrid";
+  knowledge_base_ids: string[];
+  evidence: RAGEvidence[];
+  citations: RAGCitation[];
+  provider: string | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  error_type: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+
+export type RAGConversationDetail = {
+  conversation: RAGConversation;
+  turns: RAGRun[];
+};
+
+export type AnswerRagTurnPayload = {
+  query: string;
+  knowledge_base_ids: string[];
+  strategy: "semantic" | "keyword" | "hybrid";
+  top_k: number;
+  semantic_min_score?: number | null;
 };

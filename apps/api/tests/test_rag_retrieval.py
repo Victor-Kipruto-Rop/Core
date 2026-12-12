@@ -47,6 +47,8 @@ def test_retrieval_request_rejects_duplicate_knowledge_bases() -> None:
         ("ollama", "http://ollama:11434", False, True),
         ("ollama", "https://provider.example", False, False),
         ("ollama", "https://provider.example", True, True),
+        ("ollama", "ftp://ollama:11434", True, False),
+        ("ollama", "http://user:pass@ollama:11434", False, False),
     ],
 )
 def test_embedding_provider_authorization(
@@ -69,6 +71,7 @@ async def test_openai_query_embedding_requires_documented_authorization() -> Non
         dimension=1536,
         external_embedding_authorized=False,
         collection="test-collection",
+        status="active",
     )
     context = WorkspaceContext(
         principal=Principal(

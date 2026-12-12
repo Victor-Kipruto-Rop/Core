@@ -503,6 +503,7 @@ class StorageObjectUpload(BaseModel):
     content_base64: str = Field(min_length=1, max_length=7_000_000)
     idempotency_key: str = Field(min_length=1, max_length=255)
     external_embedding_allowed: bool = False
+    external_llm_allowed: bool = False
 
 
 @storage_router.post("/uploads", status_code=201)
@@ -608,7 +609,10 @@ async def create_storage_upload(
         byte_size=written.byte_size,
         checksum_sha256=written.checksum_sha256,
         status="committed",
-        metadata_={"external_embedding_allowed": payload.external_embedding_allowed},
+        metadata_={
+            "external_embedding_allowed": payload.external_embedding_allowed,
+            "external_llm_allowed": payload.external_llm_allowed,
+        },
     )
     session.add(row)
     await session.flush()
@@ -629,6 +633,7 @@ async def create_storage_upload(
                 "byte_size": row.byte_size,
                 "storage_layer": row.storage_layer,
                 "external_embedding_allowed": payload.external_embedding_allowed,
+                "external_llm_allowed": payload.external_llm_allowed,
             },
             created_at=datetime.now(UTC),
         )

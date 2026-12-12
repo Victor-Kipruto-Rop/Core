@@ -27,7 +27,7 @@ from ..vector.engine import (
     point_id,
     semantic_chunk_text,
 )
-from ..vector.usage import embed_with_quota
+from ..vector.usage import embed_with_quota, embedding_configuration
 from .celery_app import celery_app
 
 
@@ -98,6 +98,8 @@ async def run_indexing_job(job_id: UUID) -> None:
             return
         version = document.version + 1
         index = QdrantIndex()
+        collection_name = kb.collection
+        document_id = document.id
         try:
             credential = await resolve_credential(
                 session, job.workspace_id, connection.credential_id
@@ -114,8 +116,13 @@ async def run_indexing_job(job_id: UUID) -> None:
             if digest != obj.checksum_sha256 or len(content) != obj.byte_size:
                 raise VectorOperationError("storage_integrity_failed")
             if digest == document.content_hash and document.status == "completed":
-                await _set_status(job_id, "completed")
-                return
+                await index.ensure_collection(kb.collection, kb.dimension)
+                if (
+                    await index.count_document(kb.collection, document.id, document.version)
+                    == document.chunk_count
+                ):
+                    await _set_status(job_id, "completed")
+                    return
             text = extract_text(content, obj.content_type)
             await _set_status(job_id, "chunking")
             if kb.chunking_strategy == "semantic":
@@ -125,7 +132,9 @@ async def run_indexing_job(job_id: UUID) -> None:
                 ) -> list[list[float]]:
                     if provider != kb.provider or model != kb.model or dimension != kb.dimension:
                         raise VectorOperationError("semantic_embedding_configuration_changed")
-                    return await embed_with_quota(session, kb, texts, job_id=job_id)
+                    return await embed_with_quota(
+                        session, embedding_configuration(kb), texts, job_id=job_id
+                    )
 
                 chunks = await semantic_chunk_text(
                     text,
@@ -177,7 +186,10 @@ async def run_indexing_job(job_id: UUID) -> None:
                     return
                 batch = chunks[start : start + 32]
                 vectors = await embed_with_quota(
-                    session, kb, [chunk.text for chunk in batch], job_id=job_id
+                    session,
+                    embedding_configuration(kb),
+                    [chunk.text for chunk in batch],
+                    job_id=job_id,
                 )
                 await _set_status(job_id, "indexing")
                 points: list[dict[str, object]] = []
@@ -262,10 +274,19 @@ async def run_indexing_job(job_id: UUID) -> None:
                 await index.delete_document_version(
                     kb.collection, document.id, version, exclude=True
                 )
-            except VectorOperationError:
+                await session.execute(
+                    delete(IndexedChunk).where(
+                        IndexedChunk.document_id == document.id,
+                        IndexedChunk.version != version,
+                    )
+                )
+                await session.commit()
+            except Exception:
+                await session.rollback()
                 try:
+                    await session.refresh(job)
                     job.status = "partially_completed"
-                    job.error_type = "stale_vector_cleanup_failed"
+                    job.error_type = "stale_index_cleanup_failed"
                     await session.commit()
                 except Exception:
                     # The new version is already committed; never delete its vectors.
@@ -273,12 +294,12 @@ async def run_indexing_job(job_id: UUID) -> None:
         except Exception as exc:
             await session.rollback()
             try:
-                await index.delete_document_version(kb.collection, document.id, version)
+                await index.delete_document_version(collection_name, document_id, version)
             except VectorOperationError:
                 pass  # The completed-version gate keeps unverified vectors out of search.
             await session.execute(
                 delete(IndexedChunk).where(
-                    IndexedChunk.document_id == document.id,
+                    IndexedChunk.document_id == document_id,
                     IndexedChunk.version == version,
                 )
             )
@@ -304,17 +325,14 @@ def index_document(job_id: str) -> None:
     asyncio.run(run())
 
 
-async def run_vector_reconciliation() -> None:
+async def run_vector_reconciliation(knowledge_base_id: UUID | None = None) -> None:
     now = datetime.now(UTC)
     active_statuses = {"pending", "extracting", "chunking", "embedding", "indexing", "verifying"}
+    knowledge_base_query = select(KnowledgeBase.id).where(KnowledgeBase.deleted_at.is_(None))
+    if knowledge_base_id is not None:
+        knowledge_base_query = knowledge_base_query.where(KnowledgeBase.id == knowledge_base_id)
     async with SessionFactory() as session:
-        knowledge_base_ids = list(
-            (
-                await session.scalars(
-                    select(KnowledgeBase.id).where(KnowledgeBase.deleted_at.is_(None))
-                )
-            ).all()
-        )
+        knowledge_base_ids = list((await session.scalars(knowledge_base_query)).all())
 
     for knowledge_base_id in knowledge_base_ids:
         async with SessionFactory() as session:
@@ -345,7 +363,23 @@ async def run_vector_reconciliation() -> None:
                 if (
                     document.status == "completed"
                     and source.checksum_sha256 == document.content_hash
+                    and await index.count_document(kb.collection, document.id, document.version)
+                    == document.chunk_count
                 ):
+                    active_job = await session.scalar(
+                        select(IndexingJob.id).where(
+                            IndexingJob.document_id == document.id,
+                            IndexingJob.status.in_(active_statuses),
+                        )
+                    )
+                    if active_job is None:
+                        await session.execute(
+                            delete(IndexedChunk).where(
+                                IndexedChunk.document_id == document.id,
+                                IndexedChunk.version != document.version,
+                            )
+                        )
+                        await session.commit()
                     continue
                 active = await session.scalar(
                     select(IndexingJob)

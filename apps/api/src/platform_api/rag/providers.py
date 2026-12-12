@@ -84,8 +84,14 @@ class _ProviderResponse(BaseModel):
 
 
 def _is_private_ollama_endpoint(url: str) -> bool:
-    hostname = urlsplit(url).hostname
-    if hostname is None:
+    parsed_url = urlsplit(url)
+    hostname = parsed_url.hostname
+    if (
+        parsed_url.scheme not in {"http", "https"}
+        or hostname is None
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+    ):
         return False
     if hostname.casefold() in {"localhost", "ollama"} or hostname.casefold().endswith(
         (".internal", ".local", ".svc.cluster.local")

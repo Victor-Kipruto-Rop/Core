@@ -25,6 +25,7 @@ celery_app = Celery(
         "platform_api.tasks.scheduling",
         "platform_api.tasks.notifications",
         "platform_api.tasks.vector_indexing",
+        "platform_api.tasks.vector_migration",
     ],
 )
 celery_app.conf.update(  # pyright: ignore[reportUnknownMemberType]
@@ -54,6 +55,10 @@ celery_app.conf.update(  # pyright: ignore[reportUnknownMemberType]
         "reconcile-vector-indexes": {
             "task": "platform_api.tasks.vector_indexing.reconcile_vector_indexes",
             "schedule": 900.0,
+        },
+        "reconcile-vector-model-migrations": {
+            "task": "platform_api.tasks.vector_migration.reconcile_vector_model_migrations",
+            "schedule": 300.0,
         },
     },
 )

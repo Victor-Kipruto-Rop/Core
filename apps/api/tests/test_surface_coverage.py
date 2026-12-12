@@ -27,6 +27,7 @@ from platform_api.core.auth import Principal
 from platform_api.core.workspace_context import WorkspaceContext
 from platform_api.models.auth import Role
 from platform_api.models.core import Workspace, WorkspaceMembership
+from platform_api.models.storage import StorageObject
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -730,6 +731,7 @@ async def test_direct_storage_upload_success_path(monkeypatch: pytest.MonkeyPatc
         content_type="text/csv",
         content_base64="b3JkZXIsMQ==",
         idempotency_key="upload-key",
+        external_llm_allowed=True,
     )
     connection = SimpleNamespace(
         id=payload.connection_id,
@@ -784,3 +786,12 @@ async def test_direct_storage_upload_success_path(monkeypatch: pytest.MonkeyPatc
         cast(AsyncSession, session),
     )
     assert response["data"]["byte_size"] == len(b"order,1")
+    stored_object = next(
+        call.args[0]
+        for call in session.add.call_args_list
+        if isinstance(call.args[0], StorageObject)
+    )
+    assert stored_object.metadata_ == {
+        "external_embedding_allowed": False,
+        "external_llm_allowed": True,
+    }

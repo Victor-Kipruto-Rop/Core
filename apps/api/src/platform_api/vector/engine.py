@@ -3,17 +3,24 @@
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import zipfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from pathlib import Path
+from time import monotonic
 from typing import cast
 from urllib.parse import quote
 from uuid import UUID, uuid5
 
 import httpx
 import redis.asyncio as redis_async
+from charset_normalizer import from_bytes
 from defusedxml import ElementTree
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
@@ -23,6 +30,100 @@ from pypdf import PdfReader
 
 class VectorOperationError(Exception):
     pass
+
+
+def _ocr_pdf_pages(content: bytes, page_count: int) -> str:
+    if page_count > 20:
+        raise VectorOperationError("ocr_page_limit")
+    pdftoppm = shutil.which("pdftoppm")
+    tesseract = shutil.which("tesseract")
+    if pdftoppm is None or tesseract is None:
+        raise VectorOperationError("ocr_unavailable")
+
+    deadline = monotonic() + 120
+    with tempfile.TemporaryDirectory(prefix="platform-pdf-ocr-") as temporary_directory:
+        directory = Path(temporary_directory)
+        pdf_path = directory / "source.pdf"
+        pdf_path.write_bytes(content)
+        environment = {
+            "HOME": temporary_directory,
+            "OMP_THREAD_LIMIT": "1",
+            "PATH": os.environ.get("PATH", ""),
+        }
+        page_text: list[str] = []
+        # OCR executables are PATH-resolved; no shell is used and arguments are controlled.
+        try:
+            for page_number in range(1, page_count + 1):
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise VectorOperationError("ocr_timeout")
+                output_prefix = directory / f"page-{page_number}"
+                subprocess.run(  # noqa: S603
+                    [
+                        pdftoppm,
+                        "-f",
+                        str(page_number),
+                        "-l",
+                        str(page_number),
+                        "-r",
+                        "120",
+                        "-scale-to",
+                        "1600",
+                        "-png",
+                        str(pdf_path),
+                        str(output_prefix),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    env=environment,
+                    timeout=min(20, remaining),
+                )
+                images = list(directory.glob(f"{output_prefix.name}-*.png"))
+                if len(images) != 1 or images[0].stat().st_size > 20 * 1024 * 1024:
+                    raise VectorOperationError("ocr_render_failed")
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise VectorOperationError("ocr_timeout")
+                result = subprocess.run(  # noqa: S603
+                    [
+                        tesseract,
+                        str(images[0]),
+                        "stdout",
+                        "-l",
+                        "eng",
+                        "--psm",
+                        "3",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    encoding="utf-8",
+                    env=environment,
+                    errors="replace",
+                    text=True,
+                    timeout=min(20, remaining),
+                )
+                if result.stdout.strip():
+                    page_text.append(result.stdout.strip())
+        except FileNotFoundError as exc:
+            raise VectorOperationError("ocr_unavailable") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise VectorOperationError("ocr_timeout") from exc
+        except subprocess.CalledProcessError as exc:
+            raise VectorOperationError("ocr_failed") from exc
+    return "\n\n".join(page_text)
+
+
+def _decode_text_document(content: bytes) -> str:
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        match = from_bytes(content).best()
+        if match is None or match.percent_coherence == 0:
+            raise VectorOperationError("invalid_text_encoding") from None
+        try:
+            return content.decode(match.encoding)
+        except (LookupError, UnicodeDecodeError) as exc:
+            raise VectorOperationError("invalid_text_encoding") from exc
 
 
 class _DocumentHTMLParser(HTMLParser):
@@ -132,7 +233,7 @@ def extract_text(content: bytes, content_type: str) -> str:
                 raise VectorOperationError("too_many_pages")
             text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
             if not text.strip() and reader.pages:
-                raise VectorOperationError("ocr_required")
+                text = _ocr_pdf_pages(content, len(reader.pages))
         except VectorOperationError:
             raise
         except Exception as exc:
@@ -260,10 +361,7 @@ def extract_text(content: bytes, content_type: str) -> str:
         "application/json",
         "application/x-ndjson",
     }:
-        try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError as exc:
-            raise VectorOperationError("invalid_text_encoding") from exc
+        text = _decode_text_document(content)
         if content_type == "text/html":
             parser = _DocumentHTMLParser()
             parser.feed(text)
@@ -389,6 +487,20 @@ def embedding_cache_key(provider: str, model: str, dimension: int, content: str)
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _openai_error_code(response: httpx.Response) -> str | None:
+    try:
+        body = cast(object, response.json())
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    error = cast(dict[str, object], body).get("error")
+    if not isinstance(error, dict):
+        return None
+    code = cast(dict[str, object], error).get("code")
+    return code if isinstance(code, str) else None
+
+
 async def embed(texts: list[str], provider: str, model: str, dimension: int) -> list[list[float]]:
     if not texts or len(texts) > 32 or any(len(value) > 32000 for value in texts):
         raise VectorOperationError("embedding_batch_limit")
@@ -471,6 +583,15 @@ async def embed(texts: list[str], provider: str, model: str, dimension: int) -> 
         except (redis_async.RedisError, OSError):
             pass
         return cast(list[list[float]], cached)
+    except httpx.HTTPStatusError as exc:
+        error_type = "embedding_provider_failed"
+        if provider == "openai" and exc.response.status_code == 429:
+            code = _openai_error_code(exc.response)
+            if code in {"insufficient_quota", "credit_balance_exhausted"}:
+                error_type = "embedding_provider_quota_exceeded"
+            else:
+                error_type = "embedding_provider_rate_limited"
+        raise VectorOperationError(error_type) from exc
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         raise VectorOperationError("embedding_provider_failed") from exc
     finally:
@@ -575,11 +696,14 @@ class QdrantIndex:
             {"points": point_ids},
         )
 
-    async def count_points(self, name: str) -> int:
+    async def count_points(self, name: str, point_filter: dict[str, object] | None = None) -> int:
+        payload: dict[str, object] = {"exact": True}
+        if point_filter is not None:
+            payload["filter"] = point_filter
         data = await self._request(
             "POST",
             f"/collections/{name}/points/count",
-            {"exact": True},
+            payload,
         )
         result_obj = data.get("result")
         if not isinstance(result_obj, dict):
@@ -704,11 +828,15 @@ class QdrantIndex:
     async def delete_document_version(
         self, name: str, document_id: UUID, version: int, *, exclude: bool = False
     ) -> None:
-        clause = "must_not" if exclude else "must"
-        filters: dict[str, object] = {
-            "must": [{"key": "document_id", "match": {"value": str(document_id)}}]
-        }
-        filters[clause] = [{"key": "version", "match": {"value": version}}]
+        document_filter = {"key": "document_id", "match": {"value": str(document_id)}}
+        version_filter = {"key": "version", "match": {"value": version}}
+        if exclude:
+            filters: dict[str, object] = {
+                "must": [document_filter],
+                "must_not": [version_filter],
+            }
+        else:
+            filters = {"must": [document_filter, version_filter]}
         await self._request(
             "POST", f"/collections/{name}/points/delete?wait=true", {"filter": filters}
         )

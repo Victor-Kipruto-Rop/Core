@@ -11,6 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   knowledgeBase: vi.fn(),
   knowledgeBaseDocuments: vi.fn(),
+  knowledgeBaseDocumentChunks: vi.fn(),
+  knowledgeBaseIndexStats: vi.fn(),
   knowledgeBaseDocumentGrants: vi.fn(),
   knowledgeBaseJobs: vi.fn(),
   knowledgeBaseUsage: vi.fn(),
@@ -31,6 +33,8 @@ vi.mock("@/lib/api/client", () => ({
   api: {
     knowledgeBase: mocks.knowledgeBase,
     knowledgeBaseDocuments: mocks.knowledgeBaseDocuments,
+    knowledgeBaseDocumentChunks: mocks.knowledgeBaseDocumentChunks,
+    knowledgeBaseIndexStats: mocks.knowledgeBaseIndexStats,
     knowledgeBaseDocumentGrants: mocks.knowledgeBaseDocumentGrants,
     knowledgeBaseJobs: mocks.knowledgeBaseJobs,
     knowledgeBaseUsage: mocks.knowledgeBaseUsage,
@@ -69,6 +73,101 @@ function renderDetails() {
 }
 
 describe("knowledge base document upload", () => {
+  it("navigates accessible detail tabs and loads chunk and vector-index details", async () => {
+    mocks.useWorkspaceScope.mockReturnValue({
+      workspace: { id: "workspace-1" },
+      permissions: new Set(["datasets.read"]),
+    });
+    mocks.knowledgeBase.mockResolvedValue({
+      id: "knowledge-base-1",
+      workspace_id: "workspace-1",
+      name: "Reports",
+      description: "Report knowledge",
+      status: "active",
+      provider: "openai",
+      model: "text-embedding-3-small",
+      dimension: 1536,
+      external_embedding_authorized: true,
+      cost_per_million_tokens_micros: 20_000,
+      chunk_size: 800,
+      chunk_overlap: 100,
+      chunking_strategy: "fixed",
+      semantic_similarity_threshold: 0.72,
+      created_at: "2026-12-09T00:00:00Z",
+    });
+    mocks.knowledgeBaseDocuments.mockResolvedValue({
+      items: [
+        {
+          id: "document-1",
+          storage_object_id: "object-1",
+          status: "completed",
+          version: 1,
+          chunk_count: 1,
+          owner_user_id: "owner-1",
+          can_manage_access: false,
+        },
+      ],
+    });
+    mocks.knowledgeBaseJobs.mockResolvedValue({ items: [] });
+    mocks.knowledgeBaseUsage.mockResolvedValue({
+      quota: {
+        monthly_token_limit: 1_000_000,
+        monthly_budget_micros: 25_000_000,
+      },
+      month_to_date: { estimated_input_tokens: 0, estimated_cost_micros: 0 },
+      items: [],
+    });
+    mocks.knowledgeBaseSnapshots.mockResolvedValue({ items: [] });
+    mocks.knowledgeBaseDocumentChunks.mockResolvedValue({
+      items: [
+        {
+          id: "chunk-1",
+          ordinal: 0,
+          text: "A visible chunk.",
+          source_start: 0,
+          source_end: 16,
+        },
+      ],
+    });
+    mocks.knowledgeBaseIndexStats.mockResolvedValue({
+      provider: "openai",
+      model: "text-embedding-3-small",
+      dimension: 1536,
+      point_count: 1,
+    });
+    mocks.storageConnections.mockResolvedValue([]);
+
+    renderDetails();
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs).toHaveLength(4);
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Overview" }), {
+      key: "ArrowRight",
+    });
+    expect(screen.getByRole("tab", { name: "Embeddings" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Chunks" }));
+    expect(await screen.findByText("A visible chunk.")).toBeInTheDocument();
+    expect(mocks.knowledgeBaseDocumentChunks).toHaveBeenCalledWith(
+      "workspace-1",
+      "knowledge-base-1",
+      "document-1",
+      expect.any(AbortSignal),
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Vector index" }));
+    expect(
+      await screen.findByText("1", { selector: "dd" }),
+    ).toBeInTheDocument();
+    expect(mocks.knowledgeBaseIndexStats).toHaveBeenCalledWith(
+      "workspace-1",
+      "knowledge-base-1",
+      expect.any(AbortSignal),
+    );
+  });
+
   it("uploads a real file and immediately queues indexing", async () => {
     mocks.useWorkspaceScope.mockReturnValue({
       workspace: { id: "workspace-1" },
@@ -94,16 +193,14 @@ describe("knowledge base document upload", () => {
     mocks.knowledgeBaseDocuments.mockResolvedValue({ items: [] });
     mocks.knowledgeBaseJobs.mockResolvedValue({ items: [] });
     mocks.knowledgeBaseUsage.mockResolvedValue({
-      data: {
-        quota: {
-          monthly_token_limit: 1_000_000,
-          monthly_budget_micros: 25_000_000,
-        },
-        month_to_date: { estimated_input_tokens: 0, estimated_cost_micros: 0 },
-        items: [],
+      quota: {
+        monthly_token_limit: 1_000_000,
+        monthly_budget_micros: 25_000_000,
       },
+      month_to_date: { estimated_input_tokens: 0, estimated_cost_micros: 0 },
+      items: [],
     });
-    mocks.knowledgeBaseSnapshots.mockResolvedValue({ data: { items: [] } });
+    mocks.knowledgeBaseSnapshots.mockResolvedValue({ items: [] });
     mocks.searchKnowledgeBase.mockResolvedValue({ items: [] });
     mocks.storageConnections.mockResolvedValue([
       {
@@ -137,6 +234,11 @@ describe("knowledge base document upload", () => {
     fireEvent.change(screen.getByLabelText("Storage connection"), {
       target: { value: "connection-1" },
     });
+    const llmConsent = screen.getByRole("checkbox", {
+      name: /configured external language model/i,
+    });
+    expect(llmConsent).not.toBeChecked();
+    fireEvent.click(llmConsent);
     fireEvent.click(screen.getByRole("button", { name: "Upload and index" }));
 
     await waitFor(() =>
@@ -147,6 +249,8 @@ describe("knowledge base document upload", () => {
           layer: "documents",
           filename: "report.pdf",
           content_type: "application/pdf",
+          external_embedding_allowed: false,
+          external_llm_allowed: true,
         }),
       ),
     );
@@ -218,16 +322,14 @@ describe("knowledge base document upload", () => {
     ]);
     mocks.knowledgeBaseJobs.mockResolvedValue({ items: [] });
     mocks.knowledgeBaseUsage.mockResolvedValue({
-      data: {
-        quota: {
-          monthly_token_limit: 1_000_000,
-          monthly_budget_micros: 25_000_000,
-        },
-        month_to_date: { estimated_input_tokens: 0, estimated_cost_micros: 0 },
-        items: [],
+      quota: {
+        monthly_token_limit: 1_000_000,
+        monthly_budget_micros: 25_000_000,
       },
+      month_to_date: { estimated_input_tokens: 0, estimated_cost_micros: 0 },
+      items: [],
     });
-    mocks.knowledgeBaseSnapshots.mockResolvedValue({ data: { items: [] } });
+    mocks.knowledgeBaseSnapshots.mockResolvedValue({ items: [] });
     mocks.searchKnowledgeBase.mockResolvedValue({ items: [] });
     mocks.storageConnections.mockResolvedValue([]);
     mocks.updateKnowledgeBaseDocumentGrants.mockResolvedValue({

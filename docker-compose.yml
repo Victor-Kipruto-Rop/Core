@@ -215,7 +215,7 @@ services:
 
   ollama:
     image: ollama/ollama:0.12.6
-    profiles: ["full"]
+    profiles: ["ollama"]
     restart: unless-stopped
     volumes:
       - ollama-data:/root/.ollama
@@ -320,11 +320,10 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_healthy
-      ollama:
-        condition: service_healthy
     networks:
       - frontend
       - internal
+      - provider_egress
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=3)"]
       interval: 10s
@@ -426,6 +425,10 @@ services:
       S3_BUCKET: ${S3_BUCKET:-data-platform}
       RAW_STORAGE_BACKEND: ${RAW_STORAGE_BACKEND:-local}
       RAW_STORAGE_PATH: /workspace/data/raw
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      CREDENTIAL_ENCRYPTION_PROVIDER: ${CREDENTIAL_ENCRYPTION_PROVIDER:-fernet}
+      CREDENTIAL_KMS_KEY_ID: ${CREDENTIAL_KMS_KEY_ID:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
     volumes:
       - raw-data:/workspace/data/raw
       - dagster-data:/workspace/data/dagster
@@ -433,8 +436,6 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      ollama:
         condition: service_healthy
     networks:
       - internal

@@ -1,8 +1,13 @@
 flowchart LR
-  N0["Storage version change"]
-  N1["New job"]
+  N0["15-minute scheduled reconciliation"]
+  N1["Compare storage checksum, indexed version, and exact vector count"]
   N0 --> N1
-  N2["New vector version"]
-  N1 --> N2
-  N3["Retire old version"]
-  N2 --> N3
+  N1 -->|Changed source| N2["Create or recover indexing job"]
+  N2 --> N3["Worker builds and verifies new vector version"]
+  N3 --> N4["Retire previous document-scoped vector version and old chunks"]
+  N1 -->|Missing current point| N2
+  N1 -->|Current points complete| N9["Remove stale PostgreSQL chunk versions"]
+  N1 -->|Deleted source| N5["Delete vectors and chunks; mark source_deleted"]
+  N0 --> N6["Scan Qdrant in pages"]
+  N6 -->|Missing document, deleted source, stale version| N7["Delete orphan point IDs"]
+  N6 -->|Current or active next version| N8["Preserve points"]

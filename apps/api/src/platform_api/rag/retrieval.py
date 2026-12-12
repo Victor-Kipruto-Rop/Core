@@ -7,6 +7,7 @@ from uuid import UUID
 from llama_index.core.callbacks import CallbackManager
 from llama_index.core.retrievers import BaseRetriever
 from llama_index.core.schema import NodeWithScore, QueryBundle, TextNode
+from platform_shared import get_settings
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +16,12 @@ from ..models.storage import StorageObject
 from ..models.vector import IndexedChunk, IndexedDocument, KnowledgeBase
 from ..vector.access import document_access_filter
 from ..vector.engine import QdrantIndex, VectorOperationError
-from ..vector.usage import embed_with_quota
+from ..vector.usage import (
+    embed_with_quota,
+    embedding_configuration,
+    embedding_provider_is_authorized,
+)
+from .reranking import rerank_hybrid_candidates
 
 EmbeddingCall = Callable[
     [AsyncSession, KnowledgeBase, list[str]],
@@ -23,6 +29,12 @@ EmbeddingCall = Callable[
 ]
 RetrievalStrategy = Literal["semantic", "keyword", "hybrid"]
 _RRF_CONSTANT = 60
+
+
+async def _embed_knowledge_base_query(
+    session: AsyncSession, knowledge_base: KnowledgeBase, texts: list[str]
+) -> list[list[float]]:
+    return await embed_with_quota(session, embedding_configuration(knowledge_base), texts)
 
 
 def reciprocal_rank_fusion(rankings: dict[UUID, dict[str, int]]) -> dict[UUID, float]:
@@ -54,6 +66,8 @@ class WorkspaceHybridRetriever(BaseRetriever):
         )
         if not knowledge_bases:
             raise ValueError("knowledge_bases_required")
+        if any(kb.workspace_id != context.workspace.id for kb in knowledge_bases):
+            raise ValueError("knowledge_base_workspace_mismatch")
         if not 1 <= top_k <= 50:
             raise ValueError("invalid_top_k")
         if semantic_min_score is not None and not 0 <= semantic_min_score <= 1:
@@ -65,7 +79,7 @@ class WorkspaceHybridRetriever(BaseRetriever):
         self._top_k = top_k
         self._semantic_min_score = semantic_min_score
         self._index = index or QdrantIndex()
-        self._embedder = embedder or embed_with_quota
+        self._embedder = embedder or _embed_knowledge_base_query
 
     def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
         raise NotImplementedError("Use the asynchronous aretrieve interface")
@@ -120,7 +134,10 @@ class WorkspaceHybridRetriever(BaseRetriever):
             )
             ranked_nodes.append((score, node))
 
-        ranked_nodes.sort(key=lambda result: (-result[0], result[1].node_id))
+        if self._strategy == "hybrid":
+            ranked_nodes = rerank_hybrid_candidates(query, ranked_nodes)
+        else:
+            ranked_nodes.sort(key=lambda result: (-result[0], result[1].node_id))
         return [
             NodeWithScore(node=node, score=score) for score, node in ranked_nodes[: self._top_k]
         ]
@@ -131,7 +148,12 @@ class WorkspaceHybridRetriever(BaseRetriever):
         kb: KnowledgeBase,
         rankings: dict[UUID, dict[str, int]],
     ) -> None:
-        if kb.provider == "openai" and not kb.external_embedding_authorized:
+        settings = get_settings()
+        if not embedding_provider_is_authorized(
+            kb.provider,
+            settings.embedding_ollama_url,
+            kb.external_embedding_authorized,
+        ):
             raise VectorOperationError("external_embedding_not_authorized")
         vectors = await self._embedder(self._session, kb, [query])
         if len(vectors) != 1:

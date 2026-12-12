@@ -5,6 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Computed,
     DateTime,
     ForeignKey,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -42,6 +44,47 @@ class KnowledgeBase(Base, UUIDMixin, TimestampMixin):
     semantic_similarity_threshold: Mapped[float] = mapped_column(default=0.72, nullable=False)
     collection: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VectorModelMigration(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "vector_model_migrations"
+    __table_args__ = (
+        UniqueConstraint("target_collection", name="uq_vector_model_migration_collection"),
+        Index(
+            "uq_vector_model_migration_active",
+            "knowledge_base_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'building')"),
+        ),
+        Index("ix_vector_model_migration_workspace_created", "workspace_id", "created_at"),
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    source_collection: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_collection: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_provider: Mapped[str] = mapped_column(String(24), nullable=False)
+    target_model: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_dimension: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_external_embedding_authorized: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    target_cost_per_million_tokens_micros: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    total_points: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    processed_points: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    error_type: Mapped[str | None] = mapped_column(String(100))
+    cleanup_status: Mapped[str] = mapped_column(String(16), default="not_needed", nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class IndexedDocument(Base, UUIDMixin, TimestampMixin):

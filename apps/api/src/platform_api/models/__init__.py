@@ -48,6 +48,7 @@ from .pipeline import (
     PipelineVersion,
 )
 from .processing import ProcessingRun, QuarantineRecord
+from .rag import RAGConversation, RAGRun
 from .storage import (
     StorageConnection,
     StorageExport,
@@ -67,6 +68,7 @@ from .vector import (
     IndexingJob,
     IndexSnapshot,
     KnowledgeBase,
+    VectorModelMigration,
 )
 
 __all__ = [
@@ -130,6 +132,8 @@ __all__ = [
     "StorageExport",
     "ProcessingRun",
     "QuarantineRecord",
+    "RAGConversation",
+    "RAGRun",
     "IndexedChunk",
     "EmbeddingUsage",
     "IndexedDocument",
@@ -137,4 +141,5 @@ __all__ = [
     "IndexingJob",
     "IndexSnapshot",
     "KnowledgeBase",
+    "VectorModelMigration",
 ]

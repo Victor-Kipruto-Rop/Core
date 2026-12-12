@@ -13,14 +13,17 @@ flowchart TD
  H --> J[Parquet / Iceberg]
  J --> K[DuckDB SQL analytics]
  J --> L[LlamaIndex parsing and chunking]
- L --> M[OpenAI / BGE embeddings]
+ L --> M[Authorized OpenAI embeddings]
  M --> N[Qdrant]
+ Z[Optional Ollama profile] -.-> D
  O[Next.js dashboard] <--> P[FastAPI]
  P <--> Q[PostgreSQL metadata]
  P <--> C
  P <--> R[RAG query engine]
  R <--> N & K
- R --> S[LiteLLM] --> T[LLM providers]
+ R --> S[LiteLLM] --> T[Authorized OpenAI LLM]
+ D -->|Authorized document embeddings| T
+ P -->|Authorized generation| T
  T --> R
  B & C & D & E & F & H & N & P & R -.-> U[OpenTelemetry]
  U --> V[Prometheus / Loki / Tempo]

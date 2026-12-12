@@ -1,10 +1,11 @@
 """Workspace-authorized knowledge base metadata and retrieval."""
 
 from datetime import UTC, datetime
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from platform_shared import get_settings
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -23,11 +24,17 @@ from ....models.vector import (
     IndexingJob,
     IndexSnapshot,
     KnowledgeBase,
+    VectorModelMigration,
 )
 from ....tasks.celery_app import celery_app
 from ....vector.access import document_access_filter
 from ....vector.engine import QdrantIndex, VectorOperationError
-from ....vector.usage import embed_with_quota, workspace_embedding_quota
+from ....vector.usage import (
+    embed_with_quota,
+    embedding_configuration,
+    embedding_provider_is_authorized,
+    workspace_embedding_quota,
+)
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/knowledge-bases", tags=["knowledge-bases"])
 
@@ -83,17 +90,54 @@ class EmbeddingQuotaUpdate(BaseModel):
     monthly_budget_micros: int = Field(ge=0, le=1_000_000_000_000)
 
 
-async def _kb(session: AsyncSession, workspace_id: UUID, kb_id: UUID) -> KnowledgeBase:
-    kb = await session.scalar(
-        select(KnowledgeBase).where(
-            KnowledgeBase.workspace_id == workspace_id,
-            KnowledgeBase.id == kb_id,
-            KnowledgeBase.deleted_at.is_(None),
-        )
+class VectorModelMigrationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["openai", "ollama"]
+    model: str = Field(min_length=1, max_length=255)
+    dimension: int = Field(ge=1, le=8192)
+    external_embedding_authorized: bool = False
+    cost_per_million_tokens_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
+
+    @model_validator(mode="after")
+    def require_external_authorization(self) -> "VectorModelMigrationCreate":
+        if self.provider == "openai" and not self.external_embedding_authorized:
+            raise ValueError("OpenAI embedding requires explicit external-data authorization")
+        return self
+
+
+async def _kb(
+    session: AsyncSession,
+    workspace_id: UUID,
+    kb_id: UUID,
+    *,
+    for_update: bool = False,
+) -> KnowledgeBase:
+    statement = select(KnowledgeBase).where(
+        KnowledgeBase.workspace_id == workspace_id,
+        KnowledgeBase.id == kb_id,
+        KnowledgeBase.deleted_at.is_(None),
     )
+    if for_update:
+        statement = statement.with_for_update()
+    kb = await session.scalar(statement)
     if kb is None:
         raise HTTPException(404, "Knowledge base not found")
     return kb
+
+
+async def _active_model_migration(
+    session: AsyncSession,
+    knowledge_base_id: UUID,
+) -> VectorModelMigration | None:
+    return await session.scalar(
+        select(VectorModelMigration)
+        .where(
+            VectorModelMigration.knowledge_base_id == knowledge_base_id,
+            VectorModelMigration.status.in_(("pending", "building")),
+        )
+        .limit(1)
+    )
 
 
 def _view(kb: KnowledgeBase) -> dict[str, object]:
@@ -125,6 +169,25 @@ def _snapshot_view(snapshot: IndexSnapshot) -> dict[str, object]:
         "size_bytes": snapshot.size_bytes,
         "checksum": snapshot.checksum,
         "created_at": snapshot.created_at,
+    }
+
+
+def _model_migration_view(migration: VectorModelMigration) -> dict[str, object]:
+    return {
+        "id": migration.id,
+        "knowledge_base_id": migration.knowledge_base_id,
+        "source_collection": migration.source_collection,
+        "target_provider": migration.target_provider,
+        "target_model": migration.target_model,
+        "target_dimension": migration.target_dimension,
+        "status": migration.status,
+        "total_points": migration.total_points,
+        "processed_points": migration.processed_points,
+        "error_type": migration.error_type,
+        "cleanup_status": migration.cleanup_status,
+        "created_at": migration.created_at,
+        "started_at": migration.started_at,
+        "completed_at": migration.completed_at,
     }
 
 
@@ -273,7 +336,9 @@ async def update_knowledge_base(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    kb = await _kb(session, workspace_id, kb_id)
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
+    if await _active_model_migration(session, kb.id) is not None:
+        raise HTTPException(409, "Wait for the active model migration before updating")
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(kb, key, value)
     session.add(_audit(workspace_id, context, request, "knowledge_base.updated", kb.id))
@@ -283,6 +348,153 @@ async def update_knowledge_base(
         await session.rollback()
         raise HTTPException(409, "Knowledge base name already exists") from exc
     return _view(kb)
+
+
+@router.post("/{kb_id}/model-migrations", status_code=202)
+async def start_vector_model_migration(
+    workspace_id: UUID,
+    kb_id: UUID,
+    body: VectorModelMigrationCreate,
+    request: Request,
+    context: WorkspaceContext = Depends(require_workspace_permission("datasets.update")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    kb = await session.scalar(
+        select(KnowledgeBase)
+        .where(
+            KnowledgeBase.workspace_id == workspace_id,
+            KnowledgeBase.id == kb_id,
+            KnowledgeBase.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if kb is None:
+        raise HTTPException(404, "Knowledge base not found")
+    if kb.status != "active":
+        raise HTTPException(409, "Archive state prevents model migration")
+    active_jobs = await session.scalar(
+        select(IndexingJob.id)
+        .where(
+            IndexingJob.knowledge_base_id == kb.id,
+            IndexingJob.status.in_(
+                ["pending", "extracting", "chunking", "embedding", "indexing", "verifying"]
+            ),
+        )
+        .limit(1)
+    )
+    if active_jobs is not None:
+        raise HTTPException(409, "Wait for or cancel active indexing jobs before migration")
+    active_migration = await session.scalar(
+        select(VectorModelMigration.id)
+        .where(
+            VectorModelMigration.knowledge_base_id == kb.id,
+            VectorModelMigration.status.in_(("pending", "building")),
+        )
+        .limit(1)
+    )
+    if active_migration is not None:
+        raise HTTPException(409, "A model migration is already active")
+    if kb.provider == body.provider and kb.model == body.model and kb.dimension == body.dimension:
+        raise HTTPException(422, "Target embedding configuration matches the current model")
+    settings = get_settings()
+    if not embedding_provider_is_authorized(
+        body.provider,
+        settings.embedding_ollama_url,
+        body.external_embedding_authorized,
+    ):
+        raise HTTPException(403, "Target embedding provider is not authorized")
+    if body.provider == "openai":
+        source_metadata = (
+            await session.scalars(
+                select(StorageObject.metadata_)
+                .join(IndexedDocument, IndexedDocument.storage_object_id == StorageObject.id)
+                .where(
+                    IndexedDocument.knowledge_base_id == kb.id,
+                    IndexedDocument.status == "completed",
+                    IndexedDocument.version > 0,
+                    StorageObject.deleted_at.is_(None),
+                )
+            )
+        ).all()
+        if any(
+            metadata.get("external_embedding_allowed") is not True for metadata in source_metadata
+        ):
+            raise HTTPException(
+                403,
+                "Every indexed source must explicitly authorize external embedding",
+            )
+
+    migration_id = uuid4()
+    target_collection = f"core_kb_{uuid4().hex}"
+    target_cost = (
+        body.cost_per_million_tokens_micros
+        if body.cost_per_million_tokens_micros is not None
+        else 20_000
+        if body.provider == "openai"
+        else 0
+    )
+    migration = VectorModelMigration(
+        id=migration_id,
+        workspace_id=workspace_id,
+        knowledge_base_id=kb.id,
+        requested_by_user_id=context.membership.user_id if context.membership else None,
+        source_collection=kb.collection,
+        target_collection=target_collection,
+        target_provider=body.provider,
+        target_model=body.model,
+        target_dimension=body.dimension,
+        target_external_embedding_authorized=body.external_embedding_authorized,
+        target_cost_per_million_tokens_micros=target_cost,
+        status="pending",
+        cleanup_status="not_needed",
+    )
+    session.add(migration)
+    session.add(
+        _audit(
+            workspace_id,
+            context,
+            request,
+            "knowledge_base.model_migration_requested",
+            migration.id,
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(409, "A model migration is already active") from exc
+    try:
+        celery_app.send_task(  # pyright: ignore[reportUnknownMemberType] -- Celery stubs use Unknown
+            "platform_api.tasks.vector_migration.migrate_vector_model",
+            args=[str(migration.id)],
+        )
+    except Exception as exc:
+        raise HTTPException(503, "Migration queue unavailable; migration remains pending") from exc
+    return _model_migration_view(migration)
+
+
+@router.get("/{kb_id}/model-migrations")
+async def list_vector_model_migrations(
+    workspace_id: UUID,
+    kb_id: UUID,
+    _context: WorkspaceContext = Depends(require_workspace_permission("datasets.read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    await _kb(session, workspace_id, kb_id)
+    migrations = list(
+        (
+            await session.scalars(
+                select(VectorModelMigration)
+                .where(
+                    VectorModelMigration.workspace_id == workspace_id,
+                    VectorModelMigration.knowledge_base_id == kb_id,
+                )
+                .order_by(VectorModelMigration.created_at.desc())
+                .limit(20)
+            )
+        ).all()
+    )
+    return {"items": [_model_migration_view(migration) for migration in migrations]}
 
 
 @router.get("/{kb_id}/documents")
@@ -439,6 +651,51 @@ async def get_embedding_usage(
     }
 
 
+@router.get("/{kb_id}/index-stats")
+async def get_index_stats(
+    workspace_id: UUID,
+    kb_id: UUID,
+    context: WorkspaceContext = Depends(require_workspace_permission("datasets.read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    kb = await _kb(session, workspace_id, kb_id)
+    point_filter: dict[str, object] = {
+        "must": [
+            {"key": "workspace_id", "match": {"value": str(workspace_id)}},
+            {"key": "knowledge_base_id", "match": {"value": str(kb_id)}},
+        ]
+    }
+    if "members.update" not in context.permissions:
+        if context.membership is None:
+            point_count = 0
+        else:
+            point_filter["should"] = [
+                {
+                    "key": "owner_user_id",
+                    "match": {"value": str(context.membership.user_id)},
+                },
+                {
+                    "key": "granted_user_ids",
+                    "match": {"value": str(context.membership.user_id)},
+                },
+            ]
+            try:
+                point_count = await QdrantIndex().count_points(kb.collection, point_filter)
+            except VectorOperationError as exc:
+                raise HTTPException(503, str(exc)) from exc
+    else:
+        try:
+            point_count = await QdrantIndex().count_points(kb.collection, point_filter)
+        except VectorOperationError as exc:
+            raise HTTPException(503, str(exc)) from exc
+    return {
+        "provider": kb.provider,
+        "model": kb.model,
+        "dimension": kb.dimension,
+        "point_count": point_count,
+    }
+
+
 @router.put("/{kb_id}/quota")
 async def update_embedding_quota(
     workspace_id: UUID,
@@ -503,7 +760,7 @@ async def create_index_snapshot(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    kb = await _kb(session, workspace_id, kb_id)
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
     active_job = await session.scalar(
         select(IndexingJob.id).where(
             IndexingJob.workspace_id == workspace_id,
@@ -559,7 +816,7 @@ async def restore_index_snapshot(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    kb = await _kb(session, workspace_id, kb_id)
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
     snapshot = await session.scalar(
         select(IndexSnapshot).where(
             IndexSnapshot.id == snapshot_id,
@@ -580,6 +837,8 @@ async def restore_index_snapshot(
     )
     if active_job is not None:
         raise HTTPException(409, "Wait for indexing jobs to finish before restore")
+    if await _active_model_migration(session, kb.id) is not None:
+        raise HTTPException(409, "Wait for the active model migration before restore")
     index = QdrantIndex()
     try:
         await index.restore_snapshot(kb.collection, snapshot.snapshot_name, snapshot.checksum)
@@ -673,11 +932,13 @@ async def replace_document_grants(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     document = await session.scalar(
-        select(IndexedDocument).where(
+        select(IndexedDocument)
+        .where(
             IndexedDocument.workspace_id == workspace_id,
             IndexedDocument.knowledge_base_id == kb_id,
             IndexedDocument.id == document_id,
         )
+        .with_for_update()
     )
     if document is None:
         raise HTTPException(404, "Document not found")
@@ -700,6 +961,7 @@ async def replace_document_grants(
     if active_user_ids != set(body.user_ids):
         raise HTTPException(422, "Every granted user must be an active workspace member")
     kb = await _kb(session, workspace_id, kb_id)
+    migration = await _active_model_migration(session, kb.id)
     await session.execute(
         delete(IndexedDocumentGrant).where(IndexedDocumentGrant.document_id == document.id)
     )
@@ -716,6 +978,13 @@ async def replace_document_grants(
         await QdrantIndex().set_document_access(
             kb.collection, document.id, document.owner_user_id, body.user_ids
         )
+        if migration is not None:
+            await QdrantIndex().set_document_access(
+                migration.target_collection,
+                document.id,
+                document.owner_user_id,
+                body.user_ids,
+            )
     except VectorOperationError as exc:
         await session.rollback()
         raise HTTPException(503, str(exc)) from exc
@@ -744,7 +1013,11 @@ async def search_knowledge_base(
     kb = await _kb(session, workspace_id, kb_id)
     if kb.status != "active":
         raise HTTPException(409, "Knowledge base is archived")
-    if kb.provider == "openai" and not kb.external_embedding_authorized:
+    if not embedding_provider_is_authorized(
+        kb.provider,
+        get_settings().embedding_ollama_url,
+        kb.external_embedding_authorized,
+    ):
         raise HTTPException(403, "External query embedding is not authorized")
     if body.document_id:
         document = await session.scalar(
@@ -762,7 +1035,7 @@ async def search_knowledge_base(
         if document is None:
             raise HTTPException(404, "Document not found")
     try:
-        vector = (await embed_with_quota(session, kb, [body.query]))[0]
+        vector = (await embed_with_quota(session, embedding_configuration(kb), [body.query]))[0]
         result = await QdrantIndex().search(
             kb.collection,
             vector,
@@ -838,9 +1111,11 @@ async def start_indexing(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.create")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    kb = await _kb(session, workspace_id, kb_id)
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
     if kb.status != "active":
         raise HTTPException(409, "Knowledge base is archived")
+    if await _active_model_migration(session, kb.id) is not None:
+        raise HTTPException(409, "Wait for the active model migration before indexing")
     obj = await session.scalar(
         select(StorageObject).where(
             StorageObject.id == body.storage_object_id,
@@ -904,6 +1179,9 @@ async def retry_job(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
+    if await _active_model_migration(session, kb.id) is not None:
+        raise HTTPException(409, "Wait for the active model migration before retrying")
     job = await session.scalar(
         select(IndexingJob).where(
             IndexingJob.id == job_id,
@@ -937,7 +1215,7 @@ async def delete_knowledge_base(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.delete")),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    kb = await _kb(session, workspace_id, kb_id)
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
     active = await session.scalar(
         select(IndexingJob).where(
             IndexingJob.workspace_id == workspace_id,
@@ -949,6 +1227,18 @@ async def delete_knowledge_base(
     )
     if active:
         raise HTTPException(409, "Cancel active indexing jobs before deletion")
+    if await _active_model_migration(session, kb.id) is not None:
+        raise HTTPException(409, "Wait for the active model migration before deletion")
+    pending_cleanup = await session.scalar(
+        select(VectorModelMigration.id)
+        .where(
+            VectorModelMigration.knowledge_base_id == kb.id,
+            VectorModelMigration.cleanup_status.in_(("pending", "failed")),
+        )
+        .limit(1)
+    )
+    if pending_cleanup is not None:
+        raise HTTPException(409, "Wait for model migration cleanup before deletion")
     try:
         await QdrantIndex().delete_collection(kb.collection)
     except VectorOperationError as exc:
@@ -966,7 +1256,7 @@ async def delete_indexed_document(
     context: WorkspaceContext = Depends(require_workspace_permission("datasets.delete")),
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
-    kb = await _kb(session, workspace_id, kb_id)
+    kb = await _kb(session, workspace_id, kb_id, for_update=True)
     document = await session.scalar(
         select(IndexedDocument).where(
             IndexedDocument.workspace_id == workspace_id,
@@ -978,6 +1268,8 @@ async def delete_indexed_document(
         raise HTTPException(404, "Document not found")
     if not _can_manage_document(document, context):
         raise HTTPException(404, "Document not found")
+    if await _active_model_migration(session, kb.id) is not None:
+        raise HTTPException(409, "Wait for the active model migration before document deletion")
     active = await session.scalar(
         select(IndexingJob).where(
             IndexingJob.workspace_id == workspace_id,

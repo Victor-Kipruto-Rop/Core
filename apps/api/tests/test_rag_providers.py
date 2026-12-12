@@ -2,7 +2,12 @@
 
 import pytest
 from litellm.types.utils import Choices, Message, ModelResponse, Usage
-from platform_api.rag.providers import ChatMessage, LLMProviderError, complete_chat
+from platform_api.rag.providers import (
+    ChatMessage,
+    LLMProviderError,
+    _is_private_ollama_endpoint,
+    complete_chat,
+)
 from platform_shared import Settings
 
 
@@ -26,14 +31,14 @@ async def test_unconfigured_provider_fails_without_calling_litellm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def reject_call(**kwargs: object) -> None:
-        pytest.fail(f"Unconfigured provider must not be called: {kwargs}")
+        pytest.fail("Unconfigured provider must not be called")
 
     monkeypatch.setattr("platform_api.rag.providers._acompletion", reject_call)
 
     with pytest.raises(LLMProviderError, match="provider_not_configured") as error:
         await complete_chat(
             [ChatMessage(role="user", content="question")],
-            settings=Settings(_env_file=None),
+            settings=Settings.model_validate({"rag_llm_provider": None, "rag_llm_model": None}),
         )
 
     assert error.value.code == "provider_not_configured"
@@ -47,12 +52,13 @@ async def test_openai_requires_global_and_request_level_external_authorization(
         pytest.fail(f"Unauthorized external request was attempted: {kwargs}")
 
     monkeypatch.setattr("platform_api.rag.providers._acompletion", reject_call)
-    settings = Settings(
-        rag_llm_provider="openai",
-        rag_llm_model="gpt-4o-mini",
-        rag_llm_openai_api_key="test-only",
-        rag_llm_external_authorized=True,
-        _env_file=None,
+    settings = Settings.model_validate(
+        {
+            "rag_llm_provider": "openai",
+            "rag_llm_model": "gpt-4o-mini",
+            "rag_llm_openai_api_key": "test-only",
+            "rag_llm_external_authorized": True,
+        }
     )
 
     with pytest.raises(LLMProviderError, match="external_provider_not_authorized"):
@@ -67,14 +73,16 @@ async def test_openai_without_credentials_fails_before_network_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def reject_call(**kwargs: object) -> None:
-        pytest.fail(f"Missing credentials must prevent provider calls: {kwargs}")
+        pytest.fail("Missing credentials must prevent provider calls")
 
     monkeypatch.setattr("platform_api.rag.providers._acompletion", reject_call)
-    settings = Settings(
-        rag_llm_provider="openai",
-        rag_llm_model="gpt-4o-mini",
-        rag_llm_external_authorized=True,
-        _env_file=None,
+    settings = Settings.model_validate(
+        {
+            "rag_llm_provider": "openai",
+            "rag_llm_model": "gpt-4o-mini",
+            "rag_llm_openai_api_key": None,
+            "rag_llm_external_authorized": True,
+        }
     )
 
     with pytest.raises(LLMProviderError, match="provider_credentials_unavailable"):
@@ -96,13 +104,14 @@ async def test_private_ollama_request_uses_configured_model_and_timeout(
         return _response()
 
     monkeypatch.setattr("platform_api.rag.providers._acompletion", fake_acompletion)
-    settings = Settings(
-        rag_llm_provider="ollama",
-        rag_llm_model="qwen2.5:7b",
-        rag_llm_ollama_url="http://ollama:11434/",
-        rag_llm_timeout_seconds=12,
-        rag_llm_max_output_tokens=256,
-        _env_file=None,
+    settings = Settings.model_validate(
+        {
+            "rag_llm_provider": "ollama",
+            "rag_llm_model": "qwen2.5:7b",
+            "rag_llm_ollama_url": "http://ollama:11434/",
+            "rag_llm_timeout_seconds": 12,
+            "rag_llm_max_output_tokens": 256,
+        }
     )
 
     result = await complete_chat(
@@ -128,11 +137,12 @@ async def test_remote_ollama_requires_explicit_external_authorization(
         pytest.fail(f"Unauthorized remote Ollama request was attempted: {kwargs}")
 
     monkeypatch.setattr("platform_api.rag.providers._acompletion", reject_call)
-    settings = Settings(
-        rag_llm_provider="ollama",
-        rag_llm_model="remote-model",
-        rag_llm_ollama_url="https://models.example.test",
-        _env_file=None,
+    settings = Settings.model_validate(
+        {
+            "rag_llm_provider": "ollama",
+            "rag_llm_model": "remote-model",
+            "rag_llm_ollama_url": "https://models.example.test",
+        }
     )
 
     with pytest.raises(LLMProviderError, match="external_provider_not_authorized"):
@@ -140,3 +150,8 @@ async def test_remote_ollama_requires_explicit_external_authorization(
             [ChatMessage(role="user", content="question")],
             settings=settings,
         )
+
+
+@pytest.mark.parametrize("url", ["ftp://ollama:11434", "http://user:pass@ollama:11434"])
+def test_ollama_rejects_invalid_private_endpoint(url: str) -> None:
+    assert not _is_private_ollama_endpoint(url)

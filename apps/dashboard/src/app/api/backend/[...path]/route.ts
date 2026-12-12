@@ -64,6 +64,18 @@ async function forward(
     path[0] === "workspaces" &&
     path[2] === "notifications" &&
     path[3] === "stream";
+  const ragAnswerTurn =
+    method === "POST" &&
+    path.length === 6 &&
+    path[0] === "workspaces" &&
+    path[2] === "rag" &&
+    path[3] === "conversations" &&
+    path[5] === "turns";
+  const upstreamTimeoutMs = ragAnswerTurn
+    ? 175_000
+    : storageStream || notificationStream
+      ? 300_000
+      : 15_000;
   const publicInvitationPreview =
     method === "POST" && path.join("/") === "invitations/preview";
   if (
@@ -188,9 +200,7 @@ async function forward(
       body: requestBody,
       cache: "no-store",
       redirect: "manual",
-      signal: AbortSignal.timeout(
-        storageStream || notificationStream ? 300_000 : 15_000,
-      ),
+      signal: AbortSignal.timeout(upstreamTimeoutMs),
     });
   } catch {
     return NextResponse.json(
@@ -270,9 +280,7 @@ async function forward(
               body: requestBody,
               cache: "no-store",
               redirect: "manual",
-              signal: AbortSignal.timeout(
-                storageStream || notificationStream ? 300_000 : 15_000,
-              ),
+              signal: AbortSignal.timeout(upstreamTimeoutMs),
             }).catch(() => upstream);
           }
         } catch {
