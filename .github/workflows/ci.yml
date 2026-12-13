@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: ["main", "develop"]
@@ -15,6 +16,42 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+asyncpg://phase14_test:phase14_test@127.0.0.1:5432/phase14_test
+      PHASE14_TEST_DATABASE_URL: postgresql+asyncpg://phase14_test:phase14_test@127.0.0.1:5432/phase14_test
+      QDRANT_URL: http://127.0.0.1:6333
+      PHASE12_REDIS_URL: redis://127.0.0.1:6379/14
+      RUN_PHASE12_VECTOR_ACCEPTANCE: "1"
+      RUN_PHASE13_RAG_ACCEPTANCE: "1"
+      RUN_MONITORING_RBAC_ACCEPTANCE: "1"
+      RUN_CATALOG_RBAC_ACCEPTANCE: "1"
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: phase14_test
+          POSTGRES_PASSWORD: phase14_test
+          POSTGRES_DB: phase14_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U phase14_test -d phase14_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      qdrant:
+        image: qdrant/qdrant:v1.13.4
+        ports:
+          - 6333:6333
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v7
@@ -28,6 +65,7 @@ jobs:
           node-version: "22.14.0"
           cache: "pnpm"
       - run: uv sync --locked --all-packages
+      - run: uv run alembic upgrade head
       - run: pnpm install --frozen-lockfile
       - run: uv run ruff check .
       - run: uv run ruff format --check .
