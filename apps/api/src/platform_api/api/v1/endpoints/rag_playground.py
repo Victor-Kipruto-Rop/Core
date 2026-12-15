@@ -527,7 +527,7 @@ async def run_evaluation(
                 "metrics": metrics,
             }
         )
-        run.results = result_rows
+        run.results = list(result_rows)
         await session.commit()
 
     run.metrics = {

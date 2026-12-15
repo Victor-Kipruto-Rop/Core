@@ -11,6 +11,25 @@ import { ConnectionFields } from "./storage-page";
 afterEach(cleanup);
 
 describe("storage connection form", () => {
+  it("uses the provider selected during onboarding", () => {
+    render(
+      <ConnectionFields
+        credentials={[]}
+        initialProvider="cloudflare_r2"
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+        pending={false}
+      />,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Provider" })).toHaveValue(
+      "cloudflare_r2",
+    );
+    expect(
+      screen.getByRole("textbox", { name: "R2 account endpoint" }),
+    ).toHaveValue("");
+  });
+
   it("requires a scoped credential for R2 before submitting", async () => {
     const onSubmit = vi.fn();
     render(

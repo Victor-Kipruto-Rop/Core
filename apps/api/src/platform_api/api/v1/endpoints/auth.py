@@ -1,15 +1,26 @@
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from platform_shared import get_settings
+from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ....core.auth import Principal, get_principal
+from ....core.token_revocation import TokenRevocationUnavailable, revoke_subject_tokens
 from ....database.session import get_db_session
+from ....identity.deletion import IdentityDeletionError, revoke_upstream_sessions
+from ....models.audit import AuditLog
 from ....models.auth import Permission, Role, RolePermission
 from ....models.core import User, Workspace, WorkspaceMembership
+from ....models.identity_deletion import IdentityDeletionJob
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
+
+
+class DeleteAccountRequest(BaseModel):
+    confirmation: Literal["DELETE"]
 
 
 async def _synchronize_user(principal: Principal, session: AsyncSession) -> User:
@@ -175,8 +186,133 @@ async def auth_session(
 
 @router.post("/logout")
 async def auth_logout(
+    principal: Principal = Depends(get_principal),
+) -> dict[str, object]:
+    if principal.principal_type != "user" or principal.issuer is None:
+        raise HTTPException(status_code=403, detail="A user identity is required")
+    try:
+        await revoke_subject_tokens(principal.issuer, principal.subject)
+        await revoke_upstream_sessions(principal.subject, principal.issuer)
+    except TokenRevocationUnavailable as error:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "SESSION_REVOCATION_UNAVAILABLE", "message": "Could not end sessions."},
+        ) from error
+    except IdentityDeletionError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "SESSION_REVOCATION_UNAVAILABLE", "message": "Could not end sessions."},
+        ) from error
+    return {"data": {"logged_out": True, "scope": "all_provider_sessions"}, "meta": {}}
+
+
+@router.delete("/account", status_code=202)
+async def delete_account(
+    payload: DeleteAccountRequest,
     request: Request,
     principal: Principal = Depends(get_principal),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    return {"data": {"logged_out": True}, "meta": {}}
+    if principal.principal_type != "user" or principal.issuer is None:
+        raise HTTPException(status_code=403, detail="A user identity is required")
+
+    user = await session.scalar(
+        select(User).where(
+            User.external_identity_id == principal.subject,
+            User.identity_issuer == principal.issuer,
+        )
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    owns_workspace = await session.scalar(
+        select(WorkspaceMembership.id)
+        .outerjoin(Role, Role.id == WorkspaceMembership.role_id)
+        .where(
+            WorkspaceMembership.user_id == user.id,
+            WorkspaceMembership.status != "removed",
+            or_(
+                WorkspaceMembership.role == "owner",
+                Role.key == "owner",
+            ),
+        )
+        .limit(1)
+    )
+    if owns_workspace is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "ACCOUNT_OWNS_WORKSPACE",
+                "message": "Transfer workspace ownership before deleting this account.",
+            },
+        )
+
+    settings = get_settings()
+    if (
+        not settings.oidc_issuer
+        or not settings.oidc_server_issuer
+        or not settings.keycloak_deletion_client_id
+        or not settings.keycloak_deletion_client_secret
+        or not settings.keycloak_deletion_client_secret.get_secret_value()
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "IDENTITY_DELETION_UNAVAILABLE",
+                "message": "Identity deletion is temporarily unavailable.",
+            },
+        )
+
+    now = datetime.now(UTC)
+    memberships = (
+        await session.scalars(
+            select(WorkspaceMembership).where(
+                WorkspaceMembership.user_id == user.id,
+                WorkspaceMembership.status != "removed",
+            )
+        )
+    ).all()
+    for membership in memberships:
+        session.add(
+            AuditLog(
+                workspace_id=membership.workspace_id,
+                actor_id=user.id,
+                actor_type="user",
+                action="account.deletion_requested",
+                resource_type="user_account",
+                resource_id=user.id,
+                outcome="success",
+                request_id=getattr(request.state, "correlation_id", None),
+                change_summary="Account profile anonymized and workspace access removed.",
+                metadata_={},
+                created_at=now,
+            )
+        )
+        membership.status = "removed"
+        membership.suspended_at = now
+
+    user.status = "deleted"
+    user.disabled_at = now
+    user.email = f"deleted+{user.id}@users.invalid"
+    user.email_verified = False
+    user.display_name = "Deleted account"
+    user.last_login_at = None
+    user.profile_metadata = {}
+
+    session.add(
+        IdentityDeletionJob(
+            user_id=user.id,
+            external_subject=principal.subject,
+            identity_issuer=principal.issuer,
+            status="pending",
+            attempt_count=0,
+            created_at=now,
+            available_at=now,
+        )
+    )
+
+    await session.commit()
+    return {
+        "data": {"deletion_status": "pending"},
+        "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }

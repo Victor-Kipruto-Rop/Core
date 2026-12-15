@@ -15,19 +15,27 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
 export function ErrorState({
   error,
   onRetry,
+  title = "We couldn’t load this information",
+  retryLabel = "Try again",
 }: {
   error: unknown;
   onRetry?: () => void;
+  title?: string;
+  retryLabel?: string;
 }) {
   return (
-    <div className="inline-alert error-alert" role="alert">
+    <div
+      className="inline-alert error-alert"
+      role="alert"
+      aria-live="assertive"
+    >
       <AlertCircle aria-hidden="true" size={18} />
       <div>
-        <strong>We couldn’t load this information</strong>
+        <strong>{title}</strong>
         <p>{errorMessage(error)}</p>
         {onRetry && (
           <button className="text-button" onClick={onRetry} type="button">
-            Try again
+            {retryLabel}
           </button>
         )}
       </div>

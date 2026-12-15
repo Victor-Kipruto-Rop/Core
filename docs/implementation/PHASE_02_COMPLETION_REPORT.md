@@ -1,20 +1,22 @@
 # Phase 02 Completion Report
 
-## Current reconciliation: 2026-12-08
+## Current reconciliation: 2026-12-14
 
-The MinIO registry blocker recorded below is historical. Local MinIO now runs
-from a pinned official-source build, and its authenticated object operations
-pass in the seven-test Compose integration suite. The current API health check
-is ready, and `alembic check` reports no new upgrade operations. The complete
-Phase 02 acceptance matrix, including isolated downgrade/re-upgrade, has not
-been rerun; the phase remains blocked pending that evidence. See the
+Phase 02 is locally accepted. The historical MinIO and image-registry blocker
+below is resolved: the current in-network integration suite passes 8/8, and a
+fresh disposable database passed migration upgrade, drift check, downgrade to
+base, re-upgrade, and final drift check. Current API contract tests, Compose
+health, Celery worker diagnostics, and staging-configuration guards also pass.
+The staging deployment itself has not been run; a configured deployment and
+the incomplete Phase 01 upstream acceptance remain prerequisites to claiming
+platform-wide staging readiness. See the
 [remaining work tracker](PHASE_01_TO_08_REMAINING_WORK_TRACKER.md).
 
 ## Executive summary
 
 Phase 02 implements a persistent PostgreSQL-backed FastAPI foundation with SQLAlchemy 2, Alembic migrations, workspace-scoped repositories and versioned resource APIs. Redis and Celery execute a real infrastructure diagnostic task. Audit and transactional outbox records persist in PostgreSQL. Live PostgreSQL, Redis and Qdrant operations pass.
 
-At the time of the original Phase 02 run, MinIO image retrieval was an environmental blocker. The current pinned official-source build and authenticated object test resolve that local availability issue; the complete Phase 02 acceptance matrix remains open.
+At the time of the original Phase 02 run, MinIO image retrieval was an environmental blocker. Current in-network MinIO integration and the complete local migration acceptance matrix pass.
 
 ## Repository changes
 
@@ -73,9 +75,9 @@ All resource responses include request correlation metadata. Error responses use
 - Redis: live-verified with PING and cache set/get/TTL operations.
 - Celery: real worker registered and executed a diagnostic task successfully.
 - Qdrant: live collection create/read/delete passed.
-- MinIO: configured but blocked by unavailable registry/image access.
+- MinIO: authenticated object operations and in-network integration pass.
 - Docker Compose: configuration passed and worker service was added.
-- Container builds: API, dashboard and worker images all built successfully.
+- Container builds: the API, dashboard and Keycloak images built successfully; Compose worker and scheduler services use the API image.
 
 ## Security review
 
@@ -85,6 +87,7 @@ Implemented:
 - workspace-scoped repository operations
 - cross-workspace credential rejection
 - production mutation API restriction
+- Fernet and AWS KMS credential-encryption providers with staging/production configuration guards
 - parameterized SQLAlchemy queries
 - Pydantic validation and mass-assignment protection
 - append-only audit events
@@ -95,35 +98,26 @@ Remaining for later phases:
 
 - complete authentication and OIDC
 - RBAC authorization enforcement
-- credential encryption/provider integration
 - tenant identity claims
 - audit tamper-resistance
+- production deployment key provisioning and AWS KMS permissions
 
 ## Test results
 
 | Check | Result |
 | --- | --- |
-| `uv run ruff check .` | Passed |
-| `uv run ruff format --check .` | Passed |
-| `uv run pyright` | Passed |
-| `uv run pytest` | 27 passed, 4 infrastructure skips |
-| Coverage | 76.94%, threshold 70% |
-| `pnpm lint` | Passed |
-| `pnpm typecheck` | Passed |
-| `pnpm test` | 3 passed |
-| `pnpm build` | Passed |
-| `docker compose config` | Passed |
-| Alembic upgrade | Passed |
-| Alembic check | Passed |
-| Alembic downgrade/base | Passed |
-| Alembic re-upgrade | Passed |
-| PostgreSQL live integration | Passed |
-| Redis live integration | Passed |
-| Qdrant live integration | Passed |
-| Celery task execution | Passed |
-| Cross-workspace credential test | Passed with HTTP 422 |
+| `make test-integration` | 8 passed |
+| Focused API contracts and metadata tests (`pytest` with suite-wide coverage disabled for this selection) | 31 passed |
+| `docker compose config -q` | Passed |
+| `make health` | Passed; API, dashboard, PostgreSQL, Redis, MinIO and Qdrant healthy |
+| Celery worker ping and connectivity diagnostic | Passed; PostgreSQL, Redis, MinIO and Qdrant healthy |
+| Disposable-database Alembic upgrade/drift/downgrade/re-upgrade/final drift | Passed; persistent application database unchanged at `7a11b2c3d4e5` |
+| Staging settings validation | Passed; secure config accepted and unsafe defaults rejected |
+| `packages/shared/tests/test_config.py` | 30 passed |
+| `apps/api/tests/test_credential_crypto.py` | 2 passed |
+| `make build` | Passed; production dashboard build, Compose validation, API/dashboard/Keycloak image builds |
 
-The test suite's infrastructure file skips MinIO and host-mapped infrastructure when host ports are unavailable. Live PostgreSQL, Redis and Qdrant checks were also exercised directly.
+The host-side unit suite is separate from the in-network integration results above. No skipped host-network test is counted as a passing integration check.
 
 ## Verification evidence
 
@@ -138,7 +132,7 @@ The test suite's infrastructure file skips MinIO and host-mapped infrastructure 
 
 ## Known limitations
 
-- MinIO live verification is blocked by registry access.
+- AWS S3/R2 provider verification is external and belongs to the later object-storage phase; local MinIO is verified.
 - Pipeline runs and tasks require no execution API; run APIs expose existing metadata only.
 - Authentication and role enforcement are deferred to Phase 03.
 - No outbox publisher is running because only actual diagnostic transport is required.
@@ -146,7 +140,7 @@ The test suite's infrastructure file skips MinIO and host-mapped infrastructure 
 
 ## Acceptance criteria
 
-Core database, API, migration, Redis, worker, security and documentation criteria pass. The full infrastructure acceptance is **Blocked** only by live MinIO retrieval and host container startup verification.
+Core database, API, migration, Redis, worker, MinIO integration, local security configuration, and documentation criteria pass. AWS S3/R2 provider verification is external and out of Phase 02 scope. No staging deployment is claimed because no authorized staging environment was provided, and Phase 01 remains an upstream acceptance dependency.
 
 ## Phase 03 readiness
 

@@ -188,6 +188,22 @@ export function PipelineRunDetailsPage({
           ) : undefined
         }
       />
+      {cancelRun.isError && (
+        <ErrorState
+          error={cancelRun.error}
+          title="Could not cancel this pipeline run"
+          retryLabel="Retry cancellation"
+          onRetry={() => cancelRun.mutate()}
+        />
+      )}
+      {replayRun.isError && (
+        <ErrorState
+          error={replayRun.error}
+          title="Could not replay this pipeline run"
+          retryLabel="Retry replay"
+          onRetry={() => replayRun.mutate()}
+        />
+      )}
       <div className="detail-grid">
         <div className="detail-card">
           <span>Pipeline</span>
@@ -195,7 +211,9 @@ export function PipelineRunDetailsPage({
         </div>
         <div className="detail-card">
           <span>Status</span>
-          <StatusBadge status={run.status} />
+          <div aria-atomic="true" aria-live="polite" role="status">
+            <StatusBadge status={run.status} />
+          </div>
         </div>
         <div className="detail-card">
           <span>Trigger</span>
@@ -235,7 +253,7 @@ export function PipelineRunDetailsPage({
       </Section>
       {run.error_summary && (
         <Section title="Run error">
-          <div className="inline-alert error-alert">
+          <div className="inline-alert error-alert" role="alert">
             <div>
               <strong>{run.error_code || "Execution error"}</strong>
               <p>{run.error_summary}</p>

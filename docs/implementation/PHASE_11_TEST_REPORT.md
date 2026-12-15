@@ -1,6 +1,31 @@
 # Phase 11 test report
 
-Date: 2026-12-09.
+Original report: 2026-12-09. Updated evidence below: 2026-12-13.
+
+## 2026-12-13 Phase 11 verification
+
+| Check | Result |
+| --- | --- |
+| Disposable PostgreSQL 16 `alembic upgrade head` | Passed through `7a11b2c3d4e5` after correcting an overlong foreign key identifier. |
+| Disposable PostgreSQL `alembic check` | Passed: no new upgrade operations detected. Existing generated-column and cyclic-FK warnings came from older schema. |
+| Disposable PostgreSQL `alembic downgrade 6f2a4c8d1b3e` and re-upgrade | Passed with no user data in the disposable database. The normal Compose database was not changed by this isolated check. |
+| Focused notification alert rule, escalation, connector, and delivery tests | 32 passed before the alert silence endpoint was added; its focused follow-up test is tracked in the final gate below. |
+| Focused processing, alert rule, and escalation tests | 21 passed. |
+| Processing event regression after adding assertions | 1 passed; the processing result test now checks profile-completed and quality-degraded outbox events alongside the existing completion event. |
+| `uv run ruff check .` and `uv run ruff format --check .` | Passed after Phase 11 edits; 236 files already formatted. |
+| `docker compose --profile full config -q` | Passed. |
+| Isolated evaluator against disposable PostgreSQL | First evaluation produced one firing alert, one evaluation row, and one `alert.firing` outbox event. Re-evaluation kept one alert and one firing event while increasing history to two rows. Changing the threshold and evaluating again resolved the alert and emitted one `alert.resolved` event. The disposable container was stopped afterward. |
+| `uv run pytest -q` | 548 passed, 25 skipped, 2 warnings. Command failed the repository coverage gate: 65.70% against required 70%. Infrastructure and later-phase acceptance tests account for the listed skips; this is not a Phase 11 completion pass. |
+| `pnpm --dir apps/dashboard build` | Passed. New alert, rule, and escalation routes appeared in the generated route list. |
+| Full dashboard Vitest run | An initial concurrent run had 155 passed and 3 knowledge/storage failures. The clean single-worker rerun passed all 37 files and 159 tests, including the new alert-page test. |
+| `pnpm --dir apps/dashboard lint` and `pnpm --dir apps/dashboard typecheck` | Passed after the Phase 11 frontend changes. An earlier typecheck overlapped generation/removal of `.next-e2e` types and failed with missing generated files; the clean rerun passed. |
+| `uv run pyright` | Passed with 0 errors and 0 warnings. |
+
+## Persistent deployment update (2026-12-13)
+
+Before reconciling the pending Phase 11 migration, the persistent Compose database was backed up to `/tmp/core-phase14-before-phase11-20261213.dump` (1,104,722 bytes; SHA-256 `5a850030cd0ff7761885be1c686419a0fe9df62ca98d158114a18a8c6bf29ff0`) and the archive was validated with `pg_restore --list`. The database advanced from `6f2a4c8d1b3e` to `7a11b2c3d4e5`. The current API image was rebuilt from the worktree and deployed without removing persistent volumes; health returned `alive` and OpenAPI exposed the current application routes. Alembic now excludes Dagster-owned storage tables from Core schema comparison and reports no new upgrade operations. This deployment does not close the Phase 11 provider, tenant-isolation, event-coverage, retention, or browser acceptance gates.
+
+The earlier report recorded the Compose database at `d9e8f7a6b5c4`; that state has since been superseded. External SMTP, Slack, and webhook test resources remain unavailable for live provider verification.
 
 ## Code and unit-test verification
 

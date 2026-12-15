@@ -5,7 +5,8 @@ flowchart TD
   Request --> Authenticate[Validate bearer/API key]
   Authenticate --> Principal[Resolve principal]
   Principal --> Workspace[Resolve workspace]
-  Workspace --> Membership[Resolve active membership]
+  Workspace --> Context[Resolve active or lifecycle context]
+  Context --> Membership[Resolve active membership]
   Membership --> Role[Resolve role]
   Role --> Permissions[Resolve permissions]
   Permissions --> Policy{Permission allowed?}

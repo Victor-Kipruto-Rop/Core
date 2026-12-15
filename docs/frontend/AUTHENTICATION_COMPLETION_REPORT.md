@@ -3,6 +3,20 @@
 Status: **Locally implemented and verified; authorized external-provider and
 production email checks remain blocked on external access/configuration**
 
+## Current dashboard authentication layout
+
+The unauthenticated home entry, `/auth/verify`, and `/auth/error` all use the
+same single-column `AuthExperience`, centered horizontally and vertically.
+The header spans the page with the logo at the left and theme toggle at the
+right; the form is capped at 400px. Keycloak-hosted login, registration,
+recovery and MFA pages also use one centered column and a full-width header
+through their shared provider-owned theme. They remain outside
+`apps/dashboard`.
+
+Chromium and Firefox browser checks passed on all three dashboard routes at
+320, 390, 768, 1024, 1440, and 1920px. They verified one computed grid column,
+centered form, full-width header positioning, and no horizontal overflow.
+
 ## Implemented
 
 - Shared Next.js authentication entry layout.
@@ -15,7 +29,7 @@ production email checks remain blocked on external access/configuration**
 - Registration, reset, update-password, verification, OTP, recovery-code and MFA-enrollment Keycloak states.
 - Expired and error fallback templates.
 - Theme synchronization and persistence.
-- Reduced-motion and visibility-aware SVG motion.
+- Reduced-motion-aware form and error feedback.
 - Privacy and Terms destinations.
 - Transparent access-token refresh at the backend proxy.
 - An invitation acceptance page wired to token-preview and acceptance API
@@ -31,8 +45,8 @@ production email checks remain blocked on external access/configuration**
 - Added Google/GitHub Keycloak identity-provider provisioning using OAuth
   credentials supplied through local environment variables. Login and
   registration templates show provider buttons only when enabled.
-- Kept the architecture visualization in the mobile stacked layout, made its
-  controls touch-sized, and moved authentication notices into document flow.
+- Dashboard and Keycloak authentication pages use one centered column at every
+  viewport; Keycloak credential pages remain provider-owned.
 - Core realm display name and SMTP sender name in the checked-in realm export.
 - Core-branded Keycloak email wrapper using inherited localized HTML and
   plain-text templates; the checked-in realm export selects `emailTheme=core`.

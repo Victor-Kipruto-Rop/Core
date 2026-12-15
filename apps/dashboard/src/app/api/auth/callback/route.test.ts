@@ -155,10 +155,14 @@ describe("OIDC callback", () => {
             cookie.value === "test-refresh-token",
         ),
     ).toBe(false);
-    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith({
-      accessToken: "test-access-token",
-      refreshToken: "test-refresh-token",
-    });
+    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith(
+      {
+        accessToken: "test-access-token",
+        refreshToken: "test-refresh-token",
+        subject: "test-user",
+      },
+      null,
+    );
     expect(
       fetchMock.mock.calls.some(
         ([url, init]) =>

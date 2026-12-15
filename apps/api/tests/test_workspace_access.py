@@ -11,6 +11,7 @@ from platform_api.core.auth import Principal
 from platform_api.core.workspace_context import (
     WorkspaceContext,
     get_workspace_context,
+    get_workspace_lifecycle_context,
     require_workspace_permission,
 )
 from platform_api.core.workspace_context import (
@@ -188,4 +189,7 @@ def test_workspace_routes_all_require_the_workspace_context_boundary() -> None:
 
     assert scoped_routes
     for route in scoped_routes:
-        assert workspace_context_dependency in dependency_calls(route.dependant), route.path
+        calls = dependency_calls(route.dependant)
+        assert workspace_context_dependency in calls or get_workspace_lifecycle_context in calls, (
+            route.path
+        )

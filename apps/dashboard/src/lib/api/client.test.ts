@@ -23,6 +23,29 @@ function directResponse(data: unknown): Response {
   });
 }
 
+describe("response shape recovery", () => {
+  it("rejects a malformed notification page before it reaches the workspace shell", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response([])));
+    vi.stubGlobal("crypto", { randomUUID: () => "correlation-id" });
+
+    await expect(api.notifications("workspace-1")).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+      requestId: "request-1",
+    });
+  });
+
+  it("rejects malformed readiness dependencies before rendering the overview", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(directResponse({ status: "ready" })),
+    );
+
+    await expect(api.readiness()).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+  });
+});
+
 describe("connector operation API client", () => {
   it("loads a workspace-scoped data source by its id for setup resumption", async () => {
     const fetchMock = vi

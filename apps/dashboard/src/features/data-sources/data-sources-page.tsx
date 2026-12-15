@@ -496,7 +496,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           queryKey: queryKeys.access(workspace.id),
         }),
       ]);
-      router.replace(`/w/${encodeURIComponent(workspaceSlug)}/onboarding`);
+      router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
     } catch (error) {
       setOnboardingError(
         `Connection test passed, but setup could not be updated: ${errorMessage(error)}`,

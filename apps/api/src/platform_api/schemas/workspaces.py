@@ -2,23 +2,59 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, model_validator
 
 from .common import ORMModel
+
+
+class OrganizationProfile(BaseModel):
+    organization_name: str = Field(min_length=2, max_length=200)
+    legal_name: str | None = Field(default=None, max_length=200)
+    website: AnyHttpUrl | None = None
+    industry: str | None = Field(default=None, max_length=100)
+    size: Literal["1-10", "11-50", "51-200", "201-1000", "1000+"] | None = None
 
 
 class WorkspaceCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     slug: str = Field(min_length=2, max_length=100, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
     description: str | None = Field(default=None, max_length=1000)
+    workspace_type: Literal["individual", "organization"] = "individual"
+    organization_profile: OrganizationProfile | None = None
     settings: dict[str, object] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_organization_profile(self) -> "WorkspaceCreate":
+        if (self.workspace_type == "organization") != (self.organization_profile is not None):
+            raise ValueError("Organization workspaces require an organization profile.")
+        return self
 
 
 class WorkspaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=2, max_length=100)
     description: str | None = Field(default=None, max_length=1000)
-    status: str | None = Field(default=None, pattern=r"^(active|suspended|archived)$")
+    organization_profile: OrganizationProfile | None = None
     settings: dict[str, object] | None = None
+
+
+class WorkspaceStatusUpdate(BaseModel):
+    status: Literal["active", "suspended"]
+
+
+class WorkspaceDeleteRequest(BaseModel):
+    confirmation: str = Field(min_length=2, max_length=100)
+
+
+class WorkspaceOwnershipTransferRequest(BaseModel):
+    membership_id: UUID
+
+
+class WorkspaceLimitsUpdate(BaseModel):
+    max_members: int | None = Field(default=None, ge=1, le=10_000)
+    monthly_embedding_token_limit: int = Field(ge=1, le=1_000_000_000_000)
+    monthly_embedding_budget_micros: int = Field(ge=0, le=1_000_000_000_000)
 
 
 class WorkspaceResponse(ORMModel):
@@ -27,9 +63,24 @@ class WorkspaceResponse(ORMModel):
     slug: str
     description: str | None
     status: str
+    workspace_type: Literal["individual", "organization"] = "individual"
+    organization_profile: OrganizationProfile | None = None
     settings: dict[str, object]
     created_at: datetime
     updated_at: datetime
+
+
+class WorkspaceUsageResponse(BaseModel):
+    active_members: int
+    pending_invitations: int
+    data_sources: int
+    pipelines: int
+    datasets: int
+    embedding_tokens_this_month: int
+    embedding_cost_micros_this_month: int
+    max_members: int | None
+    monthly_embedding_token_limit: int
+    monthly_embedding_budget_micros: int
 
 
 class WorkspaceOnboardingPreferences(BaseModel):
@@ -82,7 +133,15 @@ class WorkspaceOnboardingStateResponse(BaseModel):
 
 
 class WorkspaceReadinessBlocker(BaseModel):
-    step: Literal["profile", "membership", "preferences", "team", "source"]
+    step: Literal[
+        "profile",
+        "membership",
+        "preferences",
+        "team",
+        "project",
+        "infrastructure",
+        "source",
+    ]
     message: str
 
 

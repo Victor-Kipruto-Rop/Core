@@ -16,15 +16,29 @@
   "adminEventsDetailsEnabled": false,
   "eventsExpiration": 604800,
   "enabledEventTypes": [
+    "LOGIN",
+    "LOGIN_ERROR",
+    "LOGOUT",
+    "REGISTER",
+    "REGISTER_ERROR",
+    "VERIFY_EMAIL",
+    "VERIFY_EMAIL_ERROR",
+    "SEND_VERIFY_EMAIL",
+    "SEND_VERIFY_EMAIL_ERROR",
     "SEND_RESET_PASSWORD",
     "SEND_RESET_PASSWORD_ERROR",
     "RESET_PASSWORD",
     "RESET_PASSWORD_ERROR",
     "UPDATE_PASSWORD",
     "UPDATE_PASSWORD_ERROR",
-    "UPDATE_TOTP"
+    "UPDATE_TOTP",
+    "REMOVE_TOTP",
+    "UPDATE_CREDENTIAL"
   ],
-  "eventsListeners": ["core-password-reset-sessions"],
+  "eventsListeners": [
+    "core-password-reset-sessions",
+    "core-auth-security-notifications"
+  ],
   "rememberMe": true,
   "ssoSessionIdleTimeoutRememberMe": 2592000,
   "ssoSessionMaxLifespanRememberMe": 2592000,
@@ -51,6 +65,8 @@
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 28800,
   "offlineSessionIdleTimeout": 2592000,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
   "clients": [
     {
       "clientId": "data-platform-dashboard",
@@ -58,7 +74,7 @@
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": true,
+      "directAccessGrantsEnabled": false,
       "baseUrl": "http://localhost:3000",
       "serviceAccountsEnabled": false,
       "protocolMappers": [

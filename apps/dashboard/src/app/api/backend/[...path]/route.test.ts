@@ -15,7 +15,7 @@ const refreshMock = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({ cookies: mockCookies }));
 vi.mock("@/lib/auth/session-store", () => sessionStoreMocks);
 vi.mock("@/lib/auth/token-refresh", () => ({
-  refreshOidcSession: refreshMock,
+  refreshStoredOidcSession: refreshMock,
 }));
 
 import { GET, POST, PUT } from "./route";
@@ -293,13 +293,10 @@ describe("backend invitation proxy", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(sessionStoreMocks.updateAuthSession).toHaveBeenCalledWith(
-      sessionId,
-      {
-        accessToken: "new-access",
-        refreshToken: "new-refresh",
-      },
-    );
+    expect(refreshMock).toHaveBeenCalledWith(sessionId, {
+      accessToken: "expired-access",
+      refreshToken: "old-refresh",
+    });
     expect(authorizations).toEqual([
       "Bearer expired-access",
       "Bearer new-access",

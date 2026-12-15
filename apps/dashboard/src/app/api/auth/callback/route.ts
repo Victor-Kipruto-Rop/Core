@@ -21,6 +21,7 @@ import {
   AUTH_NOTIFICATION_FLASH_TTL_SECONDS,
   createAuthNotificationFlash,
 } from "@/lib/notifications/auth-flash";
+import { getServerEnvironment } from "@/lib/auth/server-environment";
 
 const clientId = "data-platform-dashboard";
 
@@ -125,8 +126,7 @@ function isProvisioningResponse(
 async function provisionIdentity(
   accessToken: string,
 ): Promise<AuthFailureReason | null> {
-  const appEnvironment =
-    process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
+  const appEnvironment = getServerEnvironment();
   const configuredApiUrl =
     process.env.API_BASE_URL?.trim() ||
     (appEnvironment === "development"
@@ -337,6 +337,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  let verifiedSubject = "";
   try {
     const jwks = createRemoteJWKSet(
       new URL(`${serverIssuer}/protocol/openid-connect/certs`),
@@ -356,6 +357,7 @@ export async function GET(request: NextRequest) {
         transaction,
       );
     }
+    verifiedSubject = payload.sub ?? "";
     if (payload.email_verified === false) {
       return authFailure(
         request,
@@ -377,6 +379,15 @@ export async function GET(request: NextRequest) {
       "id_token_verification",
     );
   }
+  if (!verifiedSubject) {
+    return authFailure(
+      request,
+      "invalid_transaction",
+      legacyTransactionCookie,
+      appOrigin,
+      transaction,
+    );
+  }
 
   const provisioningFailure = await provisionIdentity(tokenBody.access_token);
   if (provisioningFailure) {
@@ -391,10 +402,14 @@ export async function GET(request: NextRequest) {
 
   let sessionId: string;
   try {
-    sessionId = await createAuthSession({
-      accessToken: tokenBody.access_token,
-      refreshToken: tokenBody.refresh_token,
-    });
+    sessionId = await createAuthSession(
+      {
+        accessToken: tokenBody.access_token,
+        refreshToken: tokenBody.refresh_token,
+        subject: verifiedSubject,
+      },
+      request.headers.get("user-agent"),
+    );
   } catch {
     return authFailure(
       request,

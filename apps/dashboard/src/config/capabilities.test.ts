@@ -16,6 +16,7 @@ describe("dashboard navigation capabilities", () => {
     expect(allowed).toContain("data-catalog");
     expect(allowed).toContain("data-catalog/glossary");
     expect(allowed).toContain("processing");
+    expect(allowed).toContain("rag");
     expect(allowed).not.toContain("pipelines");
     expect(allowed).not.toContain("audit-logs");
     expect(allowed).not.toContain("storage");
@@ -27,9 +28,9 @@ describe("dashboard navigation capabilities", () => {
       visibleNavigation(new Set(["workspace.read"]), false),
     );
 
-    expect(sidebar).toContain("ai-playground");
+    expect(sidebar).toContain("onboarding");
     expect(commands).not.toContain("storage");
-    expect(commands).not.toContain("ai-playground");
+    expect(commands).not.toContain("rag");
     expect(commands).not.toContain("data-catalog");
   });
 

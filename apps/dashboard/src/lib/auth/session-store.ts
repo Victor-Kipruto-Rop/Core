@@ -1,15 +1,33 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createClient, type RedisClientType } from "redis";
 import type { OidcTransaction } from "./oidc";
+import { getServerEnvironment } from "./server-environment";
 
 const SESSION_TTL_SECONDS = 1800;
 const TRANSACTION_TTL_SECONDS = 600;
 const SESSION_KEY_PREFIX = "core:auth:session:";
 const TRANSACTION_KEY_PREFIX = "core:auth:oidc:transaction:";
+const REFRESH_LOCK_SECONDS = 15;
+const REVOCATION_KEY_PREFIX = "core:auth:user-revocation:";
+const SESSION_INDEX_KEY_PREFIX = "core:auth:user-sessions:";
 
 export type AuthSession = {
   accessToken: string;
   refreshToken: string;
+  subject?: string;
+  generation?: string;
+  recordId?: string;
+  createdAt?: string;
+  lastSeenAt?: string;
+  userAgent?: string;
+};
+
+export type AuthSessionSummary = {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string;
+  userAgent: string | null;
+  current: boolean;
 };
 
 let client: RedisClientType | undefined;
@@ -19,10 +37,7 @@ function redisClient(): RedisClientType {
   if (client) return client;
 
   const configuredUrl = process.env.REDIS_URL?.trim();
-  const appEnvironment =
-    process.env.APP_ENV ??
-    process.env.NEXT_PUBLIC_APP_ENV ??
-    process.env.NODE_ENV;
+  const appEnvironment = getServerEnvironment();
   const redisUrl =
     configuredUrl ||
     (appEnvironment === "production" ? "" : "redis://localhost:6379");
@@ -74,6 +89,14 @@ function sessionKey(sessionId: string): string | null {
   return `${SESSION_KEY_PREFIX}${digest}`;
 }
 
+function revocationKey(subject: string): string {
+  return `${REVOCATION_KEY_PREFIX}${createHash("sha256").update(subject).digest("hex")}`;
+}
+
+function sessionIndexKey(subject: string): string {
+  return `${SESSION_INDEX_KEY_PREFIX}${createHash("sha256").update(subject).digest("hex")}`;
+}
+
 function isOidcTransaction(value: unknown): value is OidcTransaction {
   return (
     typeof value === "object" &&
@@ -98,7 +121,17 @@ function isAuthSession(value: unknown): value is AuthSession {
     value.accessToken.length > 0 &&
     "refreshToken" in value &&
     typeof value.refreshToken === "string" &&
-    value.refreshToken.length > 0
+    value.refreshToken.length > 0 &&
+    (!("subject" in value) ||
+      (typeof value.subject === "string" && value.subject.length > 0)) &&
+    (!("generation" in value) || typeof value.generation === "string") &&
+    (!("recordId" in value) ||
+      (typeof value.recordId === "string" &&
+        /^[A-Za-z0-9_-]{24}$/.test(value.recordId))) &&
+    (!("createdAt" in value) || typeof value.createdAt === "string") &&
+    (!("lastSeenAt" in value) || typeof value.lastSeenAt === "string") &&
+    (!("userAgent" in value) ||
+      (typeof value.userAgent === "string" && value.userAgent.length <= 256))
   );
 }
 
@@ -140,18 +173,42 @@ export async function consumeOidcTransaction(
   return parsed;
 }
 
-export async function createAuthSession(session: AuthSession): Promise<string> {
+export async function createAuthSession(
+  session: AuthSession,
+  userAgent?: string | null,
+): Promise<string> {
   if (!isAuthSession(session)) {
     throw new Error("Authentication session data is invalid.");
   }
   const sessionId = randomBytes(32).toString("base64url");
+  const recordId = randomBytes(18).toString("base64url");
   const key = sessionKey(sessionId);
   if (!key) throw new Error("Generated authentication session ID is invalid.");
 
   const redis = await connectedClient();
-  await redis.set(key, JSON.stringify(session), {
+  const generation = session.subject
+    ? await redis.get(revocationKey(session.subject))
+    : null;
+  const now = new Date().toISOString();
+  const normalizedUserAgent = userAgent
+    ? userAgent.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 256)
+    : "";
+  const stored: AuthSession = {
+    ...session,
+    recordId,
+    createdAt: now,
+    lastSeenAt: now,
+    ...(normalizedUserAgent ? { userAgent: normalizedUserAgent } : {}),
+    ...(generation ? { generation } : {}),
+  };
+  await redis.set(key, JSON.stringify(stored), {
     EX: SESSION_TTL_SECONDS,
   });
+  if (session.subject) {
+    const indexKey = sessionIndexKey(session.subject);
+    await redis.hSet(indexKey, recordId, key);
+    await redis.expire(indexKey, SESSION_TTL_SECONDS);
+  }
   return sessionId;
 }
 
@@ -173,6 +230,13 @@ export async function readAuthSession(
   if (!isAuthSession(parsed)) {
     throw new Error("Stored authentication session is invalid.");
   }
+  if (parsed.subject) {
+    const current = await redis.get(revocationKey(parsed.subject));
+    if (current && current !== parsed.generation) {
+      await redis.del(key);
+      return null;
+    }
+  }
   return parsed;
 }
 
@@ -183,11 +247,129 @@ export async function updateAuthSession(
   const key = sessionKey(sessionId);
   if (!key || !isAuthSession(session)) return false;
   const redis = await connectedClient();
-  const result = await redis.set(key, JSON.stringify(session), {
+  const previous = await redis.get(key);
+  if (previous === null) return false;
+  let storedPrevious: unknown;
+  try {
+    storedPrevious = JSON.parse(previous);
+  } catch {
+    throw new Error("Stored authentication session is invalid.");
+  }
+  if (!isAuthSession(storedPrevious)) {
+    throw new Error("Stored authentication session is invalid.");
+  }
+  const stored: AuthSession = {
+    ...session,
+    ...(storedPrevious.recordId ? { recordId: storedPrevious.recordId } : {}),
+    ...(storedPrevious.createdAt
+      ? { createdAt: storedPrevious.createdAt }
+      : {}),
+    lastSeenAt: new Date().toISOString(),
+    ...(storedPrevious.userAgent
+      ? { userAgent: storedPrevious.userAgent }
+      : {}),
+    ...(storedPrevious.generation
+      ? { generation: storedPrevious.generation }
+      : {}),
+  };
+  const result = await redis.set(key, JSON.stringify(stored), {
     EX: SESSION_TTL_SECONDS,
     XX: true,
   });
+  if (result === "OK" && stored.subject && stored.recordId) {
+    const indexKey = sessionIndexKey(stored.subject);
+    await redis.hSet(indexKey, stored.recordId, key);
+    await redis.expire(indexKey, SESSION_TTL_SECONDS);
+  }
   return result === "OK";
+}
+
+export async function listAuthSessions(
+  subject: string,
+  currentSessionId: string,
+): Promise<AuthSessionSummary[]> {
+  if (!subject) throw new Error("An identity subject is required.");
+  const currentKey = sessionKey(currentSessionId);
+  if (!currentKey) return [];
+  const redis = await connectedClient();
+  const indexKey = sessionIndexKey(subject);
+  const indexedSessions = await redis.hGetAll(indexKey);
+  const sessions: AuthSessionSummary[] = [];
+
+  for (const [recordId, key] of Object.entries(indexedSessions)) {
+    if (
+      !/^[A-Za-z0-9_-]{24}$/.test(recordId) ||
+      !/^core:auth:session:[a-f0-9]{64}$/.test(key)
+    ) {
+      await redis.hDel(indexKey, recordId);
+      continue;
+    }
+    const value = await redis.get(key);
+    if (value === null) {
+      await redis.hDel(indexKey, recordId);
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      throw new Error("Stored authentication session is invalid.");
+    }
+    if (
+      !isAuthSession(parsed) ||
+      parsed.subject !== subject ||
+      parsed.recordId !== recordId
+    ) {
+      await redis.hDel(indexKey, recordId);
+      continue;
+    }
+    const currentGeneration = await redis.get(revocationKey(subject));
+    if (currentGeneration && currentGeneration !== parsed.generation) {
+      await redis.del(key);
+      await redis.hDel(indexKey, recordId);
+      continue;
+    }
+    sessions.push({
+      id: recordId,
+      createdAt: parsed.createdAt ?? "",
+      lastSeenAt: parsed.lastSeenAt ?? parsed.createdAt ?? "",
+      userAgent: parsed.userAgent ?? null,
+      current: key === currentKey,
+    });
+  }
+  return sessions.sort((left, right) =>
+    right.lastSeenAt.localeCompare(left.lastSeenAt),
+  );
+}
+
+export async function revokeAuthSession(
+  subject: string,
+  recordId: string,
+): Promise<boolean> {
+  if (!subject || !/^[A-Za-z0-9_-]{24}$/.test(recordId)) return false;
+  const redis = await connectedClient();
+  const indexKey = sessionIndexKey(subject);
+  const key = await redis.hGet(indexKey, recordId);
+  if (!key || !/^core:auth:session:[a-f0-9]{64}$/.test(key)) return false;
+  const value = await redis.get(key);
+  await redis.hDel(indexKey, recordId);
+  if (value === null) return false;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("Stored authentication session is invalid.");
+  }
+  if (
+    !isAuthSession(parsed) ||
+    parsed.subject !== subject ||
+    parsed.recordId !== recordId
+  ) {
+    return false;
+  }
+  await redis.del(key);
+  return true;
 }
 
 export async function deleteAuthSession(sessionId: string): Promise<void> {
@@ -195,4 +377,43 @@ export async function deleteAuthSession(sessionId: string): Promise<void> {
   if (!key) return;
   const redis = await connectedClient();
   await redis.del(key);
+}
+
+export async function revokeAllAuthSessions(subject: string): Promise<void> {
+  if (!subject) throw new Error("An identity subject is required.");
+  const redis = await connectedClient();
+  await redis.set(
+    revocationKey(subject),
+    randomBytes(24).toString("base64url"),
+    {
+      EX: SESSION_TTL_SECONDS,
+    },
+  );
+}
+
+export async function acquireAuthRefreshLock(
+  sessionId: string,
+): Promise<string | null> {
+  const key = sessionKey(sessionId);
+  if (!key) return null;
+  const owner = randomBytes(24).toString("base64url");
+  const redis = await connectedClient();
+  const result = await redis.set(`${key}:refresh`, owner, {
+    EX: REFRESH_LOCK_SECONDS,
+    NX: true,
+  });
+  return result === "OK" ? owner : null;
+}
+
+export async function releaseAuthRefreshLock(
+  sessionId: string,
+  owner: string,
+): Promise<void> {
+  const key = sessionKey(sessionId);
+  if (!key) return;
+  const redis = await connectedClient();
+  await redis.eval(
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+    { keys: [`${key}:refresh`], arguments: [owner] },
+  );
 }

@@ -55,6 +55,33 @@ class MonitoringBackends:
             raise MonitoringBackendUnavailable("Prometheus")
         return result_objects
 
+    async def prometheus_query_range(
+        self,
+        query: str,
+        start_unix_seconds: int,
+        end_unix_seconds: int,
+        step_seconds: int,
+    ) -> list[dict[str, object]]:
+        payload = await self._get(
+            "Prometheus",
+            self.settings.prometheus_url,
+            "/api/v1/query_range",
+            {
+                "query": query,
+                "start": str(start_unix_seconds),
+                "end": str(end_unix_seconds),
+                "step": str(step_seconds),
+            },
+        )
+        data = payload.get("data")
+        if payload.get("status") != "success" or not is_json_object(data):
+            raise MonitoringBackendUnavailable("Prometheus")
+        results = data.get("result")
+        result_objects = _json_objects(results)
+        if result_objects is None:
+            raise MonitoringBackendUnavailable("Prometheus")
+        return result_objects
+
     async def loki_query(
         self,
         query: str,

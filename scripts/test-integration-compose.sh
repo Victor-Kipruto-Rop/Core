@@ -11,6 +11,7 @@ fi
 
 docker compose --profile full run --rm --no-deps \
   --volume "$repo_root:/workspace" \
+  --volume /dev/null:/workspace/.env:ro \
   --env APP_ENV=testing \
   --env REQUIRE_INFRASTRUCTURE=1 \
   --env PYTHONDONTWRITEBYTECODE=1 \

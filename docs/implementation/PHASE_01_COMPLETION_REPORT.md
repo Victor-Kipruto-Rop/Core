@@ -1,18 +1,26 @@
 # Phase 01 Completion Report
 
-## Current reconciliation: 2026-12-08
+**Status: IN_PROGRESS — NOT ACCEPTED.**
 
-The blocked matrix below is a historical environment snapshot. A later local
-run reports a ready API with healthy PostgreSQL, Redis, MinIO and Qdrant, a
-reachable dashboard, seven passing in-network integration tests, a passing API
-image build, and passing repository-wide Ruff, Ruff format and Pyright checks.
-The broader Phase 01 acceptance matrix, persistent-volume restore, remote CI,
-and Git-history checks have not been completed. Phase 01 remains blocked. See
-the [remaining work tracker](PHASE_01_TO_08_REMAINING_WORK_TRACKER.md).
+## Current reconciliation — 2026-12-14
 
-## Executive summary
+Phase 01 remains **IN_PROGRESS — NOT ACCEPTED**. Local validation is substantially stronger than the historical snapshot below: the full Compose profile shut down gracefully and restarted in 201.5 seconds; PostgreSQL row counts and a Redis sentinel persisted; Redis, MinIO, and Qdrant sentinels also survived individual restarts. Fresh API/dashboard images built in 794.67 seconds and were deployed. On 2026-12-14, the patched API, worker, and scheduler images were rebuilt and redeployed; the live API is healthy and readiness, version, and OpenAPI checks passed. Browser-to-API connectivity on the configured `localhost` origin, desktop/mobile public-page layout, and 8/8 Compose integration tests passed. The final local Python suite passed 607 tests with 25 explicit host-infrastructure skips and 70.16% coverage; the full frontend suite passed 162/162. All 78 Mermaid diagrams rendered, and their Markdown previews match. See the current test report.
 
-Phase 01 has a working local code foundation, but its completion status is **Blocked**. The uv and pnpm workspaces, FastAPI and Next.js applications, shared packages, Compose definitions, CI workflows, ADRs, flowcharts and runbooks are present. This 2026-12-08 session could not access Docker, open local sockets, execute live integration operations or inspect Git history. Concurrent user work added Phase 02 code during verification; those files were preserved. Whole-repository Ruff, Pyright and Pytest checks passed at the final snapshot. Previous live-service claims in this report are historical and have not been reverified in this session.
+The current acceptance blockers are:
+
+- Remote CI, Security, and Docker Build dispatches on `e22907a` failed before runner assignment or steps. The 2026-12-14 GitHub run annotations identify an account billing lock as the reason. No PR runs exist and GitHub reports `main` is not protected.
+- The initial `pip-audit 2.10.1` scan reported 51 rows (46 unique package/advisory pairs), including four high findings. Dependencies were updated to patched compatible releases; the post-update audit reports no known Python vulnerabilities. Trivy again timed out downloading its 148.14 MiB vulnerability database, so container images have no vulnerability result. Gitleaks scanned 357,084,786 bytes of the current tree and reported 20 redacted candidates, including six in ignored `.env` entries; source/test matches were reviewed and no committed credential was confirmed. No secret values were copied into evidence.
+- A disposable local account now passes real OIDC session issuance, workspace creation, owner onboarding, and authenticated overview navigation in Chromium. The desktop/mobile authenticated views pass Axe checks and have no horizontal overflow. Authenticated failure/retry workflows, valid degraded-state screenshots, full screen-reader acceptance, and complete performance thresholds remain unverified. A four-sample resource check found the shared host busy (39–52% CPU idle), so it is not a controlled idle baseline. Mermaid parsing, rendering, and source/preview consistency have passed.
+
+The [Phase 01 checklist](PHASE_01_CHECKLIST.md) records 35/43 mandatory items verified (81.4%) on the current worktree. All 78 repository Mermaid sources parsed and rendered, and their Markdown preview blocks match the sources. See the [test report](PHASE_01_TEST_REPORT.md) for exact evidence. Sections below dated 2026-12-08 are retained as a historical snapshot and are superseded by this reconciliation.
+
+## Historical reconciliation: 2026-12-08
+
+This section records a prior environment snapshot and is superseded by the current reconciliation above. See the [remaining work tracker](PHASE_01_TO_08_REMAINING_WORK_TRACKER.md) for cross-phase follow-up.
+
+## Historical executive summary — 2026-12-08
+
+The following implementation and verification details are retained as a historical 2026-12-08 snapshot only. Their sandbox limitations and test results do not describe the current environment; use the current reconciliation and test report for acceptance status.
 
 ## Repository changes
 

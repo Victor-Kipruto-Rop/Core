@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/feedback";
 import { Page, PageHeader } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { FoundationReadiness } from "./foundation-readiness";
 
 const LiveOverviewCharts = dynamic(
   () =>
@@ -83,12 +84,14 @@ export function OverviewPage({ workspaceSlug }: { workspaceSlug: string }) {
   if (summaryQuery.isPending)
     return (
       <div className="page-content">
+        <FoundationReadiness />
         <LoadingState label="Loading workspace overview" />
       </div>
     );
   if (summaryQuery.isError)
     return (
       <Page>
+        <FoundationReadiness />
         <ErrorState
           error={summaryQuery.error}
           onRetry={() => void summaryQuery.refetch()}
@@ -153,6 +156,7 @@ export function OverviewPage({ workspaceSlug }: { workspaceSlug: string }) {
           </>
         }
       />
+      <FoundationReadiness />
       <div className="metric-grid">
         <Metric
           label="Data sources"

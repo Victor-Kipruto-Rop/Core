@@ -28,6 +28,8 @@ class Workspace(Base, UUIDMixin, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(String(1000))
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    workspace_type: Mapped[str] = mapped_column(String(32), default="individual", nullable=False)
+    organization_profile: Mapped[dict[str, object] | None] = mapped_column(JSON)
     settings: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

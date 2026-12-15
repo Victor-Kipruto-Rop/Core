@@ -66,13 +66,18 @@ describe("workspace entry page", () => {
     cleanup();
   });
 
-  it("loads the current identity and opens a single authorized workspace", async () => {
+  it("opens a completed single workspace", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input).includes("/auth/me")) {
         return jsonResponse({ data: user });
       }
       if (String(input).includes("/invitations/pending")) {
         return jsonResponse({ data: [] });
+      }
+      if (String(input).includes("/workspaces/workspace-1/context")) {
+        return jsonResponse({
+          data: { onboarding_completed: true, role: "owner", permissions: [] },
+        });
       }
       return jsonResponse({ data: [workspace] });
     });
@@ -87,6 +92,29 @@ describe("workspace entry page", () => {
     );
   });
 
+  it("directs a single workspace with incomplete onboarding to the standalone flow", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("/auth/me")) {
+        return jsonResponse({ data: user });
+      }
+      if (String(input).includes("/invitations/pending")) {
+        return jsonResponse({ data: [] });
+      }
+      if (String(input).includes("/workspaces/workspace-1/context")) {
+        return jsonResponse({
+          data: { onboarding_completed: false, role: "owner", permissions: [] },
+        });
+      }
+      return jsonResponse({ data: [workspace] });
+    });
+
+    renderHome();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/onboarding/analytics"),
+    );
+  });
+
   it("routes an unverified identity to email verification", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse({ data: { ...user, email_verified: false } }),
@@ -96,6 +124,24 @@ describe("workspace entry page", () => {
 
     await waitFor(() =>
       expect(mockRouter.replace).toHaveBeenCalledWith("/auth/verify"),
+    );
+  });
+
+  it("sends a verified user without a workspace to onboarding", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("/auth/me")) {
+        return jsonResponse({ data: user });
+      }
+      if (String(input).includes("/invitations/pending")) {
+        return jsonResponse({ data: [] });
+      }
+      return jsonResponse({ data: [] });
+    });
+
+    renderHome();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/onboarding"),
     );
   });
 
@@ -126,16 +172,24 @@ describe("workspace entry page", () => {
   });
 
   it("centers the session verification error without a lock icon", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      jsonResponse(
-        {
-          error: {
-            code: "SERVICE_UNAVAILABLE",
-            message: "Unable to connect. Check your connection and try again.",
-          },
-        },
-        503,
-      ),
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).includes("/health/ready")
+        ? jsonResponse({
+            status: "degraded",
+            dependencies: [
+              { name: "qdrant", status: "unhealthy", detail: "Unavailable" },
+            ],
+          })
+        : jsonResponse(
+            {
+              error: {
+                code: "SERVICE_UNAVAILABLE",
+                message:
+                  "Unable to connect. Check your connection and try again.",
+              },
+            },
+            503,
+          ),
     );
 
     const { container } = renderHome();
@@ -147,6 +201,9 @@ describe("workspace entry page", () => {
     ).toBeInTheDocument();
     expect(container.querySelector(".entry-session-error")).toBeInTheDocument();
     expect(container.querySelector(".entry-icon")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Platform dependencies are degraded."),
+    ).toBeVisible();
     expect(
       screen.getByRole("link", {
         name: "Explore the interactive demonstration",
@@ -173,7 +230,7 @@ describe("workspace entry page", () => {
 
     renderHome();
     fireEvent.click(await screen.findByRole("button", { name: /research/i }));
-    expect(mockRouter.push).toHaveBeenCalledWith("/w/research/overview");
+    expect(mockRouter.push).toHaveBeenCalledWith("/onboarding/research");
   });
 
   it("reviews and accepts a pending invitation before resolving memberships", async () => {
@@ -200,6 +257,11 @@ describe("workspace entry page", () => {
             status: "accepted",
             already_accepted: false,
           },
+        });
+      }
+      if (url.includes("/workspaces/workspace-1/context")) {
+        return jsonResponse({
+          data: { onboarding_completed: true, role: "owner", permissions: [] },
         });
       }
       return jsonResponse({ data: accepted ? [workspace] : [] });

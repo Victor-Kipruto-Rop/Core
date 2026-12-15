@@ -165,26 +165,6 @@
       </footer>
     </section>
 
-    <aside class="core-auth-visual" aria-label="${brand.name} architecture">
-      <div class="core-network-toolbar">
-        <span class="core-security-badge">
-          <span aria-hidden="true"></span>
-          OIDC + PKCE Secured
-        </span>
-        <button aria-pressed="false" class="core-motion-toggle" data-motion-toggle type="button">
-          <span aria-hidden="true" data-motion-icon>Ⅱ</span>
-          <span data-motion-label>Pause motion</span>
-        </button>
-      </div>
-      <div class="core-network-wrap">
-        <#include "components/data-network.ftl">
-      </div>
-      <div class="core-visual-copy">
-        <p class="core-visual-eyebrow">${brand.name?upper_case} · ${brand.descriptor?upper_case}</p>
-        <h2>${brand.motto}</h2>
-        <p>${brand.marketingMessage}</p>
-      </div>
-    </aside>
   </div>
 </body>
 </html>

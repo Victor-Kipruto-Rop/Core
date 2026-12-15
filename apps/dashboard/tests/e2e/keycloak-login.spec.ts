@@ -71,7 +71,6 @@ test("live Keycloak login renders and keeps real form controls usable", async ({
     );
     const eye = document.querySelector(".pf-v5-c-input-group .pf-m-control");
     const eyeIcon = eye?.querySelector("i");
-    const nodes = [...document.querySelectorAll(".core-node")];
     return {
       themeCentered: !!theme && !!themeIcon && centered(theme, themeIcon),
       themeTransparent:
@@ -80,35 +79,12 @@ test("live Keycloak login renders and keeps real form controls usable", async ({
       eyeCentered: !!eye && !!eyeIcon && centered(eye, eyeIcon),
       eyeTransparent:
         !!eye && getComputedStyle(eye).backgroundColor === "rgba(0, 0, 0, 0)",
-      nodes: nodes.map((node) => {
-        const tile = node.querySelector("rect");
-        const icon = node.querySelector("svg");
-        const centeredInSvgSlot =
-          !!tile &&
-          !!icon &&
-          Number(icon.getAttribute("x")) +
-            Number(icon.getAttribute("width")) / 2 ===
-            Number(tile.getAttribute("x")) +
-              Number(tile.getAttribute("width")) / 2 &&
-          Number(icon.getAttribute("y")) +
-            Number(icon.getAttribute("height")) / 2 ===
-            Number(tile.getAttribute("y")) +
-              Number(tile.getAttribute("height")) / 2;
-        return {
-          centered: centeredInSvgSlot,
-          surfaceHidden:
-            !!tile &&
-            getComputedStyle(tile).fill === "none" &&
-            getComputedStyle(tile).stroke === "none",
-        };
-      }),
     };
   });
   expect(iconLayout.themeCentered).toBe(true);
   expect(iconLayout.themeTransparent).toBe(true);
   expect(iconLayout.eyeCentered).toBe(true);
   expect(iconLayout.eyeTransparent).toBe(true);
-  expect(iconLayout.nodes).toHaveLength(10);
 
   await page.getByRole("button", { name: "Show password" }).click();
   await expect(password).toHaveAttribute("type", "text");

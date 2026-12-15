@@ -213,3 +213,42 @@ async def test_administrator_cannot_promote_member_to_owner() -> None:
     assert error.value.status_code == 403
     assert membership.role == "analyst"
     session.commit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("operation", ["suspend", "remove"])
+async def test_administrator_cannot_change_an_owner_membership(operation: str) -> None:
+    workspace = SimpleNamespace(id=uuid4(), status="active", deleted_at=None)
+    owner_role = SimpleNamespace(id=uuid4(), key="owner")
+    membership = SimpleNamespace(
+        id=uuid4(),
+        workspace_id=workspace.id,
+        role_id=owner_role.id,
+        role="owner",
+        status="active",
+        suspended_at=None,
+        authorization_version=1,
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[workspace, membership, owner_role]),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        if operation == "suspend":
+            await update_member(
+                membership.id,
+                MembershipUpdate(status="suspended"),
+                make_context(workspace, role_key="administrator"),
+                session,
+            )
+        else:
+            await remove_member(
+                membership.id,
+                make_context(workspace, role_key="administrator"),
+                session,
+            )
+
+    assert error.value.status_code == 403
+    assert membership.status == "active"
+    session.commit.assert_not_awaited()

@@ -12,8 +12,11 @@ from .auth import (
 )
 from .catalog import DatasetFieldClassification, GlossaryTerm
 from .connector import Connector, Credential, DataSource
+from .contact import ContactInquiry
 from .core import User, Workspace, WorkspaceMembership
 from .dataset import Dataset, DatasetVersion
+from .documentation import DocumentationFeedback
+from .identity_deletion import IdentityDeletionJob
 from .ingestion import (
     IngestionBatch,
     IngestionRun,
@@ -28,6 +31,7 @@ from .notification import (
     Notification,
     NotificationAlert,
     NotificationAlertRule,
+    NotificationAlertRuleEvaluation,
     NotificationChannel,
     NotificationDelivery,
     NotificationEscalationPolicy,
@@ -49,6 +53,7 @@ from .pipeline import (
     PipelineVersion,
 )
 from .processing import ProcessingRun, QuarantineRecord
+from .project import Project, ProjectEnvironment, ProjectEnvironmentVariable, ProjectMember
 from .rag import (
     RAGConversation,
     RAGEvaluationRun,
@@ -83,11 +88,14 @@ __all__ = [
     "AuditLog",
     "Checkpoint",
     "Connector",
+    "ContactInquiry",
     "Credential",
     "DataSource",
     "Dataset",
     "DatasetFieldClassification",
     "DatasetVersion",
+    "DocumentationFeedback",
+    "IdentityDeletionJob",
     "GlossaryTerm",
     "IngestionBatch",
     "IngestionRun",
@@ -97,6 +105,7 @@ __all__ = [
     "Notification",
     "NotificationAlert",
     "NotificationAlertRule",
+    "NotificationAlertRuleEvaluation",
     "NotificationChannel",
     "NotificationDelivery",
     "NotificationEscalationPolicy",
@@ -113,6 +122,10 @@ __all__ = [
     "PipelineTaskAttempt",
     "PipelineTaskLog",
     "PipelineVersion",
+    "Project",
+    "ProjectEnvironment",
+    "ProjectEnvironmentVariable",
+    "ProjectMember",
     "RawObjectManifest",
     "SchemaChangeEvent",
     "SchemaVersion",

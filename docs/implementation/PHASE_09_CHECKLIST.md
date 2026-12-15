@@ -19,6 +19,8 @@ acceptance evidence has passed.
 | P09-11 | Required unit, integration, performance, lint, type, and build checks pass. | VERIFIED | Python suite: 423 passed, 7 host-service skips; `make test-integration`: 8 passed. Dashboard unit suite: 130 passed; browser acceptance: 8 passed. Pyright, Ruff, dashboard typecheck/lint/Prettier, and production build pass. At 50,000 datasets, search p95 was 256.2 ms (500 ms limit) and version/profile-list retrieval p95 was 13.0 ms (250 ms limit). |
 | P09-12 | Architecture, Mermaid, tracker, and completion evidence match shipped behavior. | VERIFIED | ADR, phase specification, checklist, tracker, Mermaid source, and preview reflect implementation and verification evidence. |
 
-All mandatory Phase 09 requirements are verified. The unrelated `alembic
-check` warning remains limited to pre-existing Dagster-owned tables absent
-from Core ORM metadata; no catalog migration drift was reported.
+All mandatory Phase 09 requirements are verified. The historical schema check
+found only Dagster-owned tables absent from Core ORM metadata; those tables are
+now excluded from Core schema comparison, and the current persistent database
+check reports no new upgrade operations. No catalog migration drift was
+reported.

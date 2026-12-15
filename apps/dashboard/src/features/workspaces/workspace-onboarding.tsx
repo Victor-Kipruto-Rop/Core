@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -13,6 +14,11 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { workspace, workspaceQuery, accessQuery } = useWorkspaceScope(slug);
+  useEffect(() => {
+    if (accessQuery.data?.onboarding_completed) {
+      router.replace(`/w/${encodeURIComponent(slug)}/overview`);
+    }
+  }, [accessQuery.data?.onboarding_completed, router, slug]);
   const mutation = useMutation({
     mutationFn: () => {
       if (!workspace) throw new Error("Workspace not found");
@@ -23,11 +29,15 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.access(workspace.id),
       });
-      router.replace("/");
+      router.replace(`/w/${encodeURIComponent(slug)}/overview`);
     },
   });
 
-  if (workspaceQuery.isPending || (workspace && accessQuery.isPending)) {
+  if (
+    workspaceQuery.isPending ||
+    (workspace && accessQuery.isPending) ||
+    accessQuery.data?.onboarding_completed
+  ) {
     return (
       <div className="page-content">
         <div className="entry-loading" role="status">
@@ -67,14 +77,7 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
   }
 
   if (accessQuery.data?.role === "owner") {
-    return (
-      <WorkspaceProvisioningWizard
-        slug={slug}
-        workspaceDescription={workspace.description}
-        workspaceId={workspace.id}
-        workspaceName={workspace.name}
-      />
-    );
+    return <WorkspaceProvisioningWizard slug={slug} workspace={workspace} />;
   }
 
   return (

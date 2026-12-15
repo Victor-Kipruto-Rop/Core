@@ -40,6 +40,7 @@ from ....models.ingestion import (
     WebhookReceipt,
 )
 from ....models.pipeline import Checkpoint
+from ....notifications.engine import enqueue_notification_event
 from ....repositories.resources import DataSourceRepository
 
 register_builtins()
@@ -118,6 +119,13 @@ async def test_connection(
     except ConnectorError as exc:
         source.last_connection_test_at = datetime.now(UTC)
         source.status = "error"
+        enqueue_notification_event(
+            session,
+            workspace_id=workspace_id,
+            event_type="data_source.connection_failed",
+            aggregate_type="data_source",
+            aggregate_id=source.id,
+        )
         await session.commit()
         raise _connector_error(exc) from exc
     source.last_connection_test_at = datetime.now(UTC)
@@ -656,6 +664,13 @@ async def receive_webhook(
             workspace_id=workspace_id,
             source_id=source_id,
             payload={"records": list(records), "idempotency_key": idempotency_key},
+        )
+        enqueue_notification_event(
+            session,
+            workspace_id=workspace_id,
+            event_type="ingestion.completed",
+            aggregate_type="ingestion_run",
+            aggregate_id=run.id,
         )
         await session.commit()
     except Exception:

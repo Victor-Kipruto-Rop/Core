@@ -116,6 +116,35 @@
 .app-shell .header-controls {
   margin-left: auto;
 }
+.project-context-controls {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+.project-context-controls select {
+  max-width: 132px;
+  min-height: 34px;
+  appearance: none;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface);
+  color: var(--color-foreground);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+.project-context-error,
+.project-context-loading,
+.project-context-empty {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.project-context-error {
+  color: var(--color-error);
+}
 .app-shell .command-trigger {
   min-width: 250px;
   justify-content: space-between;
@@ -367,6 +396,34 @@
   gap: 7px;
   margin: 15px 0;
 }
+.live-builder-accessible-connect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.live-builder-accessible-connect label {
+  display: grid;
+  flex: 1 1 150px;
+  gap: 4px;
+}
+.live-builder-accessible-connect select {
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px;
+  border: 1px solid var(--color-input);
+  border-radius: 6px;
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+.live-builder-accessible-connect p {
+  flex-basis: 100%;
+  margin: 0;
+}
 .live-builder-layout {
   display: grid;
   grid-template-columns: minmax(170px, 210px) minmax(0, 1fr) minmax(
@@ -402,6 +459,10 @@
   outline: 0;
   background: transparent;
   color: var(--color-foreground);
+}
+.live-builder-search:focus-within {
+  border-color: var(--color-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-ring) 18%, transparent);
 }
 .live-builder-task-list {
   display: grid;
@@ -444,6 +505,19 @@
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: var(--color-background);
+}
+.live-builder-flow .react-flow__node {
+  border-color: var(--color-input);
+  background: var(--color-surface);
+  color: var(--color-foreground);
+}
+.live-builder-flow .react-flow__controls button {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-foreground);
+}
+.live-builder-flow .react-flow__minimap {
+  background: var(--color-muted);
 }
 .live-builder-inspector {
   display: flex;
@@ -495,8 +569,31 @@
   .app-shell .command-trigger kbd {
     display: none;
   }
+  .app-shell .app-header {
+    padding-inline: 12px;
+  }
+  .app-shell .avatar-button {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-shell .avatar-name {
+    display: none;
+  }
+  .project-context-controls select {
+    max-width: 112px;
+  }
   .app-shell .metric-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .live-builder-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .live-builder-library {
+    max-height: 240px;
+  }
+  .live-builder-inspector {
+    max-height: none;
   }
 }
 @media (max-width: 760px) {
@@ -540,7 +637,23 @@
   .app-shell .command-trigger span {
     display: none;
   }
+  .project-context-controls .project-environment-select {
+    display: none;
+  }
+  .project-context-controls select {
+    max-width: 90px;
+    min-height: 44px;
+    padding-inline: 5px;
+    font-size: 10px;
+  }
   .app-shell .page-heading-row {
     flex-wrap: wrap;
+    min-width: 0;
+    width: 100%;
+  }
+  .app-shell .page-actions {
+    min-width: 0;
+    width: 100%;
+    justify-content: flex-start;
   }
 }

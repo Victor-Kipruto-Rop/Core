@@ -1,6 +1,17 @@
 # Phase 11 verification checklist
 
-Status as of 2026-12-09. “Implemented” means code exists; it does not mean live acceptance passed.
+Status updated 2026-12-13. “Implemented” means code exists; it does not mean live acceptance passed.
+
+## 2026-12-13 implementation update
+
+| Area | Current state | Verification and remaining work |
+| --- | --- | --- |
+| Workspace rules | Implemented in code; migration applied to persistent DB | Workspace-scoped allowlisted failed-run and registered-event counts, threshold comparisons, pending/firing/resolved transitions, disablement resolution, rule preview, evaluation history, and a scheduled evaluator are present. Migration `7a11b2c3d4e5` upgraded, passed `alembic check`, and downgraded in disposable PostgreSQL 16; it was subsequently applied to the backed-up persistent Compose database. Current revision is `7a11b2c3d4e5`; the API image is deployed. |
+| Alert operations | Implemented in code; live acceptance pending | Workspace alert list/detail, acknowledge, assignment, silence, and audit-backed rule/policy configuration APIs and screens are present. Phase 10 platform alerts remain separately scoped. Live browser and concurrent worker verification remains open. |
+| Escalation | Implemented in code; live provider acceptance pending | Scheduled levels, repeats, policy quiet hours, active-recipient and enabled-channel rechecks, and targeted queue rows are covered by focused tests. Maintenance windows and end-to-end provider delivery remain open. |
+| More event emitters | Implemented in code; full event coverage pending | Connector connection failure and ingestion outcomes, schema drift, catalog profile completion, and processing quality degradation now emit registered events from actual persistence flows. Security/account, storage, freshness, service recovery, and several other requested categories still lack an emitter or source. |
+| Email | Branded multipart template implemented; provider acceptance pending | HTML and plain text variants use the configured dashboard origin. Secure unsubscribe for optional email remains open. SMTP acceptance alone does not confirm recipient delivery. |
+| Dashboard checks | Build, lint, typecheck, and focused page test passed; browser gate open | New alert, rule, and escalation pages are connected to API calls. Full authenticated browser acceptance, responsive screenshots, and accessibility review remain open. |
 
 | Area | State | Evidence or next gate |
 | --- | --- | --- |

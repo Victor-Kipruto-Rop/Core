@@ -13,7 +13,7 @@ const refreshMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/session-store", () => sessionStoreMocks);
 vi.mock("@/lib/auth/token-refresh", () => ({
-  refreshOidcSession: refreshMock,
+  refreshStoredOidcSession: refreshMock,
 }));
 
 import { OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
@@ -70,14 +70,7 @@ describe("OIDC refresh", () => {
 
     expect(response.status).toBe(200);
     expect(sessionStoreMocks.readAuthSession).toHaveBeenCalledWith(sessionId);
-    expect(refreshMock).toHaveBeenCalledWith(storedSession);
-    expect(sessionStoreMocks.updateAuthSession).toHaveBeenCalledWith(
-      sessionId,
-      {
-        accessToken: "new-access",
-        refreshToken: "new-refresh",
-      },
-    );
+    expect(refreshMock).toHaveBeenCalledWith(sessionId, storedSession);
     expect(response.cookies.get(OIDC_COOKIE_NAMES.session)?.value).toBe(
       sessionId,
     );
@@ -91,7 +84,7 @@ describe("OIDC refresh", () => {
     const response = await POST(request());
 
     expect(response.status).toBe(401);
-    expect(sessionStoreMocks.deleteAuthSession).toHaveBeenCalledWith(sessionId);
+    expect(refreshMock).toHaveBeenCalledWith(sessionId, storedSession);
     expect(response.cookies.get(OIDC_COOKIE_NAMES.session)?.value).toBe("");
   });
 

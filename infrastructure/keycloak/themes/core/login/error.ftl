@@ -1,6 +1,6 @@
 <#import "template.ftl" as layout>
 <#import "components/auth-error.ftl" as authError>
-<#assign restartHref="">
+<#assign restartHref=(properties.coreDashboardBaseUrl!'')?remove_ending("/") + "/api/auth/login?returnTo=%2F">
 <#if client?? && client.baseUrl?has_content>
     <#assign restartHref=client.baseUrl?remove_ending("/") + "/api/auth/login?returnTo=%2F">
 </#if>

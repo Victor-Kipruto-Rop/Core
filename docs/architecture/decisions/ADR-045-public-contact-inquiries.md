@@ -1,0 +1,7 @@
+# ADR-045: Public contact inquiries
+
+- Status: Accepted
+- Context: The marketing contact route used a `mailto:` composer and did not persist messages. The public site and authenticated dashboard are separate applications.
+- Decision: Keep `/contact` in the marketing application and submit through its same-origin `/api/contact` proxy to the Core API's anonymous `POST /api/v1/contact` endpoint. The API validates a bounded JSON payload, applies a Redis-backed shared rate limit and honeypot check, and commits a PostgreSQL inquiry with a random reference, UTC timestamp and `Received` status before attempting SMTP delivery. The configured `CONTACT_SUPPORT_EMAIL` is required for acceptance. Email failures are logged by reference, without losing the inquiry or logging the message. The marketing app shows inline validation and submission feedback through its shared toast host. No frontend credential or SMTP setting is exposed.
+- Consequences: The shared 30-per-minute limit protects the service but can affect multiple visitors at once. SMTP delivery is best effort after commit and currently has no retry queue or delivery status tracking. Operators must configure a verified SMTP sender and support recipient before enabling production contact intake. The privacy page is still a publication-status notice; its publication gate is separate.
+- Verification: See [marketing site guide](../../frontend/marketing-site.md) and [implementation tracker](../../implementation/IMPLEMENTATION_TRACKER.md).

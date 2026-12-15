@@ -1,0 +1,16 @@
+flowchart TD
+    A[User confirms DELETE] --> B[Dashboard sends Core API request]
+    B --> C{Owns workspace?}
+    C -- Yes --> D[409: transfer ownership]
+    C -- No --> E{Deletion client configured?}
+    E -- No --> F[503: no mutation]
+    E -- Yes --> G[Transaction: anonymize Core user and remove memberships]
+    G --> H[Write workspace audit entries and deletion job]
+    H --> I[202: pending]
+    I --> J[Revoke all Core dashboard sessions]
+    I --> K[Worker obtains service client token]
+    K --> L{Keycloak DELETE result}
+    L -- 204 or 404 --> M[Mark job completed]
+    M --> O[Keycloak rejects refresh tokens from deleted identity]
+    L -- Error --> N[Record error code and retry with backoff]
+    N --> K

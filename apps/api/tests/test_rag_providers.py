@@ -1,5 +1,8 @@
 """Provider boundary tests; these never contact external model services."""
 
+import asyncio
+from collections.abc import AsyncIterator
+
 import pytest
 from litellm.types.utils import Choices, Message, ModelResponse, Usage
 from platform_api.rag.providers import (
@@ -203,6 +206,48 @@ async def test_private_ollama_stream_returns_tokens_and_completion_metadata(
     assert events[-1].completion.content == "Grounded answer."
     assert events[-1].completion.input_tokens == 9
     assert events[-1].completion.output_tokens == 4
+
+
+@pytest.mark.asyncio
+async def test_cancelling_stream_closes_provider_iterator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_chunk_received = asyncio.Event()
+    provider_stream_closed = asyncio.Event()
+
+    async def fake_acompletion(**kwargs: object) -> object:
+        async def chunks() -> AsyncIterator[object]:
+            try:
+                yield {"choices": [{"delta": {"content": "first"}}]}
+                await asyncio.Event().wait()
+            finally:
+                provider_stream_closed.set()
+
+        return chunks()
+
+    monkeypatch.setattr("platform_api.rag.providers._acompletion", fake_acompletion)
+    settings = Settings(
+        rag_llm_provider="ollama",
+        rag_llm_model="qwen3",
+        rag_llm_ollama_url="http://ollama:11434",
+        _env_file=None,
+    )
+
+    async def consume_stream() -> None:
+        async for _event in stream_chat(
+            [ChatMessage(role="user", content="question")],
+            settings=settings,
+        ):
+            first_chunk_received.set()
+
+    task = asyncio.create_task(consume_stream())
+    await asyncio.wait_for(first_chunk_received.wait(), timeout=1)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert provider_stream_closed.is_set()
 
 
 @pytest.mark.asyncio
