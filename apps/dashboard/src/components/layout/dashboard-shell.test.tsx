@@ -186,11 +186,11 @@ describe("workspace onboarding route gate", () => {
         onboarding_completed: true,
       },
     });
-    mockApi.projects.mockResolvedValue([
-      {
-        id: "project-1",
+    mockApi.projects.mockResolvedValue(
+      ["project-1", "project-2"].map((id) => ({
+        id,
         workspace_id: workspace.id,
-        name: "Analytics project",
+        name: `${id} Analytics`,
         description: null,
         created_by: "user-1",
         status: "active",
@@ -198,21 +198,22 @@ describe("workspace onboarding route gate", () => {
         access_role: "admin",
         created_at: "2026-01-01T00:00:00Z",
         updated_at: "2026-01-01T00:00:00Z",
-      },
-    ]);
-    mockApi.projectEnvironments.mockResolvedValue(
-      ["development", "staging", "production"].map((name) => ({
-        id: `environment-${name}`,
-        project_id: "project-1",
-        name,
-        configuration: {},
-        cpu_millis: null,
-        memory_mb: null,
-        storage_mb: null,
-        max_concurrent_runs: null,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
       })),
+    );
+    mockApi.projectEnvironments.mockImplementation(
+      async (_workspaceId: string, projectId: string) =>
+        ["development", "staging", "production"].map((name) => ({
+          id: `${projectId}-${name}`,
+          project_id: projectId,
+          name,
+          configuration: {},
+          cpu_millis: null,
+          memory_mb: null,
+          storage_mb: null,
+          max_concurrent_runs: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        })),
     );
 
     renderShell();
@@ -221,7 +222,8 @@ describe("workspace onboarding route gate", () => {
       name: "Active project context",
     });
     await waitFor(() => expect(projectSelect).toHaveValue("project-1"));
-    fireEvent.change(projectSelect, { target: { value: "project-1" } });
+    fireEvent.change(projectSelect, { target: { value: "project-2" } });
+    await waitFor(() => expect(projectSelect).toHaveValue("project-2"));
     fireEvent.change(
       screen.getByRole("combobox", { name: "Active environment context" }),
       { target: { value: "production" } },
@@ -229,7 +231,7 @@ describe("workspace onboarding route gate", () => {
 
     expect(
       window.localStorage.getItem(`core.active-project.${workspace.id}`),
-    ).toBe("project-1");
+    ).toBe("project-2");
     expect(
       window.localStorage.getItem(`core.active-environment.${workspace.id}`),
     ).toBe("production");
