@@ -166,11 +166,16 @@ async def test_accept_pending_invitation_creates_membership_for_matching_identit
     member.status = "active"
     member.disabled_at = None
     member.email_verified = True
-    workspace = SimpleNamespace(id=invite.workspace_id, status="active", deleted_at=None)
+    workspace = SimpleNamespace(
+        id=invite.workspace_id,
+        status="active",
+        deleted_at=None,
+        settings={},
+    )
     role = SimpleNamespace(key="analyst", workspace_id=None)
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[member, invite, None]),
-        get=AsyncMock(side_effect=[workspace, role]),
+        scalar=AsyncMock(side_effect=[member, invite, None, workspace, None]),
+        get=AsyncMock(return_value=role),
         add=Mock(),
         commit=AsyncMock(),
     )
@@ -292,12 +297,22 @@ async def test_accept_invitation_creates_membership_for_verified_invited_identit
     invite = invitation()
     member = user()
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[invite, member, None]),
-        get=AsyncMock(
+        scalar=AsyncMock(
             side_effect=[
-                SimpleNamespace(id=invite.workspace_id, status="active", deleted_at=None),
-                SimpleNamespace(id=invite.role_id, key="analyst", workspace_id=None),
+                invite,
+                member,
+                SimpleNamespace(
+                    id=invite.workspace_id, status="active", deleted_at=None, settings={}
+                ),
+                None,
             ]
+        ),
+        get=AsyncMock(
+            return_value=SimpleNamespace(
+                id=invite.role_id,
+                key="analyst",
+                workspace_id=None,
+            )
         ),
         add=Mock(),
         commit=AsyncMock(),
@@ -468,7 +483,7 @@ async def test_create_first_workspace_invitation_reports_delivery(
     expected_delivery: str,
 ) -> None:
     role = SimpleNamespace(id=uuid4(), key="analyst", name="Analyst")
-    workspace = SimpleNamespace(id=uuid4(), name="Analytics")
+    workspace = SimpleNamespace(id=uuid4(), name="Analytics", status="active", settings={})
     membership = SimpleNamespace(user_id=uuid4())
     context = SimpleNamespace(
         workspace=workspace,
@@ -477,7 +492,7 @@ async def test_create_first_workspace_invitation_reports_delivery(
     )
     inviter = SimpleNamespace(display_name="Workspace Owner")
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[role, None]),
+        scalar=AsyncMock(side_effect=[workspace, role, None]),
         get=AsyncMock(return_value=inviter),
         add=Mock(),
         commit=AsyncMock(),
@@ -504,14 +519,14 @@ async def test_administrator_cannot_invite_another_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     role = SimpleNamespace(id=uuid4(), key="owner", name="Owner")
-    workspace = SimpleNamespace(id=uuid4(), name="Analytics")
+    workspace = SimpleNamespace(id=uuid4(), name="Analytics", status="active", settings={})
     context = SimpleNamespace(
         workspace=workspace,
         membership=SimpleNamespace(user_id=uuid4()),
         role=SimpleNamespace(key="administrator"),
         correlation_id="test-correlation",
     )
-    session = SimpleNamespace(scalar=AsyncMock(return_value=role))
+    session = SimpleNamespace(scalar=AsyncMock(side_effect=[workspace, role]))
     send_email = AsyncMock(return_value=True)
     monkeypatch.setattr(
         "platform_api.api.v1.endpoints.memberships.send_workspace_invitation",
@@ -526,7 +541,7 @@ async def test_administrator_cannot_invite_another_owner(
         )
 
     assert error.value.status_code == 403
-    session.scalar.assert_awaited_once()
+    assert session.scalar.await_count == 2
     send_email.assert_not_awaited()
 
 
@@ -535,7 +550,7 @@ async def test_creating_duplicate_invitation_rotates_token_and_sends_email(
 ) -> None:
     existing = invitation()
     role = SimpleNamespace(id=uuid4(), key="analyst", name="Analyst")
-    workspace = SimpleNamespace(id=uuid4(), name="Analytics")
+    workspace = SimpleNamespace(id=uuid4(), name="Analytics", status="active", settings={})
     membership = SimpleNamespace(user_id=uuid4())
     inviter = SimpleNamespace(display_name="Workspace Owner")
     context = SimpleNamespace(
@@ -544,7 +559,7 @@ async def test_creating_duplicate_invitation_rotates_token_and_sends_email(
         correlation_id="test-correlation",
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[role, existing]),
+        scalar=AsyncMock(side_effect=[workspace, role, existing]),
         get=AsyncMock(return_value=inviter),
         commit=AsyncMock(),
         refresh=AsyncMock(),

@@ -92,8 +92,11 @@ class Settings(BaseSettings):
     oidc_audience: str = "platform-api"
     oidc_jwks_cache_ttl: int = Field(default=300, ge=30, le=86400)
     oidc_clock_skew_seconds: int = Field(default=30, ge=0, le=300)
+    oidc_access_token_max_lifetime_seconds: int = Field(default=300, ge=60, le=3600)
     keycloak_admin_username: str | None = None
     keycloak_admin_password: SecretStr | None = None
+    keycloak_deletion_client_id: str | None = None
+    keycloak_deletion_client_secret: SecretStr | None = None
     dashboard_public_url: str = "http://localhost:3001"
     smtp_host: str = "mailpit"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
@@ -101,6 +104,7 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_from: str = "no-reply@data-platform.local"
     smtp_use_tls: bool = False
+    contact_support_email: str | None = None
     notification_webhook_allowed_hosts: Annotated[list[str], NoDecode] = []
     notification_delivery_max_attempts: int = Field(default=5, ge=1, le=20)
     notification_delivery_lock_seconds: int = Field(default=120, ge=30, le=900)
@@ -243,9 +247,9 @@ class Settings(BaseSettings):
                 raise ValueError("Distributed orchestration requires RAW_STORAGE_BACKEND=s3")
             if not self.dagster_s3_bucket or "/" in self.dagster_s3_bucket:
                 raise ValueError("Distributed orchestration requires DAGSTER_S3_BUCKET")
-        if self.app_env == "production":
+        if self.app_env in {"staging", "production"}:
             if self.app_debug:
-                raise ValueError("APP_DEBUG must be false in production")
+                raise ValueError("APP_DEBUG must be false in staging and production")
             insecure = {"", "development-only", "data-platform", "changeme"}
             database_password = (
                 urlsplit(self.database_url).password
@@ -253,16 +257,41 @@ class Settings(BaseSettings):
                 else self.postgres_password.get_secret_value()
             )
             if database_password in insecure or database_password is None:
-                raise ValueError("POSTGRES_PASSWORD must be a secure secret in production")
+                raise ValueError("POSTGRES_PASSWORD must be a secure secret outside development")
             if self.s3_access_key.get_secret_value() in insecure:
-                raise ValueError("S3_ACCESS_KEY must be configured in production")
+                raise ValueError("S3_ACCESS_KEY must be configured outside development")
             if self.s3_secret_key.get_secret_value() in insecure:
-                raise ValueError("S3_SECRET_KEY must be a secure secret in production")
+                raise ValueError("S3_SECRET_KEY must be a secure secret outside development")
             if not self.api_cors_origins or any(
                 "*" in origin or "localhost" in origin or "127.0.0.1" in origin
                 for origin in self.api_cors_origins
             ):
-                raise ValueError("API_CORS_ORIGINS must list explicit production origins")
+                raise ValueError("API_CORS_ORIGINS must list explicit non-local origins")
+        if self.app_env == "staging":
+            if any(urlsplit(origin).scheme != "https" for origin in self.api_cors_origins):
+                raise ValueError("Staging API_CORS_ORIGINS must use HTTPS")
+            for name, endpoint in (
+                ("API_BASE_URL", self.api_base_url),
+                ("DASHBOARD_PUBLIC_URL", self.dashboard_public_url),
+                ("OIDC_ISSUER", self.oidc_issuer or ""),
+            ):
+                parsed = urlsplit(endpoint)
+                if parsed.scheme != "https" or not parsed.netloc:
+                    raise ValueError(f"{name} must be an HTTPS URL in staging")
+            if (
+                not self.api_key_digest_secret
+                or len(self.api_key_digest_secret.get_secret_value()) < 32
+            ):
+                raise ValueError("API_KEY_DIGEST_SECRET must contain at least 32 characters")
+            if self.credential_encryption_provider == "fernet":
+                if (
+                    not self.credential_encryption_key
+                    or not self.credential_encryption_key.get_secret_value()
+                ):
+                    raise ValueError("Staging credentials require CREDENTIAL_ENCRYPTION_KEY")
+            elif not self.credential_kms_key_id:
+                raise ValueError("Staging AWS KMS credentials require CREDENTIAL_KMS_KEY_ID")
+        if self.app_env == "production":
             for name, endpoint in (
                 ("API_BASE_URL", self.api_base_url),
                 ("DASHBOARD_PUBLIC_URL", self.dashboard_public_url),

@@ -5,7 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -33,12 +34,16 @@ type CreateValues = z.infer<typeof createSchema>;
 
 export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [templateDrawerOpen, setTemplateDrawerOpen] = useState(false);
   const [selectedTemplateKey, setSelectedTemplateKey] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [templateSourceId, setTemplateSourceId] = useState("");
+  const onboardingMode = searchParams.get("onboarding") === "1";
+  const onboardingOpened = useRef(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -49,6 +54,11 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
     }, 250);
     return () => window.clearTimeout(timer);
   }, [search]);
+  useEffect(() => {
+    if (!onboardingMode || onboardingOpened.current) return;
+    onboardingOpened.current = true;
+    setDrawerOpen(true);
+  }, [onboardingMode]);
   const pipelinesQuery = useQuery({
     queryKey: queryKeys.pipelines(
       workspace?.id ?? workspaceSlug,
@@ -113,6 +123,9 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
           queryKey: queryKeys.overview(workspace.id),
         });
       }
+      if (onboardingMode) {
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      }
     },
     onError: (error) => notify.fromError(error),
   });
@@ -133,9 +146,13 @@ export function PipelinesPage({ workspaceSlug }: { workspaceSlug: string }) {
       await queryClient.invalidateQueries({
         queryKey: ["workspace", workspace?.id ?? "", "pipelines"],
       });
-      window.location.assign(
-        `/w/${encodeURIComponent(workspaceSlug)}/pipelines/${result.data.pipeline.id}`,
-      );
+      if (onboardingMode) {
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      } else {
+        window.location.assign(
+          `/w/${encodeURIComponent(workspaceSlug)}/pipelines/${result.data.pipeline.id}`,
+        );
+      }
     },
     onError: (error) => notify.fromError(error),
   });

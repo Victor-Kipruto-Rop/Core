@@ -4,11 +4,63 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 test.use({ trace: "off", screenshot: "off" });
 
 const execFileAsync = promisify(execFile);
+
+async function hasMfaSecurityNotification(
+  request: APIRequestContext,
+  email: string,
+): Promise<boolean> {
+  const search = await request.get("http://127.0.0.1:8025/api/v1/search", {
+    params: { query: `to:${email}` },
+  });
+  if (!search.ok()) return false;
+  const result: unknown = await search.json();
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("messages" in result) ||
+    !Array.isArray(result.messages)
+  ) {
+    return false;
+  }
+  for (const item of result.messages) {
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      !("Subject" in item) ||
+      item.Subject !== "Core account security notification" ||
+      !("ID" in item) ||
+      typeof item.ID !== "string"
+    ) {
+      continue;
+    }
+    const detail = await request.get(
+      `http://127.0.0.1:8025/api/v1/message/${encodeURIComponent(item.ID)}`,
+    );
+    if (!detail.ok()) continue;
+    const message: unknown = await detail.json();
+    if (
+      message &&
+      typeof message === "object" &&
+      "Text" in message &&
+      typeof message.Text === "string" &&
+      message.Text.includes("A multi-factor authentication method was added.")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function localAdminCredentials() {
   const file = await readFile(
@@ -56,7 +108,9 @@ function totp(secret: string) {
 function completedDashboardUrl(url: URL, dashboardOrigin: string) {
   return (
     url.origin === dashboardOrigin &&
-    (url.pathname === "/" || url.pathname === "/w/development/overview")
+    (url.pathname === "/" ||
+      url.pathname === "/onboarding" ||
+      url.pathname === "/w/development/overview")
   );
 }
 
@@ -307,6 +361,11 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
           event.userId === userId,
       ),
     ).toBe(true);
+    await expect
+      .poll(() => hasMfaSecurityNotification(request, `${name}@example.test`), {
+        timeout: 20_000,
+      })
+      .toBe(true);
     expect(JSON.stringify(mfaEvents)).not.toContain(secret);
     expect(JSON.stringify(mfaEvents)).not.toContain(recoveryCode);
     const enrolledCredentialsResponse = await request.get(

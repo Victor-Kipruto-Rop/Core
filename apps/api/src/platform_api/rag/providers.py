@@ -5,7 +5,7 @@ import logging
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 import litellm
@@ -22,8 +22,15 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 logger = logging.getLogger(__name__)
 
-litellm.telemetry = False
-litellm.turn_off_message_logging = True
+
+class LiteLLMPrivacyConfig(Protocol):
+    telemetry: bool
+    turn_off_message_logging: bool
+
+
+litellm_config = cast(LiteLLMPrivacyConfig, litellm)
+litellm_config.telemetry = False
+litellm_config.turn_off_message_logging = True
 _acompletion: Callable[..., Awaitable[object]] = cast(
     Callable[..., Awaitable[object]],
     litellm.acompletion,  # pyright: ignore[reportUnknownMemberType] -- LiteLLM leaves message types Unknown.

@@ -4,7 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Cloud, Download, Plus, RefreshCw, UploadCloud } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -63,6 +64,12 @@ const connectionSchema = z
   });
 
 type ConnectionForm = z.infer<typeof connectionSchema>;
+
+function isStorageProvider(
+  value: string | null,
+): value is ConnectionForm["provider"] {
+  return value === "minio" || value === "aws_s3" || value === "cloudflare_r2";
+}
 
 const credentialSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters.").max(255),
@@ -182,11 +189,13 @@ function CredentialFields({
 
 export function ConnectionFields({
   credentials,
+  initialProvider = "minio",
   pending,
   onCancel,
   onSubmit,
 }: {
   credentials: CredentialMetadata[];
+  initialProvider?: ConnectionForm["provider"];
   pending: boolean;
   onCancel: () => void;
   onSubmit: (values: ConnectionForm) => void;
@@ -195,8 +204,8 @@ export function ConnectionFields({
     resolver: zodResolver(connectionSchema),
     defaultValues: {
       name: "",
-      provider: "minio",
-      endpoint: "http://minio:9000",
+      provider: initialProvider,
+      endpoint: initialProvider === "minio" ? "http://minio:9000" : "",
       region: "us-east-1",
       bucket: "",
       base_prefix: "",
@@ -318,6 +327,12 @@ export function ConnectionFields({
 export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
   const { workspace, workspaceQuery, accessQuery, permissions } =
     useWorkspaceScope(workspaceSlug);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const providerParameter = searchParams.get("provider");
+  const initialProvider = isStorageProvider(providerParameter)
+    ? providerParameter
+    : undefined;
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [credentialDrawerOpen, setCredentialDrawerOpen] = useState(false);
@@ -333,6 +348,10 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
   const [holdObject, setHoldObject] = useState<StorageObject | null>(null);
   const [holdReason, setHoldReason] = useState("");
   const [releaseReason, setReleaseReason] = useState("");
+  const onboardingMode =
+    searchParams.get("onboarding") === "1" &&
+    accessQuery.data?.role === "owner";
+  const onboardingOpened = useRef(false);
   const workspaceId = workspace?.id ?? workspaceSlug;
   const connectionsQuery = useQuery({
     queryKey: queryKeys.storageConnections(workspaceId),
@@ -365,6 +384,11 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
       drawerOpen && workspace && permissions.has("credentials.read_metadata"),
     ),
   });
+  useEffect(() => {
+    if (!onboardingMode || onboardingOpened.current) return;
+    onboardingOpened.current = true;
+    setDrawerOpen(true);
+  }, [onboardingMode]);
   const createMutation = useMutation({
     mutationFn: (values: ConnectionForm) =>
       api.createStorageConnection(workspaceId, {
@@ -382,6 +406,9 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.storageConnections(workspaceId),
       });
+      if (onboardingMode) {
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      }
     },
     onError: (error) => notify.fromError(error),
   });
@@ -951,6 +978,7 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
         ) : (
           <ConnectionFields
             credentials={credentialsQuery.data ?? []}
+            initialProvider={initialProvider}
             pending={createMutation.isPending}
             onCancel={() => setDrawerOpen(false)}
             onSubmit={(values) => createMutation.mutate(values)}

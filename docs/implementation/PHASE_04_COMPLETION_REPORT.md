@@ -174,21 +174,53 @@ Verification for this extension:
 
 ## Owner workspace provisioning extension
 
-New workspace owners now continue through a resumable setup wizard. The
-required sync preference is saved server-side and used by new-source forms;
-team invitation and source setup are optional but require explicit decisions.
-Sources are persisted before connection testing, marked connected only after a
-successful API test, and remain pending after failures for retry or skip.
-The review step asks the API to validate workspace profile, owner membership,
-preferences, team decision, and source verification before the audited
-membership completion operation can succeed. Workspace settings updates
-preserve the reserved setup state. Invited-member onboarding is unchanged.
+Verified users start at the standalone `/onboarding` entry and choose an
+individual or organization workspace. New owners continue at
+`/onboarding/{workspaceSlug}` in a separate, resumable, progress-tracked setup
+experience rather than the dashboard. It covers profile, preferences, an
+explicit team decision, a first workspace project, infrastructure choice,
+source connection, destination, pipeline, review, and completion. Existing
+source, storage, and pipeline forms are reused only inside an onboarding-only
+shell without dashboard navigation.
 
-The wizard can open the data-source page while setup is incomplete only via
-the owner-only `onboarding=1` path. Credential attachment requires
-`credentials.use` in the API and UI. See [ADR-029](../architecture/decisions/ADR-029-owner-workspace-provisioning.md)
+Projects are persisted in the workspace-scoped `projects` table and exposed
+through owner-create and workspace-authorized list APIs. The review readiness
+endpoint now requires a valid workspace profile, owner membership, saved
+preferences, team decision, first project, infrastructure choice, and a tested
+source or explicit source skip. Destination and pipeline may be skipped
+explicitly. Provider selection records the intended first-destination provider;
+it does not provision cloud infrastructure. Existing source onboarding still
+saves a source before testing, marks it connected only after a successful API
+test, and leaves failures pending for retry or skip. The legacy dashboard
+onboarding route redirects to the standalone flow, and completion remains
+audited and server-guarded. Invited-member onboarding remains distinct.
+
+See [ADR-029](../architecture/decisions/ADR-029-owner-workspace-provisioning.md)
 and [flow 24](../../flowcharts/24-phase04-workspace-provisioning.md).
 
+## Project and environment management extension (2026-12-16)
+
+Workspace projects now have project-level admin/editor/viewer grants, edit,
+archive/restore, explicit permanent deletion, and workspace-wide dashboard
+selection. Project creation and migration backfill create development,
+staging, and production environments. Environment configuration rejects
+sensitive-looking keys; environment variables use the existing encryption
+service and are write-only. CPU, memory, storage, and concurrent-run limits are
+validated and persisted.
+
+Migration `b1c2d3e4f5a6` was applied to the local Compose database and
+`alembic check` reports no schema drift. The database currently contains no
+projects, so the existing-project backfill matched zero rows. Full API tests
+passed (623 passed, 17 skipped); the dashboard suite passed 212 tests across 50
+files, and dashboard lint, typecheck, and production build passed. API Ruff,
+formatting, and Pyright passed.
+
+The project selector is browser context only: existing pipelines and other
+workspace resources are not project-scoped. The persisted resource limits are
+not enforced by the current executor, environment secrets are not injected
+into jobs, and no infrastructure is provisioned. These boundaries are
+documented in [ADR-047](../architecture/decisions/ADR-047-project-environments-and-access.md);
+they are not represented as delivered execution behavior.
 Verification on 2026-12-09:
 
 - `uv run pytest`: 402 passed, 8 infrastructure-dependent tests skipped, and
@@ -207,3 +239,67 @@ Verification on 2026-12-09:
 This evidence verifies the local implementation, not live external-provider
 callbacks or authenticated production acceptance. Those remain tracked as
 external Phase 03/04 work.
+
+## Standalone onboarding rebuild verification
+
+The verified-user entry and expanded owner setup are implemented outside the
+dashboard shell. The legacy dashboard onboarding route redirects to standalone
+setup; source, storage, and pipeline forms use an onboarding-only shell. Project
+and infrastructure readiness are enforced by the API, while destination and
+pipeline steps support explicit persisted skips.
+
+Verification for this rebuild:
+
+- Full dashboard unit suite: 210 passed across 49 files. Dashboard lint,
+  typecheck, and Prettier checks passed.
+- Dashboard production build passed and emitted standalone source, storage, and
+  pipeline onboarding routes.
+- The owner-provisioning Chromium Playwright scenario passed with deterministic
+  API fixtures. The full 138-test cross-browser Playwright matrix was not
+  completed after its first, unrelated auth-layout test passed; a live
+  authenticated onboarding flow remains unverified.
+- Focused project and onboarding API suite: 16 passed. The project tests also
+  passed in the repeated full Python run.
+- Repository-wide Python checks remain environment/order-sensitive. The
+  coverage-enabled `uv run pytest` run reported 689 passed, 25 skipped, and one
+  failure,
+  `packages/shared/tests/test_config.py::test_development_defaults_are_safe`
+  (70.77% coverage); it passed in isolation
+  and with the API/shared test subset. The full `uv run pytest --no-cov -q` run
+  reported 695 passed, 25 skipped, and one failure,
+  `tests/unit/test_auth_logout.py::test_api_logout_revokes_provider_sessions`,
+  which fails in isolation because Redis at `localhost:6379` is unavailable.
+  The skipped integration cases require unavailable local services or explicit
+  acceptance flags.
+- Focused API Ruff lint/format and source Pyright passed with zero diagnostics;
+  `uv run alembic heads` reports the single current head `f0e1d2c3b4a5`.
+
+The browser acceptance verifies the local flow, not live production
+authentication, external-provider callbacks, or cloud resource provisioning.
+Those limits and the broader Phase 04 acceptance gaps remain open.
+
+## Workspace and organization management extension (2026-12-15)
+
+Workspace settings now support individual and organization profiles, usage
+limits and current usage, member administration, ownership transfer,
+suspend/reactivate, and soft deletion. Verified invitees can reject invitations;
+workspace activity remains available through the existing audited activity
+history. Workspace selection continues to use the existing membership-scoped
+switching flow and API tenant boundary.
+
+Verification:
+
+- Full Python suite: 687 passed, 25 environment/opt-in integration checks
+  skipped, 71.10% coverage. Full dashboard suite: 209 passed across 49 files.
+- Dashboard production build, lint, typecheck, and Prettier for all
+  workspace-related files passed. Repository-wide Prettier still flags six
+  dashboard files outside this workspace feature.
+- Repository-wide Ruff check/format and Pyright passed. Alembic upgrade SQL
+  rendered through current head `f0e1d2c3b4a5`; the local Compose database was
+  upgraded from `ad16e5f6a7b8` through that head. Alembic detected no schema
+  drift; all 13 pre-existing workspaces are individual and both owner-only
+  lifecycle permissions are assigned. API health returned HTTP 200.
+
+This verifies the local implementation and database migration. It does not
+claim production deployment or live production authorization/provider
+acceptance.

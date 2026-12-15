@@ -17,11 +17,16 @@ const { mockApi, mockRouter, mockAccess } = vi.hoisted(() => ({
     updateWorkspaceOnboardingPreferences: vi.fn(),
     updateWorkspaceOnboardingStep: vi.fn(),
     workspaceOnboardingReadiness: vi.fn(),
+    updateWorkspace: vi.fn(),
+    projects: vi.fn(),
+    createProject: vi.fn(),
+    storageConnections: vi.fn(),
+    pipelines: vi.fn(),
     roles: vi.fn(),
     invitations: vi.fn(),
   },
   mockRouter: { replace: vi.fn() },
-  mockAccess: { role: "viewer" },
+  mockAccess: { role: "viewer", onboarding_completed: false },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -32,7 +37,15 @@ vi.mock("@/lib/api/client", () => ({ api: mockApi }));
 
 vi.mock("@/features/workspaces/hooks", () => ({
   useWorkspaceScope: () => ({
-    workspace: { id: "workspace-1", name: "Analytics" },
+    workspace: {
+      id: "workspace-1",
+      name: "Analytics",
+      slug: "analytics",
+      description: null,
+      workspace_type: "individual",
+      organization_profile: null,
+      settings: {},
+    },
     workspaceQuery: {
       isPending: false,
       isError: false,
@@ -40,7 +53,11 @@ vi.mock("@/features/workspaces/hooks", () => ({
       refetch: vi.fn(),
     },
     accessQuery: {
-      data: { role: mockAccess.role, permissions: ["workspace.read"] },
+      data: {
+        role: mockAccess.role,
+        onboarding_completed: mockAccess.onboarding_completed,
+        permissions: ["workspace.read"],
+      },
       isPending: false,
       isError: false,
       error: null,
@@ -64,8 +81,16 @@ describe("workspace onboarding", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mockAccess.role = "viewer";
+    mockAccess.onboarding_completed = false;
     mockApi.roles.mockResolvedValue({ data: [] });
     mockApi.invitations.mockResolvedValue([]);
+    mockApi.projects.mockResolvedValue([]);
+    mockApi.createProject.mockResolvedValue({ data: {} });
+    mockApi.storageConnections.mockResolvedValue([]);
+    mockApi.pipelines.mockResolvedValue({
+      data: [],
+      pagination: { total_items: 0 },
+    });
     mockApi.completeWorkspaceOnboarding.mockResolvedValue({
       data: { workspace_id: "workspace-1", onboarding_completed: true },
     });
@@ -87,7 +112,20 @@ describe("workspace onboarding", () => {
         "workspace-1",
       ),
     );
-    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+    );
+  });
+
+  it("redirects completed memberships away from onboarding", async () => {
+    mockAccess.onboarding_completed = true;
+
+    renderOnboarding();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+    );
+    expect(mockApi.workspaceOnboarding).not.toHaveBeenCalled();
   });
 
   it("saves the required workspace preferences for an owner", async () => {
@@ -163,6 +201,134 @@ describe("workspace onboarding", () => {
         "workspace-1",
         { step: "team", status: "skipped" },
       ),
+    );
+  });
+
+  it("creates the first project and persists infrastructure and optional setup skips", async () => {
+    mockAccess.role = "owner";
+    let createdProject:
+      | {
+          id: string;
+          workspace_id: string;
+          name: string;
+          description: string | null;
+          created_by: string;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    mockApi.workspaceOnboarding.mockResolvedValue({
+      data: {
+        is_owner: true,
+        preferences: { default_sync_mode: "full_refresh" },
+        preferences_completed: true,
+        team_status: "skipped",
+        source_status: "skipped",
+        source_id: null,
+      },
+    });
+    mockApi.projects.mockImplementation(async () =>
+      createdProject ? [createdProject] : [],
+    );
+    mockApi.createProject.mockImplementation(async (_workspaceId, payload) => {
+      createdProject = {
+        id: "project-1",
+        workspace_id: "workspace-1",
+        name: payload.name,
+        description: payload.description,
+        created_by: "user-1",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      };
+      return { data: createdProject };
+    });
+    mockApi.updateWorkspace.mockImplementation(
+      async (_workspaceId, payload) => ({
+        data: {
+          id: "workspace-1",
+          name: "Analytics",
+          slug: "analytics",
+          status: "active",
+          settings: payload.settings,
+        },
+      }),
+    );
+    mockApi.updateWorkspaceOnboardingStep.mockResolvedValue({
+      data: {
+        is_owner: true,
+        preferences: { default_sync_mode: "full_refresh" },
+        preferences_completed: true,
+        team_status: "skipped",
+        source_status: "skipped",
+        source_id: null,
+      },
+    });
+    mockApi.workspaceOnboardingReadiness.mockResolvedValue({
+      data: { ready: true, blockers: [] },
+    });
+    mockApi.completeWorkspaceOnboarding.mockResolvedValue({
+      data: { workspace_id: "workspace-1", onboarding_completed: true },
+    });
+
+    renderOnboarding();
+
+    fireEvent.change(await screen.findByLabelText("Project name *"), {
+      target: { value: "First project" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+
+    await screen.findByRole("heading", {
+      name: "Choose your storage infrastructure",
+    });
+    expect(mockApi.createProject).toHaveBeenCalledWith("workspace-1", {
+      name: "First project",
+      description: null,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save selection" }));
+    await screen.findByRole("heading", { name: "Connect a data source" });
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await screen.findByRole("heading", {
+      name: "Configure your first destination",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await screen.findByRole("heading", { name: "Create your first pipeline" });
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    await screen.findByRole("heading", { name: "Review workspace" });
+
+    expect(mockApi.updateWorkspace).toHaveBeenCalledWith(
+      "workspace-1",
+      expect.objectContaining({
+        settings: expect.objectContaining({
+          onboarding: expect.objectContaining({
+            infrastructure_provider: "minio",
+            destination_skipped: true,
+            pipeline_skipped: true,
+          }),
+        }),
+      }),
+    );
+    expect(screen.getAllByText("Skipped", { selector: "dd" })).toHaveLength(4);
+    const completeButton = screen.getByRole("button", {
+      name: "Complete onboarding",
+    });
+    await waitFor(() => expect(completeButton).toBeEnabled());
+    fireEvent.click(completeButton);
+    await waitFor(() =>
+      expect(mockApi.completeWorkspaceOnboarding).toHaveBeenCalledWith(
+        "workspace-1",
+      ),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Analytics is ready" }),
+    ).toBeInTheDocument();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open workspace dashboard" }),
+    );
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
     );
   });
 });

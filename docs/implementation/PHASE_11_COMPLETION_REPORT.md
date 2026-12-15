@@ -1,6 +1,17 @@
 # Phase 11 completion report
 
-**Status: INCOMPLETE (2026-12-09).**
+**Status: INCOMPLETE (updated 2026-12-13).**
+
+## Additional implementation on 2026-12-13
+
+- Added workspace-scoped alert rule APIs and scheduled evaluation of allowlisted database and outbox counts. Evaluation history, threshold testing, pending/firing/resolved transitions, recovery events, and resolution on rule disablement are implemented.
+- Added escalation policy APIs and a scheduled worker that queues deliveries to configured recipients/channels after rechecking membership and channel availability. Quiet hours and repeat intervals are supported in code.
+- Added alert listing/details, assignment, acknowledgement, and silencing APIs, with workspace alert, rule, and escalation screens in the dashboard.
+- Connected connector failure, ingestion result, schema drift, completed dataset profiling, and processing quality degradation to registered outbox events.
+- Added branded HTML plus plain-text email content, retaining provider-acceptance semantics.
+- Migration `7a11b2c3d4e5` upgraded, passed Alembic schema comparison, and downgraded on an isolated disposable PostgreSQL 16 database. On 2026-12-13, the persistent Compose database was backed up and advanced through Phase 14 revision `6f2a4c8d1b3e` to `7a11b2c3d4e5`; the current API image was rebuilt and deployed. The database schema check reports no new operations after excluding Dagster-owned tables.
+
+These additions do not close Phase 11. Authorized external providers, secure optional-email unsubscribe, retention policy selection and execution, maintenance windows, complete event emitter coverage, live tenant and browser acceptance, and production load remain open. The new UI has not completed authenticated provider and responsive acceptance.
 
 ## Implemented in this tranche
 
@@ -27,7 +38,7 @@
 - Migration downgrade was intentionally not run; the isolated PostgreSQL schema is at `e5f6a7b8c9d0`.
 - Local Mailpit accepted the browser SMTP channel test, but external SMTP, Slack, and webhook delivery remain unverified; authorized external provider endpoints are unavailable. An earlier test before Mailpit was attached returned HTTP 503.
 - The authenticated inbox rendered its empty state, but no fresh domain event was generated to verify outbox-to-inbox materialization or a populated notification workflow. The synthetic account’s email-verification state was enabled administratively for OIDC testing; the normal verification action remains unverified.
-- Custom Phase 11 Prometheus rule evaluation, assignment, escalation policies, and live provider escalation/recovery notifications are not implemented end-to-end.
+- Arbitrary workspace PromQL is intentionally unsupported; allowlisted workspace metrics are implemented. Assignment and escalation policies are implemented in code, while live provider escalation/recovery notifications remain unverified.
 - Authenticated browser streaming and populated inbox acceptance remain open; the browser session was unauthenticated during this tranche.
 - Live digest delivery, provider failure/recovery, and cross-workspace isolation are unverified even though daily/weekly grouping is implemented.
 - DNS pinning is implemented and unit tested, but a controlled runtime DNS-rebinding test has not been run.

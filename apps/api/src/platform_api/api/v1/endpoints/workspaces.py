@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -14,26 +15,35 @@ from ....core.workspace_context import (
     WorkspaceContext,
     require_workspace_permission,
 )
+from ....core.workspace_limits import configured_member_limit
 from ....database.session import get_db_session
 from ....models.audit import AuditLog, OutboxEvent
-from ....models.auth import WorkspaceInvitation
+from ....models.auth import Role, WorkspaceInvitation
 from ....models.connector import DataSource
 from ....models.core import User, Workspace, WorkspaceMembership
 from ....models.dataset import Dataset
 from ....models.pipeline import Pipeline, PipelineRun
+from ....models.project import Project
+from ....models.vector import EmbeddingUsage
 from ....repositories.workspaces import WorkspaceRepository
 from ....schemas.common import PaginatedResponse, Pagination, ResponseMeta
 from ....schemas.workspaces import (
     WorkspaceCreate,
+    WorkspaceDeleteRequest,
+    WorkspaceLimitsUpdate,
     WorkspaceOnboardingPreferences,
     WorkspaceOnboardingStateResponse,
     WorkspaceOnboardingStepUpdate,
+    WorkspaceOwnershipTransferRequest,
     WorkspaceReadinessBlocker,
     WorkspaceReadinessResponse,
     WorkspaceResponse,
     WorkspaceSetupState,
+    WorkspaceStatusUpdate,
     WorkspaceUpdate,
+    WorkspaceUsageResponse,
 )
+from ....vector.usage import workspace_embedding_quota
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -75,6 +85,29 @@ def _require_workspace_owner(context: WorkspaceContext) -> WorkspaceMembership:
     return membership
 
 
+def _workspace_member_limit(workspace: Workspace) -> int | None:
+    try:
+        return configured_member_limit(workspace)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "WORKSPACE_LIMITS_INVALID",
+                "message": "Workspace limits are invalid. Contact a workspace administrator.",
+            },
+        ) from exc
+
+
+def _require_workspace_owner_permission(
+    context: WorkspaceContext,
+    permission: str,
+) -> WorkspaceMembership:
+    membership = _require_workspace_owner(context)
+    if permission not in context.permissions:
+        raise HTTPException(status_code=403, detail="Workspace permission required")
+    return membership
+
+
 async def _workspace_readiness(
     context: WorkspaceContext,
     session: AsyncSession,
@@ -89,6 +122,13 @@ async def _workspace_readiness(
         or len(workspace.slug) < 2
         or workspace.deleted_at is not None
         or workspace.status != "active"
+        or (
+            workspace.workspace_type == "organization"
+            and (
+                not isinstance(workspace.organization_profile, Mapping)
+                or len(str(workspace.organization_profile.get("organization_name", "")).strip()) < 2
+            )
+        )
     ):
         blockers.append(
             WorkspaceReadinessBlocker(
@@ -115,6 +155,27 @@ async def _workspace_readiness(
             WorkspaceReadinessBlocker(
                 step="team",
                 message="Invite a teammate or explicitly skip this step.",
+            )
+        )
+    project_id = await session.scalar(
+        select(Project.id).where(Project.workspace_id == workspace.id).limit(1)
+    )
+    if project_id is None:
+        blockers.append(
+            WorkspaceReadinessBlocker(
+                step="project",
+                message="Create the first project before completing onboarding.",
+            )
+        )
+    raw_onboarding = workspace.settings.get("onboarding")
+    provider: object | None = None
+    if isinstance(raw_onboarding, dict):
+        provider = cast(Mapping[str, object], raw_onboarding).get("infrastructure_provider")
+    if provider not in {"minio", "aws_s3", "cloudflare_r2"}:
+        blockers.append(
+            WorkspaceReadinessBlocker(
+                step="infrastructure",
+                message="Choose an infrastructure provider before continuing.",
             )
         )
     if setup.source_status in {"not_started", "pending"}:
@@ -236,7 +297,12 @@ async def create_workspace(
     settings = dict(payload.settings)
     settings["workspace_setup"] = WorkspaceSetupState().model_dump(mode="json")
     workspace = Workspace(
-        **payload.model_dump(exclude={"settings"}),
+        **payload.model_dump(exclude={"settings", "organization_profile"}),
+        organization_profile=(
+            payload.organization_profile.model_dump(mode="json")
+            if payload.organization_profile is not None
+            else None
+        ),
         settings=settings,
     )
     await repository.add(workspace)
@@ -313,6 +379,24 @@ async def get_workspace_access(
             "onboarding_completed": (
                 context.membership is None or context.membership.onboarding_completed_at is not None
             ),
+        },
+        "meta": {"request_id": context.correlation_id},
+    }
+
+
+@router.get("/{workspace_id}/lifecycle")
+async def get_workspace_lifecycle(
+    workspace_id: UUID,
+    context: WorkspaceContext = Depends(
+        require_workspace_permission("workspace.read", allow_suspended=True)
+    ),
+) -> dict[str, object]:
+    is_owner = context.role is not None and context.role.key == "owner"
+    return {
+        "data": {
+            "workspace_id": str(context.workspace.id),
+            "status": context.workspace.status,
+            "is_owner": is_owner,
         },
         "meta": {"request_id": context.correlation_id},
     }
@@ -593,30 +677,442 @@ async def get_workspace_summary(
     }
 
 
+@router.get("/{workspace_id}/usage")
+async def get_workspace_usage(
+    workspace_id: UUID,
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    workspace = context.workspace
+    month_start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    async def count(statement: Select[tuple[int]]) -> int:
+        return int((await session.execute(statement)).scalar_one())
+
+    active_members = await count(
+        select(func.count())
+        .select_from(WorkspaceMembership)
+        .where(
+            WorkspaceMembership.workspace_id == workspace.id,
+            WorkspaceMembership.status == "active",
+            WorkspaceMembership.suspended_at.is_(None),
+        )
+    )
+    pending_invitations = await count(
+        select(func.count())
+        .select_from(WorkspaceInvitation)
+        .where(
+            WorkspaceInvitation.workspace_id == workspace.id,
+            WorkspaceInvitation.status == "pending",
+            WorkspaceInvitation.expires_at > datetime.now(UTC),
+        )
+    )
+    data_sources = await count(
+        select(func.count())
+        .select_from(DataSource)
+        .where(DataSource.workspace_id == workspace.id, DataSource.deleted_at.is_(None))
+    )
+    pipelines = await count(
+        select(func.count())
+        .select_from(Pipeline)
+        .where(Pipeline.workspace_id == workspace.id, Pipeline.deleted_at.is_(None))
+    )
+    datasets = await count(
+        select(func.count()).select_from(Dataset).where(Dataset.workspace_id == workspace.id)
+    )
+    embedding_usage = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(EmbeddingUsage.input_tokens), 0),
+                func.coalesce(func.sum(EmbeddingUsage.cost_micros), 0),
+            ).where(
+                EmbeddingUsage.workspace_id == workspace.id,
+                EmbeddingUsage.created_at >= month_start,
+                EmbeddingUsage.status.in_(("reserved", "completed", "unknown")),
+            )
+        )
+    ).one()
+    embedding_tokens = int(embedding_usage[0])
+    embedding_cost = int(embedding_usage[1])
+    token_limit, budget_micros = workspace_embedding_quota(workspace)
+    usage = WorkspaceUsageResponse(
+        active_members=active_members,
+        pending_invitations=pending_invitations,
+        data_sources=data_sources,
+        pipelines=pipelines,
+        datasets=datasets,
+        embedding_tokens_this_month=embedding_tokens,
+        embedding_cost_micros_this_month=embedding_cost,
+        max_members=_workspace_member_limit(workspace),
+        monthly_embedding_token_limit=token_limit,
+        monthly_embedding_budget_micros=budget_micros,
+    )
+    return {"data": usage.model_dump(mode="json"), "meta": {"request_id": context.correlation_id}}
+
+
+@router.put("/{workspace_id}/limits")
+async def update_workspace_limits(
+    workspace_id: UUID,
+    payload: WorkspaceLimitsUpdate,
+    request: Request,
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    membership = _require_workspace_owner_permission(context, "workspace.update")
+    workspace = await session.scalar(
+        select(Workspace)
+        .where(Workspace.id == context.workspace.id, Workspace.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if workspace is None:
+        raise ResourceNotFound("The requested workspace was not found.")
+    settings = dict(workspace.settings)
+    raw_current_limits = settings.get("limits", {})
+    if not isinstance(raw_current_limits, dict) or not all(
+        isinstance(key, str) for key in cast(dict[object, object], raw_current_limits)
+    ):
+        raise HTTPException(status_code=409, detail="Workspace limits are invalid.")
+    current_limits: dict[str, object] = {}
+    for key, value in cast(dict[object, object], raw_current_limits).items():
+        if isinstance(key, str):
+            current_limits[key] = value
+    if payload.max_members is not None:
+        active_members = int(
+            await session.scalar(
+                select(func.count(WorkspaceMembership.id)).where(
+                    WorkspaceMembership.workspace_id == workspace.id,
+                    WorkspaceMembership.status == "active",
+                    WorkspaceMembership.suspended_at.is_(None),
+                )
+            )
+            or 0
+        )
+        pending_invitations = int(
+            await session.scalar(
+                select(func.count(WorkspaceInvitation.id)).where(
+                    WorkspaceInvitation.workspace_id == workspace.id,
+                    WorkspaceInvitation.status == "pending",
+                    WorkspaceInvitation.expires_at > datetime.now(UTC),
+                )
+            )
+            or 0
+        )
+        if payload.max_members < active_members + pending_invitations:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "WORKSPACE_MEMBER_LIMIT_BELOW_USAGE",
+                    "message": (
+                        "The member limit cannot be lower than active members "
+                        "and pending invitations."
+                    ),
+                },
+            )
+    limits = dict(current_limits)
+    if "max_members" in payload.model_fields_set:
+        if payload.max_members is None:
+            limits.pop("max_members", None)
+        else:
+            limits["max_members"] = payload.max_members
+    settings["limits"] = limits
+    settings["embedding_quota"] = {
+        "monthly_token_limit": payload.monthly_embedding_token_limit,
+        "monthly_budget_micros": payload.monthly_embedding_budget_micros,
+    }
+    workspace.settings = settings
+    now = datetime.now(UTC)
+    session.add(
+        AuditLog(
+            workspace_id=workspace.id,
+            actor_id=membership.user_id,
+            actor_type=context.principal.principal_type,
+            action="workspace.limits.updated",
+            resource_type="workspace",
+            resource_id=workspace.id,
+            outcome="success",
+            request_id=getattr(request.state, "correlation_id", "unknown"),
+            change_summary="Workspace usage limits updated",
+            metadata_={},
+            created_at=now,
+        )
+    )
+    await session.commit()
+    return {
+        "data": {
+            "max_members": _workspace_member_limit(workspace),
+            "monthly_embedding_token_limit": payload.monthly_embedding_token_limit,
+            "monthly_embedding_budget_micros": payload.monthly_embedding_budget_micros,
+        },
+        "meta": {"request_id": context.correlation_id},
+    }
+
+
+@router.patch("/{workspace_id}/status")
+async def update_workspace_status(
+    workspace_id: UUID,
+    payload: WorkspaceStatusUpdate,
+    request: Request,
+    context: WorkspaceContext = Depends(
+        require_workspace_permission("workspace.update", allow_suspended=True)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    membership = _require_workspace_owner_permission(context, "workspace.update")
+    workspace = await session.scalar(
+        select(Workspace)
+        .where(Workspace.id == workspace_id, Workspace.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if workspace is None:
+        raise ResourceNotFound("The requested workspace was not found.")
+    previous_status = workspace.status
+    workspace.status = payload.status
+    now = datetime.now(UTC)
+    if previous_status != payload.status:
+        session.add(
+            AuditLog(
+                workspace_id=workspace.id,
+                actor_id=membership.user_id,
+                actor_type=context.principal.principal_type,
+                action=f"workspace.{payload.status}",
+                resource_type="workspace",
+                resource_id=workspace.id,
+                outcome="success",
+                request_id=getattr(request.state, "correlation_id", "unknown"),
+                change_summary=(
+                    f"Workspace status changed from {previous_status} to {payload.status}"
+                ),
+                metadata_={},
+                created_at=now,
+            )
+        )
+        session.add(
+            OutboxEvent(
+                workspace_id=workspace.id,
+                event_type=f"workspace.{payload.status}",
+                aggregate_type="workspace",
+                aggregate_id=workspace.id,
+                payload={"previous_status": previous_status, "status": payload.status},
+                status="pending",
+                attempt_count=0,
+                available_at=now,
+            )
+        )
+        await session.commit()
+    return {
+        "data": WorkspaceResponse.model_validate(workspace).model_dump(mode="json"),
+        "meta": {"request_id": context.correlation_id},
+    }
+
+
+@router.post("/{workspace_id}/ownership/transfer")
+async def transfer_workspace_ownership(
+    workspace_id: UUID,
+    payload: WorkspaceOwnershipTransferRequest,
+    request: Request,
+    context: WorkspaceContext = Depends(
+        require_workspace_permission("workspace.transfer_ownership")
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    owner_membership = _require_workspace_owner_permission(
+        context,
+        "workspace.transfer_ownership",
+    )
+    membership_id = payload.membership_id
+    workspace = await session.scalar(
+        select(Workspace)
+        .where(Workspace.id == workspace_id, Workspace.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if workspace is None or workspace.status != "active":
+        raise HTTPException(status_code=409, detail="An active workspace is required")
+    memberships = list(
+        (
+            await session.scalars(
+                select(WorkspaceMembership)
+                .where(
+                    WorkspaceMembership.workspace_id == workspace.id,
+                    WorkspaceMembership.id.in_((owner_membership.id, membership_id)),
+                )
+                .order_by(WorkspaceMembership.id)
+                .with_for_update()
+            )
+        ).all()
+    )
+    current_owner = next((row for row in memberships if row.id == owner_membership.id), None)
+    target = next((row for row in memberships if row.id == membership_id), None)
+    if current_owner is None or target is None:
+        raise ResourceNotFound("The requested workspace member was not found.")
+    if target.id == current_owner.id:
+        raise HTTPException(status_code=422, detail="Choose a different workspace member.")
+    if target.status != "active" or target.suspended_at is not None:
+        raise HTTPException(
+            status_code=409, detail="Ownership can only be transferred to an active member."
+        )
+    roles = {
+        role.key: role
+        for role in (
+            await session.scalars(
+                select(Role).where(
+                    Role.workspace_id.is_(None),
+                    Role.key.in_(("owner", "administrator")),
+                )
+            )
+        ).all()
+    }
+    if "owner" not in roles or "administrator" not in roles:
+        raise HTTPException(status_code=409, detail="Workspace ownership roles are unavailable.")
+
+    current_owner.role = "administrator"
+    current_owner.role_id = roles["administrator"].id
+    current_owner.authorization_version += 1
+    target.role = "owner"
+    target.role_id = roles["owner"].id
+    target.authorization_version += 1
+    now = datetime.now(UTC)
+    session.add(
+        AuditLog(
+            workspace_id=workspace.id,
+            actor_id=current_owner.user_id,
+            actor_type=context.principal.principal_type,
+            action="workspace.ownership.transferred",
+            resource_type="workspace",
+            resource_id=workspace.id,
+            outcome="success",
+            request_id=getattr(request.state, "correlation_id", "unknown"),
+            change_summary="Workspace ownership transferred",
+            metadata_={
+                "previous_owner_membership_id": str(current_owner.id),
+                "new_owner_membership_id": str(target.id),
+            },
+            created_at=now,
+        )
+    )
+    session.add(
+        OutboxEvent(
+            workspace_id=workspace.id,
+            event_type="workspace.ownership_transferred",
+            aggregate_type="workspace",
+            aggregate_id=workspace.id,
+            payload={"new_owner_membership_id": str(target.id)},
+            status="pending",
+            attempt_count=0,
+            available_at=now,
+        )
+    )
+    await session.commit()
+    return {
+        "data": {"workspace_id": str(workspace.id), "owner_membership_id": str(target.id)},
+        "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }
+
+
+@router.delete("/{workspace_id}")
+async def delete_workspace(
+    workspace_id: UUID,
+    payload: WorkspaceDeleteRequest,
+    request: Request,
+    context: WorkspaceContext = Depends(
+        require_workspace_permission("workspace.delete", allow_suspended=True)
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    membership = _require_workspace_owner_permission(context, "workspace.delete")
+    if payload.confirmation != context.workspace.slug:
+        raise HTTPException(status_code=422, detail="Workspace slug confirmation does not match.")
+    workspace = await session.scalar(
+        select(Workspace)
+        .where(Workspace.id == workspace_id, Workspace.deleted_at.is_(None))
+        .with_for_update()
+    )
+    if workspace is None:
+        raise ResourceNotFound("The requested workspace was not found.")
+    now = datetime.now(UTC)
+    workspace.status = "archived"
+    workspace.deleted_at = now
+    session.add(
+        AuditLog(
+            workspace_id=workspace.id,
+            actor_id=membership.user_id,
+            actor_type=context.principal.principal_type,
+            action="workspace.deleted",
+            resource_type="workspace",
+            resource_id=workspace.id,
+            outcome="success",
+            request_id=getattr(request.state, "correlation_id", "unknown"),
+            change_summary=("Workspace soft-deleted; data retained for recovery and audit."),
+            metadata_={},
+            created_at=now,
+        )
+    )
+    session.add(
+        OutboxEvent(
+            workspace_id=workspace.id,
+            event_type="workspace.deleted",
+            aggregate_type="workspace",
+            aggregate_id=workspace.id,
+            payload={"status": "archived"},
+            status="pending",
+            attempt_count=0,
+            available_at=now,
+        )
+    )
+    await session.commit()
+    return {
+        "data": {"workspace_id": str(workspace.id), "deleted": True, "deleted_at": now.isoformat()},
+        "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }
+
+
 @router.patch("/{workspace_id}")
 async def update_workspace(
     workspace_id: UUID,
     payload: WorkspaceUpdate,
     request: Request,
-    _context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     workspace = await WorkspaceRepository(session).get(workspace_id)
     if workspace is None:
         raise ResourceNotFound("The requested workspace was not found.")
     updates = payload.model_dump(exclude_unset=True)
+    if "organization_profile" in updates:
+        profile = payload.organization_profile
+        if workspace.workspace_type != "organization" or profile is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Only organization workspaces can update a non-empty organization profile.",
+            )
+        updates["organization_profile"] = profile.model_dump(mode="json")
     if "settings" in updates:
         incoming_settings = payload.settings
         if incoming_settings is None:
             raise HTTPException(status_code=422, detail="Workspace settings must be an object.")
         settings = dict(incoming_settings)
-        settings.pop("workspace_setup", None)
-        setup = workspace.settings.get("workspace_setup")
-        if setup is not None:
-            settings["workspace_setup"] = setup
+        for reserved_key in ("workspace_setup", "limits", "embedding_quota"):
+            settings.pop(reserved_key, None)
+            existing_value = workspace.settings.get(reserved_key)
+            if existing_value is not None:
+                settings[reserved_key] = existing_value
         updates["settings"] = settings
     for field, value in updates.items():
         setattr(workspace, field, value)
+    session.add(
+        AuditLog(
+            workspace_id=workspace.id,
+            actor_id=context.membership.user_id if context.membership else None,
+            actor_type=context.principal.principal_type,
+            action="workspace.updated",
+            resource_type="workspace",
+            resource_id=workspace.id,
+            outcome="success",
+            request_id=getattr(request.state, "correlation_id", "unknown"),
+            change_summary="Workspace profile or settings updated",
+            metadata_={},
+            created_at=datetime.now(UTC),
+        )
+    )
     await session.commit()
     await session.refresh(workspace)
     return {

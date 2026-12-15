@@ -144,9 +144,12 @@ services:
       KC_PROXY_HEADERS: xforwarded
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USERNAME:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-development-only}
+      CORE_DASHBOARD_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      CORE_GEOIP_DB_PATH: /opt/keycloak/geoip/GeoLite2-City.mmdb
     volumes:
       - ./infrastructure/keycloak/data-platform-realm.json:/opt/keycloak/data/import/data-platform-realm.json:ro
       - ./infrastructure/keycloak/themes/core:/opt/keycloak/themes/core:ro
+      - ./infrastructure/keycloak/geoip:/opt/keycloak/geoip:ro
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"
     depends_on:
@@ -160,6 +163,53 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
+
+  keycloak-provisioner:
+    image: python:3.12-alpine
+    profiles: ["identity", "full"]
+    restart: "no"
+    init: true
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      KEYCLOAK_BASE_URL: http://keycloak:8080
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-data-platform}
+      KEYCLOAK_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-development-only}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
+      GITHUB_OAUTH_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-}
+      SMTP_HOST_DOCKER: ${SMTP_HOST_DOCKER:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@data-platform.local}
+      SMTP_FROM_DISPLAY_NAME: ${SMTP_FROM_DISPLAY_NAME:-Core}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+    volumes:
+      - ./infrastructure/keycloak/configure_identity_providers.py:/opt/provision/configure_identity_providers.py:ro
+    command:
+      [
+        "python",
+        "/opt/provision/configure_identity_providers.py",
+        "--env-file",
+        "/dev/null",
+        "--configure-dashboard-client",
+        "--configure-smtp",
+      ]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    networks:
+      - internal
 
   mailpit:
     image: axllent/mailpit:v1.21.8
@@ -283,7 +333,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-no-reply@data-platform.local}
       SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
-      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3001}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3000}
       QDRANT_URL: http://qdrant:6333
       EMBEDDING_OPENAI_API_KEY: ${EMBEDDING_OPENAI_API_KEY:-}
       EMBEDDING_OLLAMA_URL: ${EMBEDDING_OLLAMA_URL_DOCKER:-http://ollama:11434}
@@ -301,6 +351,9 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/data-platform}
       OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:-data-platform-api}
+      OIDC_ACCESS_TOKEN_MAX_LIFETIME_SECONDS: ${OIDC_ACCESS_TOKEN_MAX_LIFETIME_SECONDS:-300}
+      KEYCLOAK_DELETION_CLIENT_ID: ${KEYCLOAK_DELETION_CLIENT_ID:-}
+      KEYCLOAK_DELETION_CLIENT_SECRET: ${KEYCLOAK_DELETION_CLIENT_SECRET:-}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
       API_KEY_DIGEST_SECRET: ${API_KEY_DIGEST_SECRET:-development-only-api-key-secret}
     volumes:
@@ -339,6 +392,8 @@ services:
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
         NEXT_PUBLIC_APP_ENV: ${NEXT_PUBLIC_APP_ENV:-development}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+        NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-}
+        NEXT_PUBLIC_STATUS_URL: ${NEXT_PUBLIC_STATUS_URL:-}
         NEXT_PUBLIC_KEYCLOAK_ISSUER: ${NEXT_PUBLIC_KEYCLOAK_ISSUER:-http://localhost:8080/realms/data-platform}
     profiles: ["full"]
     restart: unless-stopped
@@ -349,6 +404,8 @@ services:
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
       NEXT_PUBLIC_APP_ENV: ${NEXT_PUBLIC_APP_ENV:-development}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_DOCS_URL: ${NEXT_PUBLIC_DOCS_URL:-}
+      NEXT_PUBLIC_STATUS_URL: ${NEXT_PUBLIC_STATUS_URL:-}
       NEXT_PUBLIC_KEYCLOAK_ISSUER: ${NEXT_PUBLIC_KEYCLOAK_ISSUER:-http://localhost:8080/realms/data-platform}
       OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
       REDIS_URL: redis://redis:6379/0
@@ -402,6 +459,10 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       ORCHESTRATION_MAX_PARALLEL_TASKS: ${ORCHESTRATION_MAX_PARALLEL_TASKS:-8}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/data-platform}
+      OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
+      KEYCLOAK_DELETION_CLIENT_ID: ${KEYCLOAK_DELETION_CLIENT_ID:-}
+      KEYCLOAK_DELETION_CLIENT_SECRET: ${KEYCLOAK_DELETION_CLIENT_SECRET:-}
       ORCHESTRATION_MAX_PARALLEL_RUNS: ${ORCHESTRATION_MAX_PARALLEL_RUNS:-16}
       ORCHESTRATION_TASK_TIMEOUT_SECONDS: ${ORCHESTRATION_TASK_TIMEOUT_SECONDS:-300}
       ORCHESTRATION_MAX_ATTEMPTS: ${ORCHESTRATION_MAX_ATTEMPTS:-3}

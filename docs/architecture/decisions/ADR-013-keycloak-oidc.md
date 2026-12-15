@@ -65,3 +65,65 @@
   Next.js to Redis only through the isolated `auth_sessions` network; production
   deployments must configure `REDIS_URL` with the required authentication and
   TLS. See [flow 26](../../flowcharts/26-phase03-oidc-session-provisioning.md).
+- Security and account lifecycle follow-up (2026-12-15): Require refresh-token
+  rotation with zero token reuse, retain authentication audit events, and send
+  verified users security emails for credential/MFA changes and successful
+  logins from a previously unseen source IP. The source-IP comparison is a
+  risk signal, not geo-location or device recognition. Core account deletion
+  disables and anonymizes the application identity, removes memberships,
+  records workspace audit events, revokes all Core dashboard sessions for the
+  subject, and blocks further API authorization. A durable worker deletes the
+  upstream Keycloak identity through a dedicated service client with the
+  `manage-users` role and retries failures. Workspace ownership must be
+  transferred first. The API returns 503 before mutation when the deletion
+  client is unconfigured. A disposable Chromium account-deletion flow completed
+  through the worker and Keycloak Admin API locally. Dashboard security
+  settings expose a per-identity session inventory and selective/all-session
+  revocation; Redis indexes use hashed subjects and session keys, and
+  UI-visible record IDs are non-bearer identifiers. Provider-session
+  invalidation after deletion passed later local acceptance; production email
+  delivery still needs external acceptance. See
+  [flow 81](../../flowcharts/81-account-deletion.md).
+- Workspace route protection follow-up (2026-12-15): The Next.js server layout
+  validates the opaque session against Redis before rendering workspace pages.
+  The BFF independently validates the session for every API request; FastAPI
+  remains authoritative for workspace and permission checks. Server-side
+  environment resolution fails closed in a production Node runtime when app
+  environment labels are absent. Explicit local development remains the only
+  authentication bypass.
+- Expired-action recovery follow-up (2026-12-16): Keep verification and
+  password action links in Keycloak. For admin-issued links that have no client
+  context after expiry, the Core theme reads `CORE_DASHBOARD_URL` through
+  `theme.properties` and offers a fresh dashboard sign-in. Compose supplies the
+  dashboard origin to Keycloak; the configured Keycloak client base URL is
+  aligned with that origin for lost-cookie restarts. The browser acceptance uses
+  one-second admin action links, a fresh verification link in another tab, and
+  an actual missing `KC_RESTART` cookie. The dashboard creates a new OIDC
+  transaction rather than restoring the expired one. See flowchart 27.
+- Security-alert and deletion acceptance (2026-12-16): Live local browser and
+  Keycloak checks confirmed password-change and TOTP-enrollment emails,
+  a changed-source-address login email, and rejection of a pre-deletion
+  refresh token after Core's worker deleted the upstream identity. The
+  changed-address check remains an IP comparison, not device or geographic
+  anomaly detection. See flowchart 81.
+- Login-risk and immediate revocation follow-up (2026-12-16): Keycloak's event
+  listener evaluates changed source address, a hash of bounded User-Agent and
+  language headers, changed GeoIP country, implausible travel between GeoIP
+  city centers, and three recent failed attempts before successful sign-in.
+  Signals generate notification email and do not automatically deny a login.
+  Device recognition is a browser-header heuristic; country and distance
+  require a maintained City-format MMDB file mounted read-only at
+  `/opt/keycloak/geoip/GeoLite2-City.mmdb`. Missing or unmapped GeoIP data
+  disables only the geographic signals. The raw browser headers are never
+  stored; Keycloak retains at most ten hashes per user. The database is an
+  operational dependency and must be refreshed separately without committing
+  licensed data. See flowchart 82.
+- Direct API logout records a hashed per-subject Redis cutoff before invoking
+  Keycloak Admin API session logout. Every bearer-authenticated API request
+  checks that cutoff after JWT signature validation and fails closed if Redis
+  is unavailable. Tokens issued at or before the cutoff are rejected with 401;
+  the cutoff expires after the maximum accepted access-token lifetime plus
+  skew and margin. FastAPI rejects JWTs longer-lived than the configured
+  maximum (300 seconds by default), which must match the realm policy. This
+  closes the post-logout access-token window for direct API requests without
+  storing raw tokens. See flowchart 26.

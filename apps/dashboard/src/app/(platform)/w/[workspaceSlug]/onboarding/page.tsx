@@ -1,4 +1,4 @@
-import { WorkspaceOnboarding } from "@/features/workspaces/workspace-onboarding";
+import { redirect } from "next/navigation";
 
 export default async function WorkspaceOnboardingPage({
   params,
@@ -6,5 +6,5 @@ export default async function WorkspaceOnboardingPage({
   params: Promise<{ workspaceSlug: string }>;
 }) {
   const { workspaceSlug } = await params;
-  return <WorkspaceOnboarding slug={workspaceSlug} />;
+  redirect(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
 }

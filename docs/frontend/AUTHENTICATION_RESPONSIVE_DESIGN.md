@@ -1,13 +1,15 @@
 # Authentication Responsive Design
 
-## Desktop
+## All viewports
 
-At widths above `900px`, authentication and architecture share a split-screen grid. The form remains no more than `400px` wide.
-
-## Tablet
-
-At widths up to `900px`, the panels stack. The architecture remains visible and uses a bounded width.
+Dashboard authentication routes use one centered column at every viewport
+width. The top header spans the page, with the logo at the left and theme
+toggle at the right; the centered form is capped at `400px`. Sign-in, email
+verification, and authentication recovery use the same layout.
 
 ## Mobile
 
-At widths up to `600px`, the architecture panel is hidden, the authentication panel fills the viewport, and horizontal overflow is prevented. The layout supports safe-area padding and natural vertical scrolling.
+The single column fills the available viewport height, supports safe-area
+padding and natural vertical scrolling, and prevents horizontal overflow.
+Keycloak-hosted credential and MFA pages remain outside the dashboard
+application, but use the same single-column, centered layout in their theme.

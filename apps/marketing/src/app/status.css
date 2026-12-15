@@ -1,0 +1,370 @@
+body:has(.public-status-page) > .site-header,
+body:has(.public-status-page) > .site-footer {
+  display: none;
+}
+
+.public-status-page {
+  --paper: #101113;
+  --surface: #151619;
+  --ink: #f0f1f2;
+  --muted: #a7aaae;
+  --line: #303236;
+  --focus: #65d9a1;
+  --status-green: #20c783;
+  --status-amber: #e2ad43;
+  --status-orange: #ef8647;
+  --status-red: #ed5c62;
+  --status-blue: #70a9ed;
+  --status-gray: #959ba1;
+  display: flex;
+  min-height: 100vh;
+  min-height: 100svh;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.public-status-header,
+.public-status-footer {
+  background: var(--surface);
+}
+
+.public-status-header {
+  border-bottom: 1px solid var(--line);
+}
+
+.public-status-header-inner,
+.public-status-footer-inner {
+  display: flex;
+  width: min(1120px, calc(100% - 48px));
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-inline: auto;
+}
+
+.public-status-header-inner {
+  min-height: 68px;
+}
+
+.public-status-brand {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.public-status-brand .brand-wordmark {
+  width: 88px;
+  height: 36px;
+  filter: brightness(0) invert(1);
+}
+
+.public-status-title {
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+  font-weight: 600;
+}
+
+.public-status-nav a,
+.public-status-footer a {
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+  text-decoration: none;
+  text-underline-offset: 4px;
+}
+
+.public-status-nav a:hover,
+.public-status-footer a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.public-status-main {
+  width: 100%;
+  flex: 1;
+  padding-block: clamp(36px, 6vw, 64px) 56px;
+}
+
+.public-status-container {
+  width: min(1000px, calc(100% - 48px));
+  margin-inline: auto;
+}
+
+.status-overview {
+  margin-bottom: clamp(32px, 5vw, 48px);
+}
+
+.status-overview-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.status-overview-title .status-dot {
+  width: 10px;
+  height: 10px;
+}
+
+.status-overview h1 {
+  margin: 0;
+  font-size: var(--marketing-font-2xl);
+  font-weight: 620;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.status-last-checked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+}
+
+.status-last-checked button {
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+}
+
+.status-last-checked button:hover:not(:disabled) {
+  background: #222428;
+}
+
+.status-last-checked button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--status-gray);
+}
+
+.status-dot--operational {
+  background: var(--status-green);
+}
+
+.status-dot--degraded {
+  background: var(--status-amber);
+}
+
+.status-dot--partial_outage {
+  background: var(--status-orange);
+}
+
+.status-dot--major_outage {
+  background: var(--status-red);
+}
+
+.status-dot--maintenance {
+  background: var(--status-blue);
+}
+
+.status-dot--unknown {
+  background: var(--status-gray);
+}
+
+.status-refresh-warning {
+  margin-top: -24px;
+  margin-bottom: 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+}
+
+.status-content-section {
+  display: grid;
+  gap: 16px;
+}
+
+.status-group {
+  padding: 14px 16px 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.status-group h2 {
+  margin: 0 0 4px;
+  font-size: var(--marketing-font-base);
+  font-weight: 620;
+}
+
+.status-service-row {
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.status-service-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.status-service-row h3 {
+  margin: 0;
+  font-size: var(--marketing-font-base);
+  font-weight: 500;
+}
+
+.status-service-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--marketing-font-sm);
+  white-space: nowrap;
+}
+
+.status-service-status--operational {
+  color: var(--status-green);
+}
+
+.status-service-status--degraded {
+  color: var(--status-amber);
+}
+
+.status-service-status--partial_outage {
+  color: var(--status-orange);
+}
+
+.status-service-status--major_outage {
+  color: var(--status-red);
+}
+
+.status-service-status--maintenance {
+  color: var(--status-blue);
+}
+
+.status-service-status--unknown {
+  color: var(--status-gray);
+}
+
+.status-uptime-track {
+  display: grid;
+  grid-template-columns: repeat(90, minmax(2px, 1fr));
+  gap: 3px;
+  min-width: 0;
+}
+
+.status-uptime-segment {
+  display: block;
+  height: 16px;
+  border-radius: 2px;
+  background: #73797e;
+}
+
+.status-uptime-segment--operational {
+  background: var(--status-green);
+}
+
+.status-uptime-segment--degraded {
+  background: var(--status-amber);
+}
+
+.status-uptime-segment--outage {
+  background: var(--status-red);
+}
+
+.status-uptime-segment--unknown {
+  background: #73797e;
+}
+
+.status-history-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+}
+
+.status-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+}
+
+.public-status-footer {
+  border-top: 1px solid var(--line);
+}
+
+.public-status-footer-inner {
+  min-height: 64px;
+}
+
+.public-status-footer-inner p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--marketing-font-sm);
+}
+
+.public-status-page a:focus-visible,
+.public-status-page button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (max-width: 560px) {
+  .public-status-header-inner,
+  .public-status-footer-inner,
+  .public-status-container {
+    width: calc(100% - 32px);
+  }
+
+  .public-status-header-inner {
+    min-height: 60px;
+  }
+
+  .public-status-brand {
+    gap: 14px;
+  }
+
+  .public-status-title {
+    padding-left: 14px;
+  }
+
+  .public-status-main {
+    padding-top: 36px;
+  }
+
+  .status-group {
+    padding-inline: 12px;
+  }
+
+  .status-service-heading {
+    align-items: flex-start;
+  }
+
+  .status-uptime-track {
+    grid-template-columns: repeat(90, minmax(1px, 1fr));
+    gap: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .public-status-page *,
+  .public-status-page *::before,
+  .public-status-page *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

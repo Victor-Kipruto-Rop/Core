@@ -14,5 +14,11 @@
     "test:e2e": "pnpm --filter @platform/dashboard test:e2e",
     "build": "pnpm --filter @platform/dashboard build",
     "dev": "pnpm --filter @platform/dashboard dev"
+  },
+  "pnpm": {
+    "overrides": {
+      "next>postcss": "8.5.23",
+      "next>sharp": "0.35.5"
+    }
   }
 }

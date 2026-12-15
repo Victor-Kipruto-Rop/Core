@@ -3,7 +3,7 @@ from typing import Any
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from platform_auth import TokenValidator
+from platform_auth import AuthenticationError, TokenValidator
 
 
 @pytest.mark.asyncio
@@ -43,3 +43,7 @@ async def test_validator_reads_kid_from_jwt_header() -> None:
 
     assert claims.subject == "test-user"
     assert claims.audience == "data-platform-api"
+    assert claims.issued_at == 1700000000
+    validator.max_token_lifetime_seconds = 300
+    with pytest.raises(AuthenticationError, match="lifetime exceeds policy"):
+        await validator.validate(token)

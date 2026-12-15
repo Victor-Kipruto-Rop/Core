@@ -3,8 +3,13 @@ import { ArrowLeft } from "lucide-react";
 import { BrandLogo } from "@/components/branding/brand-logo";
 import { WorkspaceCreateForm } from "@/features/workspaces/workspace-create-form";
 import { BRAND } from "@/lib/branding/brand-config";
+import { requireDashboardSession } from "@/lib/auth/server-route-guard";
 
-export default function CreateWorkspacePage() {
+export const dynamic = "force-dynamic";
+
+export default async function CreateWorkspacePage() {
+  await requireDashboardSession("/workspaces/new");
+
   return (
     <main className="entry-page" id="main-content">
       <section className="workspace-picker-card">

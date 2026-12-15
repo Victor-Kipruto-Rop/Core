@@ -11,6 +11,8 @@ from .endpoints import (
     knowledge_bases,
     memberships,
     monitoring,
+    notification_alerts,
+    notification_escalation,
     notification_management,
     notifications,
     pipeline_runs,
@@ -18,9 +20,11 @@ from .endpoints import (
     pipeline_triggers,
     pipelines,
     processing,
+    projects,
     rag,
     rag_playground,
     security,
+    status,
     storage,
     users,
     workspaces,
@@ -32,6 +36,7 @@ router.include_router(connectors.router)
 router.include_router(connector_operations.router)
 router.include_router(data_sources.router)
 router.include_router(pipelines.router)
+router.include_router(projects.router)
 router.include_router(pipeline_schedules.router)
 router.include_router(pipeline_triggers.router)
 router.include_router(datasets.router)
@@ -39,6 +44,7 @@ router.include_router(catalog.router)
 router.include_router(knowledge_bases.router)
 router.include_router(rag.router)
 router.include_router(rag_playground.router)
+router.include_router(status.router)
 router.include_router(audit_logs.router)
 router.include_router(pipeline_runs.router)
 router.include_router(auth.router)
@@ -50,5 +56,7 @@ router.include_router(processing.router)
 router.include_router(monitoring.router)
 router.include_router(notifications.router)
 router.include_router(notification_management.router)
+router.include_router(notification_alerts.router)
+router.include_router(notification_escalation.router)
 router.include_router(storage.router)
 router.include_router(storage.storage_router)

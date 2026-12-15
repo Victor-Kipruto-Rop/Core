@@ -7,6 +7,7 @@ def test_development_defaults_are_safe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("POSTGRES_HOST", raising=False)
     monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("DASHBOARD_PUBLIC_URL", raising=False)
     settings = Settings(app_env="development", _env_file=None)
     assert settings.app_env == "development"
     assert settings.app_name == "Core API"
@@ -79,6 +80,8 @@ def test_distributed_execution_requires_shared_s3_output_storage() -> None:
             raw_storage_backend="s3",
             dagster_s3_bucket="private-step-outputs",
             dagster_postgres_db="data_platform",
+            database_url=None,
+            postgres_db="data_platform",
             _env_file=None,
         )
 
@@ -186,3 +189,83 @@ def test_production_requires_kms_key_configuration() -> None:
             **valid_production_settings(credential_kms_key_id=""),
             _env_file=None,
         )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"s3_access_key": "development-only"}, "S3_ACCESS_KEY"),
+        ({"s3_secret_key": "development-only"}, "S3_SECRET_KEY"),
+        ({"smtp_from": "no-reply@example.local"}, "SMTP_FROM"),
+        ({"api_key_digest_secret": "short"}, "API_KEY_DIGEST_SECRET"),
+    ],
+)
+def test_production_rejects_weak_storage_and_sender_configuration(
+    overrides: dict[str, str], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Settings(**valid_production_settings(**overrides), _env_file=None)
+
+
+def valid_staging_settings(**overrides: str | int | bool) -> dict[str, str | int | bool]:
+    return {
+        "app_env": "staging",
+        "app_debug": False,
+        "postgres_password": "strong-postgres-secret",
+        "s3_access_key": "storage-user",
+        "s3_secret_key": "strong-storage-secret",
+        "api_cors_origins": "https://app.staging.example.com",
+        "api_base_url": "https://api.staging.example.com",
+        "dashboard_public_url": "https://app.staging.example.com",
+        "oidc_issuer": "https://identity.staging.example.com/realms/platform",
+        "credential_encryption_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "api_key_digest_secret": "a" * 64,
+        **overrides,
+    }
+
+
+def test_staging_accepts_explicit_secure_configuration() -> None:
+    settings = Settings(**valid_staging_settings(), _env_file=None)
+
+    assert settings.app_env == "staging"
+    assert settings.api_base_url == "https://api.staging.example.com"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"app_debug": True}, "APP_DEBUG"),
+        ({"s3_secret_key": "development-only"}, "S3_SECRET_KEY"),
+        ({"api_cors_origins": "http://app.staging.example.com"}, "API_CORS_ORIGINS"),
+        ({"dashboard_public_url": "http://app.staging.example.com"}, "DASHBOARD_PUBLIC_URL"),
+        ({"api_key_digest_secret": "short"}, "API_KEY_DIGEST_SECRET"),
+        ({"credential_encryption_key": ""}, "CREDENTIAL_ENCRYPTION_KEY"),
+    ],
+)
+def test_staging_rejects_unsafe_configuration(
+    overrides: dict[str, str | bool], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Settings(**valid_staging_settings(**overrides), _env_file=None)
+
+
+def test_endpoint_and_host_configuration_normalizes_safe_values() -> None:
+    settings = Settings(
+        connector_allowed_hosts=" Example.COM, api.example.com ",
+        notification_webhook_allowed_hosts=" Hooks.EXAMPLE.com ",
+        platform_admin_subjects=" admin-one, admin-two ",
+        prometheus_url="https://metrics.example.com/",
+        _env_file=None,
+    )
+    assert settings.connector_allowed_hosts == ["example.com", "api.example.com"]
+    assert settings.notification_webhook_allowed_hosts == ["hooks.example.com"]
+    assert settings.platform_admin_subjects == ["admin-one", "admin-two"]
+    assert settings.prometheus_url == "https://metrics.example.com"
+
+
+@pytest.mark.parametrize(
+    "endpoint", ["metrics.example.com", "https://user:pass@metrics.example.com"]
+)
+def test_monitoring_endpoint_rejects_relative_or_embedded_credentials(endpoint: str) -> None:
+    with pytest.raises(ValidationError, match="Monitoring endpoints"):
+        Settings(prometheus_url=endpoint, _env_file=None)

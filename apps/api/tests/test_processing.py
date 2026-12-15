@@ -10,6 +10,7 @@ from platform_api.api.v1.endpoints.processing import ProcessingRunCreate, create
 from platform_api.connectors.storage import LocalRawObjectStore
 from platform_api.core.auth import Principal
 from platform_api.core.workspace_context import WorkspaceContext
+from platform_api.models.audit import OutboxEvent
 from platform_api.models.dataset import Dataset, DatasetVersion
 from platform_api.models.processing import ProcessingRun
 from platform_api.orchestration.dag import DagValidationError, validate_definition
@@ -292,6 +293,12 @@ async def test_processing_dataset_version_checksum_matches_parquet_object(
     ]
     assert response["data"]["valid_record_count"] == 1
     assert response["data"]["quarantine_record_count"] == 1
+    events = [row for row in session.rows if isinstance(row, OutboxEvent)]
+    assert {row.event_type for row in events} >= {
+        "processing.completed",
+        "catalog.profile_completed",
+        "quality.degraded",
+    }
 
 
 def test_processing_dag_nodes_are_available_with_valid_configs() -> None:

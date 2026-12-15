@@ -11,7 +11,7 @@ import { ApiError, errorMessage } from "@/lib/api/errors";
 import { BrandLogo } from "@/components/branding/brand-logo";
 import { AuthExperience } from "@/components/auth/auth-experience";
 import { PendingWorkspaceInvitations } from "@/features/invitations/pending-workspace-invitations";
-import { WorkspaceCreateForm } from "@/features/workspaces/workspace-create-form";
+import { FoundationReadiness } from "@/features/overview/foundation-readiness";
 import { queryKeys } from "@/lib/query-keys";
 import { BRAND } from "@/lib/branding/brand-config";
 
@@ -35,6 +35,19 @@ export default function Home() {
     enabled:
       identityQuery.isSuccess && identityQuery.data.email_verified === true,
   });
+  const singleWorkspace = workspacesQuery.data?.[0];
+  const accessQuery = useQuery({
+    queryKey: queryKeys.access(singleWorkspace?.id ?? ""),
+    queryFn: async ({ signal }) => {
+      if (!singleWorkspace) throw new Error("Workspace not found.");
+      return (await api.workspaceContext(singleWorkspace.id, signal)).data;
+    },
+    enabled: Boolean(
+      singleWorkspace &&
+      pendingInvitationsQuery.isSuccess &&
+      pendingInvitationsQuery.data.length === 0,
+    ),
+  });
   useEffect(() => {
     if (identityQuery.isSuccess && !identityQuery.data.email_verified) {
       router.replace("/auth/verify");
@@ -43,26 +56,53 @@ export default function Home() {
 
   useEffect(() => {
     if (
-      workspacesQuery.data?.length === 1 &&
+      singleWorkspace &&
+      pendingInvitationsQuery.isSuccess &&
+      pendingInvitationsQuery.data.length === 0 &&
+      accessQuery.isSuccess
+    ) {
+      router.replace(
+        accessQuery.data.onboarding_completed
+          ? `/w/${encodeURIComponent(singleWorkspace.slug)}/overview`
+          : `/onboarding/${encodeURIComponent(singleWorkspace.slug)}`,
+      );
+    }
+  }, [
+    accessQuery.data,
+    accessQuery.isSuccess,
+    pendingInvitationsQuery.data,
+    pendingInvitationsQuery.isSuccess,
+    router,
+    singleWorkspace,
+    workspacesQuery.data,
+  ]);
+  useEffect(() => {
+    if (
+      workspacesQuery.isSuccess &&
+      workspacesQuery.data.length === 0 &&
       pendingInvitationsQuery.isSuccess &&
       pendingInvitationsQuery.data.length === 0
     ) {
-      router.replace(
-        `/w/${encodeURIComponent(workspacesQuery.data[0].slug)}/overview`,
-      );
+      router.replace("/onboarding");
     }
   }, [
     pendingInvitationsQuery.data,
     pendingInvitationsQuery.isSuccess,
     router,
     workspacesQuery.data,
+    workspacesQuery.isSuccess,
   ]);
 
   if (
     identityQuery.isPending ||
     (identityQuery.isSuccess &&
       identityQuery.data.email_verified === true &&
-      (workspacesQuery.isPending || pendingInvitationsQuery.isPending))
+      (workspacesQuery.isPending ||
+        pendingInvitationsQuery.isPending ||
+        (singleWorkspace &&
+          pendingInvitationsQuery.isSuccess &&
+          pendingInvitationsQuery.data.length === 0 &&
+          accessQuery.isPending)))
   ) {
     return (
       <main className="entry-page" id="main-content">
@@ -88,6 +128,7 @@ export default function Home() {
     }
     return (
       <main className="entry-page" id="main-content">
+        <FoundationReadiness />
         <section
           aria-labelledby="session-error-title"
           className="entry-card entry-session-error"
@@ -128,6 +169,7 @@ export default function Home() {
   if (workspacesQuery.isError) {
     return (
       <main className="entry-page" id="main-content">
+        <FoundationReadiness />
         <section className="entry-card">
           <p className="eyebrow">Workspace console</p>
           <h1>Workspace list unavailable</h1>
@@ -152,6 +194,7 @@ export default function Home() {
   if (pendingInvitationsQuery.isError) {
     return (
       <main className="entry-page" id="main-content">
+        <FoundationReadiness />
         <section className="entry-card">
           <p className="eyebrow">Workspace invitations</p>
           <h1>Invitations could not be checked</h1>
@@ -161,6 +204,26 @@ export default function Home() {
           <button
             className="button button-secondary"
             onClick={() => void pendingInvitationsQuery.refetch()}
+            type="button"
+          >
+            Try again
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (singleWorkspace && accessQuery.isError) {
+    return (
+      <main className="entry-page" id="main-content">
+        <FoundationReadiness />
+        <section className="entry-card">
+          <p className="eyebrow">Workspace access</p>
+          <h1>Workspace setup status unavailable</h1>
+          <p className="entry-description">{errorMessage(accessQuery.error)}</p>
+          <button
+            className="button button-secondary"
+            onClick={() => void accessQuery.refetch()}
             type="button"
           >
             Try again
@@ -197,7 +260,7 @@ export default function Home() {
                     key={workspace.id}
                     onClick={() =>
                       router.push(
-                        `/w/${encodeURIComponent(workspace.slug)}/overview`,
+                        `/onboarding/${encodeURIComponent(workspace.slug)}`,
                       )
                     }
                     type="button"
@@ -255,7 +318,7 @@ export default function Home() {
                 key={workspace.id}
                 onClick={() =>
                   router.push(
-                    `/w/${encodeURIComponent(workspace.slug)}/overview`,
+                    `/onboarding/${encodeURIComponent(workspace.slug)}`,
                   )
                 }
                 type="button"
@@ -284,20 +347,9 @@ export default function Home() {
 
   return (
     <main className="entry-page" id="main-content">
-      <section className="workspace-picker-card">
-        <div className="entry-brand">
-          <span className="brand-mark">
-            <BrandLogo aria-hidden="true" />
-          </span>
-          <span>{BRAND.name}</span>
-        </div>
-        <p className="eyebrow">Get started</p>
-        <h1>Create your first workspace</h1>
-        <p className="entry-description">
-          Workspaces isolate platform metadata and access. Create one to begin.
-        </p>
-        <WorkspaceCreateForm />
-      </section>
+      <div className="entry-loading" role="status">
+        Opening your onboarding…
+      </div>
     </main>
   );
 }

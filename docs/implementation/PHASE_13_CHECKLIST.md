@@ -31,6 +31,15 @@ Status: IN PROGRESS — the local-provider browser workflow and populated restar
 - [ ] Benchmark throughput, latency distributions, resources, recall and relevance at representative sizes through 1m vectors. A 100k-point synthetic Qdrant-only microbenchmark is recorded in the Phase 12 report; full indexing, semantic relevance, detailed resource profiling and the 1m stage remain open.
 - [x] Record populated-index and cited-answer restart persistence. A full-stack restart preserved two Qdrant points, the completed answer and its citation; both were reopened in the authenticated dashboard.
 
+## 2026-12-13 evidence refresh
+
+- [x] Run the focused Phase 13 backend suite: 40 passed, 1 live-infrastructure test skipped by its opt-in flag, 1 Pydantic warning.
+- [x] Run the live PostgreSQL conversation-turn acceptance against the internal Core database: 1 passed in 19.04 seconds.
+- [ ] Complete remote-object-store analytical query acceptance.
+- [ ] Complete provider/retrieval fault, retry and streaming-recovery acceptance.
+- [ ] Complete corpus-level reranking relevance and 1k–1m scale/relevance benchmarks.
+- [ ] Reconcile external-provider billing and usage only with funded, authorized credentials.
+
 ## Verification snapshot
 
 - Migration `c72a1e9b4d30` was applied to the live PostgreSQL database after `9b14d2c8a6f1`.

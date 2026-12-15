@@ -5,44 +5,132 @@ import { ArrowRight, CheckCircle2, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api, type WorkspaceOnboardingState } from "@/lib/api/client";
+import {
+  api,
+  type OrganizationProfile,
+  type Project,
+  type WorkspaceAccess,
+  type Workspace,
+  type WorkspaceOnboardingState,
+} from "@/lib/api/client";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/query-keys";
 
-type SetupStep = "preferences" | "team" | "source" | "review";
+type InfrastructureProvider = "minio" | "aws_s3" | "cloudflare_r2";
+type SetupStep =
+  | "profile"
+  | "preferences"
+  | "team"
+  | "project"
+  | "infrastructure"
+  | "source"
+  | "destination"
+  | "pipeline"
+  | "review";
+
+type OnboardingConfig = {
+  infrastructure_provider?: InfrastructureProvider;
+  destination_skipped?: boolean;
+  pipeline_skipped?: boolean;
+};
 
 const setupSteps: { id: SetupStep; label: string }[] = [
+  { id: "profile", label: "Workspace" },
   { id: "preferences", label: "Preferences" },
   { id: "team", label: "Invite team" },
+  { id: "project", label: "First project" },
+  { id: "infrastructure", label: "Infrastructure" },
   { id: "source", label: "Connect data source" },
+  { id: "destination", label: "Destination" },
+  { id: "pipeline", label: "First pipeline" },
   { id: "review", label: "Review" },
 ];
 
-function firstIncompleteStep(state: WorkspaceOnboardingState): SetupStep {
+function readOnboardingConfig(
+  settings: Record<string, unknown>,
+): OnboardingConfig {
+  const raw = settings.onboarding;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const value = raw as Record<string, unknown>;
+  const provider = value.infrastructure_provider;
+  return {
+    ...(provider === "minio" ||
+    provider === "aws_s3" ||
+    provider === "cloudflare_r2"
+      ? { infrastructure_provider: provider }
+      : {}),
+    ...(typeof value.destination_skipped === "boolean"
+      ? { destination_skipped: value.destination_skipped }
+      : {}),
+    ...(typeof value.pipeline_skipped === "boolean"
+      ? { pipeline_skipped: value.pipeline_skipped }
+      : {}),
+  };
+}
+
+function isInfrastructureProvider(
+  value: string,
+): value is InfrastructureProvider {
+  return value === "minio" || value === "aws_s3" || value === "cloudflare_r2";
+}
+
+function isOrganizationSize(
+  value: string,
+): value is NonNullable<OrganizationProfile["size"]> {
+  return ["1-10", "11-50", "51-200", "201-1000", "1000+"].includes(value);
+}
+
+function firstIncompleteStep(
+  state: WorkspaceOnboardingState,
+  config: OnboardingConfig,
+  profileComplete: boolean,
+  hasProject: boolean,
+  hasDestination: boolean,
+  hasPipeline: boolean,
+): SetupStep {
+  if (!profileComplete) return "profile";
   if (!state.preferences_completed) return "preferences";
   if (state.team_status === "not_started") return "team";
+  if (!hasProject) return "project";
+  if (!config.infrastructure_provider) return "infrastructure";
   if (
     state.source_status === "not_started" ||
     state.source_status === "pending"
   ) {
     return "source";
   }
+  if (!hasDestination && !config.destination_skipped) return "destination";
+  if (!hasPipeline && !config.pipeline_skipped) return "pipeline";
   return "review";
+}
+
+function isSourceComplete(state: WorkspaceOnboardingState): boolean {
+  return ["connected", "skipped"].includes(state.source_status);
+}
+
+function isProfileComplete(workspace: Workspace): boolean {
+  return (
+    workspace.workspace_type !== "organization" ||
+    (workspace.organization_profile?.organization_name.trim().length ?? 0) >= 2
+  );
+}
+
+function projectFromList(projects: Project[] | undefined): Project | undefined {
+  return projects?.[0];
 }
 
 export function WorkspaceProvisioningWizard({
   slug,
-  workspaceId,
-  workspaceName,
-  workspaceDescription,
+  workspace,
 }: {
   slug: string;
-  workspaceId: string;
-  workspaceName: string;
-  workspaceDescription: string | null;
+  workspace: Workspace;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const workspaceId = workspace.id;
+  const workspaceName = workspace.name;
+  const workspaceDescription = workspace.description;
   const onboardingKey = queryKeys.workspaceOnboarding(workspaceId);
   const setupQuery = useQuery({
     queryKey: onboardingKey,
@@ -50,6 +138,7 @@ export function WorkspaceProvisioningWizard({
       (await api.workspaceOnboarding(workspaceId, signal)).data,
   });
   const [selectedStep, setSelectedStep] = useState<SetupStep>();
+  const [completionConfirmed, setCompletionConfirmed] = useState(false);
   const [defaultSyncMode, setDefaultSyncMode] = useState<
     "full_refresh" | "incremental" | "streaming"
   >("full_refresh");
@@ -58,10 +147,53 @@ export function WorkspaceProvisioningWizard({
   const [inviteDelivery, setInviteDelivery] = useState<
     "sent" | "failed" | undefined
   >();
+  const [config, setConfig] = useState<OnboardingConfig>(() =>
+    readOnboardingConfig(workspace.settings),
+  );
+  const [organizationProfile, setOrganizationProfile] =
+    useState<OrganizationProfile>(() => ({
+      organization_name:
+        workspace.organization_profile?.organization_name ?? "",
+      legal_name: workspace.organization_profile?.legal_name ?? "",
+      website: workspace.organization_profile?.website ?? "",
+      industry: workspace.organization_profile?.industry ?? "",
+      size: workspace.organization_profile?.size ?? null,
+    }));
+  const [projectName, setProjectName] = useState("");
+  const [projectDescription, setProjectDescription] = useState("");
+  const [infrastructureProvider, setInfrastructureProvider] =
+    useState<InfrastructureProvider>(
+      () => config.infrastructure_provider ?? "minio",
+    );
   const state = setupQuery.data;
   const savedSyncMode = state?.preferences.default_sync_mode;
+  const projectsQuery = useQuery({
+    queryKey: ["workspace", workspaceId, "projects"],
+    queryFn: ({ signal }) => api.projects(workspaceId, signal),
+  });
+  const destinationsQuery = useQuery({
+    queryKey: queryKeys.storageConnections(workspaceId),
+    queryFn: ({ signal }) => api.storageConnections(workspaceId, signal),
+  });
+  const pipelinesQuery = useQuery({
+    queryKey: queryKeys.pipelines(workspaceId, 1, ""),
+    queryFn: ({ signal }) => api.pipelines(workspaceId, { page: 1, signal }),
+  });
+  const savedProject = projectFromList(projectsQuery.data);
+  const hasDestination = (destinationsQuery.data?.length ?? 0) > 0;
+  const hasPipeline = (pipelinesQuery.data?.pagination.total_items ?? 0) > 0;
   const step =
-    selectedStep ?? (state ? firstIncompleteStep(state) : "preferences");
+    selectedStep ??
+    (state
+      ? firstIncompleteStep(
+          state,
+          config,
+          isProfileComplete(workspace),
+          Boolean(savedProject),
+          hasDestination,
+          hasPipeline,
+        )
+      : "preferences");
 
   useEffect(() => {
     if (savedSyncMode) setDefaultSyncMode(savedSyncMode);
@@ -82,6 +214,59 @@ export function WorkspaceProvisioningWizard({
     queryFn: async ({ signal }) =>
       (await api.workspaceOnboardingReadiness(workspaceId, signal)).data,
     enabled: step === "review",
+  });
+  const settingsMutation = useMutation({
+    mutationFn: (variables: {
+      config: OnboardingConfig;
+      nextStep?: SetupStep;
+    }) =>
+      api.updateWorkspace(workspaceId, {
+        settings: { ...workspace.settings, onboarding: variables.config },
+      }),
+    onSuccess: async (response, variables) => {
+      setConfig(readOnboardingConfig(response.data.settings));
+      queryClient.setQueryData(queryKeys.workspace(workspaceId), response.data);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
+      if (variables.nextStep) setSelectedStep(variables.nextStep);
+    },
+  });
+  const profileMutation = useMutation({
+    mutationFn: () => {
+      const name = organizationProfile.organization_name.trim();
+      if (name.length < 2) {
+        throw new Error("Enter an organization name.");
+      }
+      return api.updateWorkspace(workspaceId, {
+        organization_profile: {
+          ...organizationProfile,
+          organization_name: name,
+          legal_name: organizationProfile.legal_name?.trim() || null,
+          website: organizationProfile.website?.trim() || null,
+          industry: organizationProfile.industry?.trim() || null,
+        },
+      });
+    },
+    onSuccess: async (response) => {
+      queryClient.setQueryData(queryKeys.workspace(workspaceId), response.data);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
+      setSelectedStep("preferences");
+    },
+  });
+  const projectMutation = useMutation({
+    mutationFn: () => {
+      const name = projectName.trim();
+      if (name.length < 2) throw new Error("Enter a project name.");
+      return api.createProject(workspaceId, {
+        name,
+        description: projectDescription.trim() || null,
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["workspace", workspaceId, "projects"],
+      });
+      setSelectedStep("infrastructure");
+    },
   });
   const preferencesMutation = useMutation({
     mutationFn: () =>
@@ -134,17 +319,12 @@ export function WorkspaceProvisioningWizard({
       queryClient.invalidateQueries({
         queryKey: queryKeys.workspaceReadiness(workspaceId),
       });
-      setSelectedStep(payload.step === "team" ? "source" : "review");
+      setSelectedStep(payload.step === "team" ? "project" : "destination");
     },
   });
   const completeMutation = useMutation({
     mutationFn: () => api.completeWorkspaceOnboarding(workspaceId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.access(workspaceId),
-      });
-      router.replace(`/w/${encodeURIComponent(slug)}/overview`);
-    },
+    onSuccess: () => setCompletionConfirmed(true),
   });
 
   if (setupQuery.isPending) {
@@ -196,14 +376,87 @@ export function WorkspaceProvisioningWizard({
     preferencesMutation.error ??
     inviteMutation.error ??
     stepMutation.error ??
+    settingsMutation.error ??
+    profileMutation.error ??
+    projectMutation.error ??
     completeMutation.error;
   const invited =
     inviteDelivery !== "failed" &&
     (inviteDelivery === "sent" || (invitationsQuery.data?.length ?? 0) > 0);
   const readiness = readinessQuery.data;
-  const sourceHref = `/w/${encodeURIComponent(slug)}/data-sources?onboarding=1${
+  const firstIncomplete = firstIncompleteStep(
+    state,
+    config,
+    isProfileComplete(workspace),
+    Boolean(savedProject),
+    hasDestination,
+    hasPipeline,
+  );
+  const isComplete = (stepId: SetupStep) => {
+    if (stepId === "profile") return isProfileComplete(workspace);
+    if (stepId === "preferences") return state.preferences_completed;
+    if (stepId === "team") return state.team_status !== "not_started";
+    if (stepId === "project") return Boolean(savedProject);
+    if (stepId === "infrastructure")
+      return Boolean(config.infrastructure_provider);
+    if (stepId === "source") return isSourceComplete(state);
+    if (stepId === "destination")
+      return hasDestination || config.destination_skipped === true;
+    if (stepId === "pipeline")
+      return hasPipeline || config.pipeline_skipped === true;
+    return readiness?.ready === true && firstIncomplete === "review";
+  };
+  const sourceHref = `/onboarding/${encodeURIComponent(slug)}/data-sources?onboarding=1${
     state.source_id ? `&source_id=${encodeURIComponent(state.source_id)}` : ""
   }`;
+  const destinationHref = `/onboarding/${encodeURIComponent(slug)}/storage?onboarding=1${
+    config.infrastructure_provider
+      ? `&provider=${encodeURIComponent(config.infrastructure_provider)}`
+      : ""
+  }`;
+  const pipelineHref = `/onboarding/${encodeURIComponent(slug)}/pipelines?onboarding=1`;
+  const completedSteps = setupSteps.filter((item) =>
+    isComplete(item.id),
+  ).length;
+
+  if (completionConfirmed) {
+    return (
+      <main className="workspace-setup-page" id="main-content">
+        <section
+          aria-labelledby="workspace-complete-title"
+          className="workspace-setup-card"
+          role="status"
+        >
+          <CheckCircle2 aria-hidden="true" size={28} />
+          <p className="eyebrow">Setup complete</p>
+          <h1 id="workspace-complete-title">{workspaceName} is ready</h1>
+          <p className="workspace-setup-description">
+            Your onboarding progress is saved. You can configure any skipped
+            connections from the workspace later.
+          </p>
+          <div className="workspace-setup-actions">
+            <button
+              className="button button-primary"
+              onClick={() => {
+                queryClient.setQueryData<WorkspaceAccess>(
+                  queryKeys.access(workspaceId),
+                  (current) =>
+                    current
+                      ? { ...current, onboarding_completed: true }
+                      : current,
+                );
+                router.replace(`/w/${encodeURIComponent(slug)}/overview`);
+              }}
+              type="button"
+            >
+              Open workspace dashboard
+              <ArrowRight aria-hidden="true" size={15} />
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className="workspace-setup-page" id="main-content">
@@ -214,18 +467,26 @@ export function WorkspaceProvisioningWizard({
         <p className="eyebrow">Welcome to Core</p>
         <h1 id="workspace-setup-title">Set up {workspaceName}</h1>
         <p className="workspace-setup-description">
-          Finish the required preferences, optionally invite teammates and
-          connect a source, then verify workspace readiness.
+          Build a project foundation, choose where data should land, and connect
+          the first parts of your data flow. You can skip optional connections
+          and return later.
         </p>
+        <div
+          aria-label={`${completedSteps} of ${setupSteps.length} setup steps complete`}
+          className="workspace-setup-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={setupSteps.length}
+          aria-valuenow={completedSteps}
+        >
+          <span
+            style={{ width: `${(completedSteps / setupSteps.length) * 100}%` }}
+          />
+        </div>
         <nav aria-label="Workspace setup progress">
           <ol className="workspace-setup-steps">
             {setupSteps.map((item, index) => {
-              const isComplete =
-                (item.id === "preferences" && state.preferences_completed) ||
-                (item.id === "team" && state.team_status !== "not_started") ||
-                (item.id === "source" &&
-                  ["connected", "skipped"].includes(state.source_status)) ||
-                (item.id === "review" && readiness?.ready === true);
+              const complete = isComplete(item.id);
               return (
                 <li key={item.id}>
                   <button
@@ -239,7 +500,7 @@ export function WorkspaceProvisioningWizard({
                     type="button"
                   >
                     <span className="workspace-setup-step-number">
-                      {isComplete ? (
+                      {complete ? (
                         <CheckCircle2 aria-hidden="true" size={16} />
                       ) : (
                         index + 1
@@ -257,6 +518,154 @@ export function WorkspaceProvisioningWizard({
           <div className="inline-alert error-alert" role="alert">
             {errorMessage(activeError)}
           </div>
+        )}
+
+        {step === "profile" && (
+          <section aria-labelledby="workspace-profile-title">
+            <h2 id="workspace-profile-title">Workspace profile</h2>
+            <p className="page-description">
+              This is the workspace you’ll use to build and share data
+              workflows.
+            </p>
+            <dl className="workspace-setup-review">
+              <div>
+                <dt>Workspace</dt>
+                <dd>{workspaceName}</dd>
+              </div>
+              <div>
+                <dt>Workspace type</dt>
+                <dd>
+                  {workspace.workspace_type === "organization"
+                    ? "Organization"
+                    : "Individual"}
+                </dd>
+              </div>
+              {workspace.organization_profile && (
+                <div>
+                  <dt>Organization</dt>
+                  <dd>
+                    {workspace.organization_profile.organization_name}
+                    {workspace.organization_profile.industry
+                      ? ` · ${workspace.organization_profile.industry}`
+                      : ""}
+                  </dd>
+                </div>
+              )}
+              {workspaceDescription && (
+                <div>
+                  <dt>Description</dt>
+                  <dd>{workspaceDescription}</dd>
+                </div>
+              )}
+            </dl>
+            {workspace.workspace_type === "organization" &&
+              !isProfileComplete(workspace) && (
+                <form
+                  className="workspace-setup-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    profileMutation.mutate();
+                  }}
+                >
+                  <label className="form-field">
+                    <span>
+                      Organization name <b aria-hidden="true">*</b>
+                    </span>
+                    <input
+                      autoComplete="organization"
+                      minLength={2}
+                      onChange={(event) =>
+                        setOrganizationProfile((current) => ({
+                          ...current,
+                          organization_name: event.target.value,
+                        }))
+                      }
+                      required
+                      value={organizationProfile.organization_name}
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>Legal name</span>
+                    <input
+                      onChange={(event) =>
+                        setOrganizationProfile((current) => ({
+                          ...current,
+                          legal_name: event.target.value,
+                        }))
+                      }
+                      value={organizationProfile.legal_name ?? ""}
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>Website</span>
+                    <input
+                      autoComplete="url"
+                      onChange={(event) =>
+                        setOrganizationProfile((current) => ({
+                          ...current,
+                          website: event.target.value,
+                        }))
+                      }
+                      type="url"
+                      value={organizationProfile.website ?? ""}
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>Industry</span>
+                    <input
+                      onChange={(event) =>
+                        setOrganizationProfile((current) => ({
+                          ...current,
+                          industry: event.target.value,
+                        }))
+                      }
+                      value={organizationProfile.industry ?? ""}
+                    />
+                  </label>
+                  <label className="form-field">
+                    <span>Organization size</span>
+                    <select
+                      onChange={(event) =>
+                        setOrganizationProfile((current) => ({
+                          ...current,
+                          size: isOrganizationSize(event.target.value)
+                            ? event.target.value
+                            : null,
+                        }))
+                      }
+                      value={organizationProfile.size ?? ""}
+                    >
+                      <option value="">Select size</option>
+                      <option value="1-10">1–10</option>
+                      <option value="11-50">11–50</option>
+                      <option value="51-200">51–200</option>
+                      <option value="201-1000">201–1,000</option>
+                      <option value="1000+">1,000+</option>
+                    </select>
+                  </label>
+                  <button
+                    className="button button-primary"
+                    disabled={profileMutation.isPending}
+                    type="submit"
+                  >
+                    {profileMutation.isPending ? "Saving…" : "Save profile"}
+                    <ArrowRight aria-hidden="true" size={15} />
+                  </button>
+                </form>
+              )}
+            {isProfileComplete(workspace) && (
+              <div className="workspace-setup-actions">
+                <button
+                  className="button button-primary"
+                  onClick={() => setSelectedStep("preferences")}
+                  type="button"
+                >
+                  Continue
+                  <ArrowRight aria-hidden="true" size={15} />
+                </button>
+              </div>
+            )}
+          </section>
         )}
 
         {step === "preferences" && (
@@ -438,6 +847,145 @@ export function WorkspaceProvisioningWizard({
           </section>
         )}
 
+        {step === "project" && (
+          <section aria-labelledby="workspace-project-title">
+            <h2 id="workspace-project-title">Create your first project</h2>
+            <p className="page-description">
+              Projects give your team a named place to organize related data
+              work.
+            </p>
+            {projectsQuery.isPending ? (
+              <div className="entry-loading" role="status">
+                <LoaderCircle aria-hidden="true" className="spin" size={16} />
+                Checking existing projects
+              </div>
+            ) : projectsQuery.isError ? (
+              <div className="inline-alert error-alert" role="alert">
+                {errorMessage(projectsQuery.error)}
+                <button
+                  className="text-button"
+                  onClick={() => void projectsQuery.refetch()}
+                  type="button"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : savedProject ? (
+              <>
+                <p className="workspace-setup-success" role="status">
+                  <CheckCircle2 aria-hidden="true" size={16} />
+                  {savedProject.name} is ready.
+                </p>
+                <div className="workspace-setup-actions">
+                  <button
+                    className="button button-primary"
+                    onClick={() => setSelectedStep("infrastructure")}
+                    type="button"
+                  >
+                    Continue
+                    <ArrowRight aria-hidden="true" size={15} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form
+                className="workspace-setup-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  projectMutation.mutate();
+                }}
+              >
+                <label className="form-field">
+                  <span>
+                    Project name <b aria-hidden="true">*</b>
+                  </span>
+                  <input
+                    autoComplete="off"
+                    maxLength={100}
+                    minLength={2}
+                    onChange={(event) => setProjectName(event.target.value)}
+                    required
+                    value={projectName}
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Description</span>
+                  <textarea
+                    maxLength={1000}
+                    onChange={(event) =>
+                      setProjectDescription(event.target.value)
+                    }
+                    rows={3}
+                    value={projectDescription}
+                  />
+                </label>
+                <button
+                  className="button button-primary"
+                  disabled={
+                    projectMutation.isPending || projectName.trim().length < 2
+                  }
+                  type="submit"
+                >
+                  {projectMutation.isPending ? "Creating…" : "Create project"}
+                  <ArrowRight aria-hidden="true" size={15} />
+                </button>
+              </form>
+            )}
+          </section>
+        )}
+
+        {step === "infrastructure" && (
+          <section aria-labelledby="workspace-infrastructure-title">
+            <h2 id="workspace-infrastructure-title">
+              Choose your storage infrastructure
+            </h2>
+            <p className="page-description">
+              This sets the provider for your first destination connection. Core
+              will not create or provision cloud infrastructure for you.
+            </p>
+            <label className="form-field">
+              <span>Storage provider</span>
+              <select
+                onChange={(event) =>
+                  setInfrastructureProvider(
+                    isInfrastructureProvider(event.target.value)
+                      ? event.target.value
+                      : "minio",
+                  )
+                }
+                value={infrastructureProvider}
+              >
+                <option value="minio">MinIO</option>
+                <option value="aws_s3">Amazon S3</option>
+                <option value="cloudflare_r2">Cloudflare R2</option>
+              </select>
+            </label>
+            <p className="page-description">
+              You can choose a different provider when adding other destinations
+              later.
+            </p>
+            <div className="workspace-setup-actions">
+              <button
+                className="button button-primary"
+                disabled={settingsMutation.isPending}
+                onClick={() =>
+                  settingsMutation.mutate({
+                    config: {
+                      ...config,
+                      infrastructure_provider: infrastructureProvider,
+                    },
+                    nextStep: "source",
+                  })
+                }
+                type="button"
+              >
+                {settingsMutation.isPending ? "Saving…" : "Save selection"}
+                <ArrowRight aria-hidden="true" size={15} />
+              </button>
+            </div>
+          </section>
+        )}
+
         {step === "source" && (
           <section aria-labelledby="workspace-source-title">
             <h2 id="workspace-source-title">Connect a data source</h2>
@@ -480,6 +1028,114 @@ export function WorkspaceProvisioningWizard({
           </section>
         )}
 
+        {step === "destination" && (
+          <section aria-labelledby="workspace-destination-title">
+            <h2 id="workspace-destination-title">
+              Configure your first destination
+            </h2>
+            <p className="page-description">
+              Destinations store processed data. Your infrastructure choice is{" "}
+              {config.infrastructure_provider?.replaceAll("_", " ") ??
+                "not set"}
+              . This step is optional and can be completed later.
+            </p>
+            {destinationsQuery.isPending ? (
+              <div className="entry-loading" role="status">
+                <LoaderCircle aria-hidden="true" className="spin" size={16} />
+                Checking storage connections
+              </div>
+            ) : destinationsQuery.isError ? (
+              <div className="inline-alert error-alert" role="alert">
+                {errorMessage(destinationsQuery.error)}
+                <button
+                  className="text-button"
+                  onClick={() => void destinationsQuery.refetch()}
+                  type="button"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : hasDestination ? (
+              <p className="workspace-setup-success" role="status">
+                <CheckCircle2 aria-hidden="true" size={16} />A destination is
+                configured.
+              </p>
+            ) : null}
+            <div className="workspace-setup-actions">
+              <Link className="button button-primary" href={destinationHref}>
+                {hasDestination
+                  ? "Add another destination"
+                  : "Configure destination"}
+                <ArrowRight aria-hidden="true" size={15} />
+              </Link>
+              <button
+                className="button button-secondary"
+                disabled={settingsMutation.isPending}
+                onClick={() =>
+                  settingsMutation.mutate({
+                    config: { ...config, destination_skipped: true },
+                    nextStep: "pipeline",
+                  })
+                }
+                type="button"
+              >
+                Skip for now
+              </button>
+            </div>
+          </section>
+        )}
+
+        {step === "pipeline" && (
+          <section aria-labelledby="workspace-pipeline-title">
+            <h2 id="workspace-pipeline-title">Create your first pipeline</h2>
+            <p className="page-description">
+              Start with a pipeline draft. It records pipeline metadata only;
+              add tasks and publish a version before running it.
+            </p>
+            {pipelinesQuery.isPending ? (
+              <div className="entry-loading" role="status">
+                <LoaderCircle aria-hidden="true" className="spin" size={16} />
+                Checking pipelines
+              </div>
+            ) : pipelinesQuery.isError ? (
+              <div className="inline-alert error-alert" role="alert">
+                {errorMessage(pipelinesQuery.error)}
+                <button
+                  className="text-button"
+                  onClick={() => void pipelinesQuery.refetch()}
+                  type="button"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : hasPipeline ? (
+              <p className="workspace-setup-success" role="status">
+                <CheckCircle2 aria-hidden="true" size={16} />A pipeline is
+                ready.
+              </p>
+            ) : null}
+            <div className="workspace-setup-actions">
+              <Link className="button button-primary" href={pipelineHref}>
+                {hasPipeline ? "Create another pipeline" : "Create pipeline"}
+                <ArrowRight aria-hidden="true" size={15} />
+              </Link>
+              <button
+                className="button button-secondary"
+                disabled={settingsMutation.isPending}
+                onClick={() =>
+                  settingsMutation.mutate({
+                    config: { ...config, pipeline_skipped: true },
+                    nextStep: "review",
+                  })
+                }
+                type="button"
+              >
+                Skip for now
+              </button>
+            </div>
+          </section>
+        )}
+
         {step === "review" && (
           <section aria-labelledby="workspace-review-title">
             <h2 id="workspace-review-title">Review workspace</h2>
@@ -487,7 +1143,10 @@ export function WorkspaceProvisioningWizard({
               <div>
                 <dt>Workspace profile</dt>
                 <dd>
-                  {workspaceName} · {slug}
+                  {workspaceName} · {slug} ·{" "}
+                  {workspace.workspace_type === "organization"
+                    ? workspace.organization_profile?.organization_name
+                    : "Individual"}
                   {workspaceDescription ? ` · ${workspaceDescription}` : ""}
                 </dd>
               </div>
@@ -502,7 +1161,20 @@ export function WorkspaceProvisioningWizard({
                 <dd>
                   {state.team_status === "invited"
                     ? "Invitations created"
-                    : "Skipped"}
+                    : state.team_status === "skipped"
+                      ? "Skipped"
+                      : "Not decided"}
+                </dd>
+              </div>
+              <div>
+                <dt>First project</dt>
+                <dd>{savedProject?.name ?? "Not created"}</dd>
+              </div>
+              <div>
+                <dt>Infrastructure</dt>
+                <dd>
+                  {config.infrastructure_provider?.replaceAll("_", " ") ??
+                    "Not selected"}
                 </dd>
               </div>
               <div>
@@ -510,7 +1182,31 @@ export function WorkspaceProvisioningWizard({
                 <dd>
                   {state.source_status === "connected"
                     ? "Connection tested"
-                    : "Skipped"}
+                    : state.source_status === "skipped"
+                      ? "Skipped"
+                      : state.source_status === "pending"
+                        ? "Testing pending"
+                        : "Not connected"}
+                </dd>
+              </div>
+              <div>
+                <dt>Destination</dt>
+                <dd>
+                  {hasDestination
+                    ? "Configured"
+                    : config.destination_skipped
+                      ? "Skipped"
+                      : "Not configured"}
+                </dd>
+              </div>
+              <div>
+                <dt>First pipeline</dt>
+                <dd>
+                  {hasPipeline
+                    ? "Created"
+                    : config.pipeline_skipped
+                      ? "Skipped"
+                      : "Not created"}
                 </dd>
               </div>
             </dl>

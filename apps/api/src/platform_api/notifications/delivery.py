@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import html
 import http.client
 import ipaddress
 import json
@@ -208,7 +209,39 @@ async def send_channel_notification(
         message["Subject"] = f"Core notification: {notification.title}"
         message["From"] = get_settings().smtp_from
         message["To"] = user.email
-        message.set_content(f"{notification.title}\n\n{notification.body}")
+        dashboard_origin = get_settings().dashboard_public_url.rstrip("/")
+        resource_url = (
+            f"{dashboard_origin}{notification.resource_path}"
+            if notification.resource_path and notification.resource_path.startswith("/w/")
+            else None
+        )
+        resource_line = f"\n\nOpen in Core: {resource_url}" if resource_url else ""
+        message.set_content(f"{notification.title}\n\n{notification.body}{resource_line}\n")
+        safe_title = html.escape(notification.title)
+        safe_body = html.escape(notification.body).replace("\n", "<br>")
+        resource_button = (
+            f'<p><a href="{html.escape(resource_url, quote=True)}" '
+            'style="display:inline-block;padding:11px 16px;background:#18181b;'
+            'border-radius:8px;color:#ffffff;text-decoration:none">Open in Core</a></p>'
+            if resource_url
+            else ""
+        )
+        message.add_alternative(
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="background:#f4f4f5;font-family:Arial,sans-serif">'
+            '<tr><td align="center" style="padding:28px 12px">'
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="max-width:600px;background:#ffffff;border-radius:12px">'
+            '<tr><td style="padding:28px;color:#18181b">'
+            '<p style="font-size:13px;font-weight:700;letter-spacing:2px">CORE</p>'
+            f'<h1 style="font-size:22px;line-height:1.3">{safe_title}</h1>'
+            f'<p style="font-size:15px;line-height:1.6">{safe_body}</p>'
+            f"{resource_button}"
+            '<p style="font-size:12px;color:#71717a">This message was accepted by the '
+            "email provider. Open Core to manage your notification preferences.</p>"
+            "</td></tr></table></td></tr></table>",
+            subtype="html",
+        )
         try:
             await asyncio.to_thread(send_smtp, message)
         except (OSError, smtplib.SMTPException) as exc:

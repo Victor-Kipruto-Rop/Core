@@ -157,6 +157,32 @@ async function recoveryMailCount(
   ).length;
 }
 
+async function securityNotificationCount(
+  request: APIRequestContext,
+  recipient: string,
+): Promise<number> {
+  const response = await request.get(`${mailpit}/api/v1/search`, {
+    params: { query: `to:${recipient}` },
+  });
+  expect(response.status()).toBe(200);
+  const result: unknown = await response.json();
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("messages" in result) ||
+    !Array.isArray(result.messages)
+  ) {
+    throw new Error("Mailpit returned an invalid notification search result.");
+  }
+  return result.messages.filter(
+    (message: unknown) =>
+      typeof message === "object" &&
+      message !== null &&
+      "Subject" in message &&
+      message.Subject === "Core account security notification",
+  ).length;
+}
+
 async function submitRecoveryRequest(
   page: import("@playwright/test").Page,
   loginUrl: string,
@@ -199,13 +225,33 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
   const userUrl = created.headers().location;
   if (!userUrl)
     throw new Error("Keycloak did not return the disposable user URL.");
+  const testClientId = `core-recovery-test-${randomBytes(7).toString("hex")}`;
+  let testClientUrl: string | undefined;
   try {
+    const testClient = await request.post(
+      `${keycloak}/admin/realms/data-platform/clients`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        data: {
+          clientId: testClientId,
+          enabled: true,
+          publicClient: true,
+          standardFlowEnabled: false,
+          directAccessGrantsEnabled: true,
+          serviceAccountsEnabled: false,
+        },
+      },
+    );
+    expect(testClient.status()).toBe(201);
+    testClientUrl = testClient.headers().location;
+    if (!testClientUrl)
+      throw new Error("Keycloak did not return the disposable client URL.");
     const existingSession = await request.post(
       `${keycloak}/realms/data-platform/protocol/openid-connect/token`,
       {
         form: {
           grant_type: "password",
-          client_id: "data-platform-dashboard",
+          client_id: testClientId,
           username: name,
           password: oldPassword,
         },
@@ -229,7 +275,7 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
       {
         form: {
           grant_type: "password",
-          client_id: "data-platform-dashboard",
+          client_id: testClientId,
           scope: "openid offline_access",
           username: name,
           password: oldPassword,
@@ -339,6 +385,11 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
     await page.getByRole("button", { name: "Update password" }).click();
     await expect(page.locator("#kc-passwd-update-form")).toHaveCount(0);
     await expect(page).not.toHaveURL(/\/api\/auth\/callback\?/);
+    await expect
+      .poll(() => securityNotificationCount(request, email), {
+        timeout: 20_000,
+      })
+      .toBeGreaterThan(0);
 
     const userId = userUrl.split("/").at(-1);
     if (!userId) throw new Error("Keycloak returned an invalid user URL.");
@@ -372,7 +423,7 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
       {
         form: {
           grant_type: "refresh_token",
-          client_id: "data-platform-dashboard",
+          client_id: testClientId,
           refresh_token: oldRefreshToken,
         },
       },
@@ -383,7 +434,7 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
       {
         form: {
           grant_type: "refresh_token",
-          client_id: "data-platform-dashboard",
+          client_id: testClientId,
           refresh_token: oldOfflineToken,
         },
       },
@@ -411,6 +462,12 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
     );
   } finally {
     const cleanupToken = await adminToken(request);
+    if (testClientUrl) {
+      const removedClient = await request.delete(testClientUrl, {
+        headers: { Authorization: `Bearer ${cleanupToken}` },
+      });
+      expect(removedClient.status()).toBe(204);
+    }
     const removed = await request.delete(userUrl, {
       headers: { Authorization: `Bearer ${cleanupToken}` },
     });

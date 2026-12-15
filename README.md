@@ -24,6 +24,7 @@ compatibility boundaries and the external rollout checklist.
 ```text
 apps/api                 FastAPI application
 apps/dashboard           Next.js workspace dashboard
+apps/marketing           Next.js public marketing site
 packages/shared          Shared Python utilities
 packages/schemas         Shared API schemas
 packages/ui              Shared CSS design tokens consumed by the dashboard
@@ -67,16 +68,17 @@ make dev
 
 ## Service URLs
 
-| Service | URL |
-| --- | --- |
-| Dashboard | http://localhost:3000 |
-| API | http://localhost:8000 |
-| OpenAPI | http://localhost:8000/docs |
-| PostgreSQL | localhost:5432 |
-| Redis | localhost:6379 |
-| MinIO API | http://localhost:9000 |
-| MinIO Console | http://localhost:9001 |
-| Qdrant | http://localhost:6333 |
+| Service                      | URL                        |
+| ---------------------------- | -------------------------- |
+| Dashboard                    | http://localhost:3000      |
+| Marketing site (development) | http://localhost:3002      |
+| API                          | http://localhost:8000      |
+| OpenAPI                      | http://localhost:8000/docs |
+| PostgreSQL                   | localhost:5432             |
+| Redis                        | localhost:6379             |
+| MinIO API                    | http://localhost:9000      |
+| MinIO Console                | http://localhost:9001      |
+| Qdrant                       | http://localhost:6333      |
 
 Infrastructure ports bind to `127.0.0.1`. Override host ports with variables in `.env`.
 The dashboard host port defaults to 3000 and can be changed with `DASHBOARD_PORT`.

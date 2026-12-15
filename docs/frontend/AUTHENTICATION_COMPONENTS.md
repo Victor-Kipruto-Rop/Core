@@ -2,12 +2,15 @@
 
 ## Dashboard
 
-- `AuthExperience`: 401 sign-in entry and split-screen layout.
-- `DataNetwork`: SVG architecture and motion control.
+- `AuthExperience`: shared single-column sign-in entry, verification and
+  authentication recovery pages, centered within the viewport.
 - `ThemeSelector`: synchronized system/dark/light control.
 - `WorkspaceCreateForm`: actual workspace creation behavior.
 
 ## Keycloak
+
+Keycloak-hosted credential and MFA pages are separate provider-owned pages and
+are not rendered inside `apps/dashboard`.
 
 Shared layout: `template.ftl`.
 

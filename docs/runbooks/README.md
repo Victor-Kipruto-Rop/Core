@@ -7,5 +7,8 @@
 - [Development reset](development-reset.md)
 - [Dashboard](dashboard.md)
 - [Frontend testing](../frontend/testing.md)
+- [Disaster recovery](DISASTER_RECOVERY.md)
+- [Backup and restore](BACKUP_AND_RESTORE.md)
+- [Incident response](INCIDENT_RESPONSE.md)
 
-Planned: source outage, schema drift, replay, storage failure, indexing lag and incident response.
+Planned: source outage, schema drift, replay, storage failure and indexing lag.

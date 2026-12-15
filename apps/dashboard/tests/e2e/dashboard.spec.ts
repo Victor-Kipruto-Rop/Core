@@ -254,6 +254,39 @@ test("visual pipeline builder saves a real pipeline version through the API", as
         }),
       }),
   );
+  await page.route(
+    "**/api/backend/workspaces/workspace-analytics/task-types",
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: [
+            {
+              key: "control.start",
+              label: "Start",
+              description: "Begin the pipeline.",
+              category: "control",
+              required_config: [],
+            },
+            {
+              key: "control.end",
+              label: "End",
+              description: "Finish the pipeline.",
+              category: "control",
+              required_config: [],
+            },
+            {
+              key: "event.emit",
+              label: "Emit event",
+              description: "Emit a workspace pipeline event.",
+              category: "event",
+              required_config: ["event_type"],
+            },
+          ],
+        }),
+      }),
+  );
   let savedDefinition: unknown;
   await page.route(
     "**/api/backend/workspaces/workspace-analytics/pipelines/pipeline-001**",
@@ -271,6 +304,13 @@ test("visual pipeline builder saves a real pipeline version through the API", as
         };
         savedDefinition = payload.definition;
         return reply({ id: "version-001", version_number: 1 });
+      }
+      if (path.endsWith("/draft")) {
+        return reply({
+          definition: { schema_version: 1, nodes: [], edges: [] },
+          revision: 0,
+          updated_at: null,
+        });
       }
       if (path.endsWith("/versions") || path.endsWith("/schedules"))
         return reply([]);
@@ -290,14 +330,14 @@ test("visual pipeline builder saves a real pipeline version through the API", as
   await page.goto("/w/analytics/pipelines/pipeline-001");
   await page.getByRole("button", { name: "Visual builder" }).click();
   await expect(page.getByLabel("Interactive pipeline canvas")).toBeVisible();
-  await page.getByRole("button", { name: "Emit event +" }).click();
+  await page.getByRole("button", { name: /Emit event/ }).click();
   await page
     .locator(".react-flow__node")
     .filter({ hasText: "Emit event" })
     .click();
   await page
-    .getByRole("textbox", { name: "Task event type" })
-    .fill("pipeline.completed");
+    .getByRole("textbox", { name: "Task configuration JSON" })
+    .fill('{"event_type":"pipeline.completed","payload":{}}');
   await page.getByRole("button", { name: "Save version" }).click();
   await expect
     .poll(() => savedDefinition)
@@ -305,13 +345,23 @@ test("visual pipeline builder saves a real pipeline version through the API", as
       expect.objectContaining({
         schema_version: 1,
         nodes: expect.arrayContaining([
-          { id: "start", type: "control.start", config: {} },
-          { id: "end", type: "control.end", config: {} },
-          {
+          expect.objectContaining({
+            id: "start",
+            type: "control.start",
+            config: {},
+          }),
+          expect.objectContaining({
+            id: "end",
+            type: "control.end",
+            config: {},
+          }),
+          expect.objectContaining({
             id: expect.any(String),
             type: "event.emit",
-            config: { event_type: "pipeline.completed" },
-          },
+            config: expect.objectContaining({
+              event_type: "pipeline.completed",
+            }),
+          }),
         ]),
         edges: [{ source: "start", target: "end" }],
       }),
@@ -322,6 +372,24 @@ test("new data source opens its real connection operations", async ({
   page,
 }) => {
   await mockWorkspaceApi(page);
+  await page.route(
+    "**/api/backend/workspaces/workspace-analytics/onboarding",
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            is_owner: false,
+            preferences: { default_sync_mode: "full_refresh" },
+            preferences_completed: true,
+            team_status: "skipped",
+            source_status: "not_started",
+            source_id: null,
+          },
+        }),
+      }),
+  );
   await page.route(
     "**/api/backend/workspaces/workspace-analytics/context",
     (route) =>
@@ -540,6 +608,13 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
         body: JSON.stringify({ data, meta: { request_id: "entry-flow-test" } }),
       });
 
+    if (path === "health/ready") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "ready", dependencies: [] }),
+      });
+    }
     if (path === "auth/me") {
       return respond({
         id: "user-test",
@@ -578,6 +653,19 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
         onboarding_completed: true,
       });
     }
+    if (path.endsWith("/notifications/stream")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: "",
+      });
+    }
+    if (path.endsWith("/notifications/unread-count")) {
+      return respond({ count: 0 });
+    }
+    if (path.endsWith("/notifications")) {
+      return respond({ items: [], total: 0, limit: 5, offset: 0 });
+    }
     if (path.endsWith("/summary")) {
       return respond({
         data_sources: 0,
@@ -608,4 +696,318 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   expect(invitationAccepted).toBe(true);
   expect(onboardingCompleted).toBe(true);
+});
+
+test("AI Playground persists prompts and evaluations, compares models, and streams answers", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await mockWorkspaceApi(page);
+  const respond = (data: unknown, status = 200) => ({
+    status,
+    contentType: "application/json",
+    body: JSON.stringify({ data, meta: { request_id: "playground-e2e" } }),
+  });
+  const respondRaw = (data: unknown) => ({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify(data),
+  });
+  let promptTemplates: Array<Record<string, unknown>> = [];
+  let evaluationSets: Array<Record<string, unknown>> = [];
+  let evaluationRuns: Array<Record<string, unknown>> = [];
+  let conversations: Array<Record<string, unknown>> = [];
+  let conversationTurns: Array<Record<string, unknown>> = [];
+  let modelComparisons: Array<Record<string, unknown>> = [];
+
+  await page.route(
+    "**/api/backend/workspaces/workspace-analytics/context",
+    (route) =>
+      route.fulfill({
+        ...respond({
+          workspace_id: workspaces[0].id,
+          role: "editor",
+          permissions: [...permissions, "datasets.update"],
+          onboarding_completed: true,
+        }),
+      }),
+  );
+  await page.route(
+    "**/api/backend/workspaces/workspace-analytics/knowledge-bases",
+    (route) =>
+      route.fulfill(
+        respondRaw({
+          items: [
+            {
+              id: "knowledge-base-playground",
+              workspace_id: workspaces[0].id,
+              name: "Synthetic evidence",
+              status: "active",
+              provider: "ollama",
+              model: "test-embedding",
+              external_embedding_authorized: false,
+            },
+          ],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        }),
+      ),
+  );
+  await page.route(
+    /\/api\/backend\/workspaces\/workspace-analytics\/notifications(?:\/|\?|$)/,
+    (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/stream")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/event-stream",
+          body: "",
+        });
+      }
+      if (path.endsWith("/unread-count")) {
+        return route.fulfill(respond({ count: 0 }));
+      }
+      return route.fulfill(
+        respond({ items: [], total: 0, limit: 5, offset: 0 }),
+      );
+    },
+  );
+  await page.route(
+    "**/api/backend/workspaces/workspace-analytics/rag/**",
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const method = route.request().method();
+      if (path.endsWith("/rag/conversations") && method === "GET") {
+        return route.fulfill(respondRaw({ items: conversations }));
+      }
+      if (path.endsWith("/rag/conversations") && method === "POST") {
+        const created = {
+          id: "conversation-playground",
+          workspace_id: workspaces[0].id,
+          title: "Synthetic result question",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        conversations = [created];
+        return route.fulfill(respondRaw(created));
+      }
+      if (path.endsWith("/rag/conversations/conversation-playground")) {
+        return route.fulfill(
+          respondRaw({
+            conversation: {
+              id: "conversation-playground",
+              workspace_id: workspaces[0].id,
+              title: "Synthetic result question",
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            },
+            turns: conversationTurns,
+          }),
+        );
+      }
+      if (
+        path.endsWith("/rag/conversations/conversation-playground/turns/stream")
+      ) {
+        const run = {
+          id: "run-playground",
+          conversation_id: "conversation-playground",
+          query: "What is the synthetic result?",
+          answer: "The result is blue-482. [evidence-playground]",
+          status: "completed",
+          strategy: "keyword",
+          knowledge_base_ids: ["knowledge-base-playground"],
+          evidence: [
+            {
+              citation_id: "evidence-playground",
+              text: "Synthetic result: blue-482.",
+              score: 0.9,
+              source: {
+                document_id: "document-playground",
+                version: 1,
+                ordinal: 0,
+              },
+            },
+          ],
+          citations: [
+            {
+              citation_id: "evidence-playground",
+              source: {
+                document_id: "document-playground",
+                version: 1,
+                ordinal: 0,
+              },
+            },
+          ],
+          provider: "ollama",
+          model: "synthetic-model",
+          input_tokens: 12,
+          output_tokens: 8,
+          latency_ms: 10,
+          error_type: null,
+          created_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+        };
+        conversationTurns = [run];
+        return route.fulfill({
+          status: 200,
+          contentType: "text/event-stream",
+          body: [
+            'event: delta\ndata: {"text":"The result is blue-482."}\n\n',
+            `event: complete\ndata: ${JSON.stringify(run)}\n\n`,
+          ].join(""),
+        });
+      }
+      if (path.endsWith("/rag/prompt-templates") && method === "GET") {
+        return route.fulfill(respondRaw({ items: promptTemplates }));
+      }
+      if (path.endsWith("/rag/prompt-templates") && method === "POST") {
+        const created = {
+          id: "prompt-playground",
+          workspace_id: workspaces[0].id,
+          ...route.request().postDataJSON(),
+          revision: 1,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        promptTemplates = [created];
+        return route.fulfill(respondRaw(created));
+      }
+      if (path.endsWith("/rag/evaluation-sets") && method === "GET") {
+        return route.fulfill(respondRaw({ items: evaluationSets }));
+      }
+      if (path.endsWith("/rag/evaluation-sets") && method === "POST") {
+        const created = {
+          id: "evaluation-playground",
+          workspace_id: workspaces[0].id,
+          ...route.request().postDataJSON(),
+          revision: 1,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        evaluationSets = [created];
+        return route.fulfill(respondRaw(created));
+      }
+      if (path.endsWith("/rag/evaluation-sets/evaluation-playground/runs")) {
+        if (method === "GET") {
+          return route.fulfill(respondRaw({ items: evaluationRuns }));
+        }
+        const run = {
+          id: "evaluation-run-playground",
+          evaluation_set_id: "evaluation-playground",
+          status: "completed",
+          metrics: {
+            case_count: 1,
+            precision_at_k: 1,
+            recall_at_k: 1,
+            mean_reciprocal_rank: 1,
+          },
+          results: [],
+          error_type: null,
+          created_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+        };
+        evaluationRuns = [run];
+        return route.fulfill(respondRaw(run));
+      }
+      if (path.endsWith("/rag/models")) {
+        return route.fulfill(
+          respondRaw({
+            comparison_enabled: true,
+            models: ["synthetic-model-a", "synthetic-model-b"],
+          }),
+        );
+      }
+      if (path.endsWith("/rag/model-comparisons")) {
+        if (method === "GET") {
+          return route.fulfill(respondRaw({ items: modelComparisons }));
+        }
+        const comparison = {
+          id: "comparison-playground",
+          status: "completed",
+          query: "Compare this synthetic result",
+          evidence: [],
+          results: [
+            {
+              model: "synthetic-model-a",
+              status: "completed",
+              answer: "Answer from model A.",
+              error_type: null,
+            },
+            {
+              model: "synthetic-model-b",
+              status: "completed",
+              answer: "Answer from model B.",
+              error_type: null,
+            },
+          ],
+          created_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+        };
+        modelComparisons = [comparison];
+        return route.fulfill(respondRaw(comparison));
+      }
+      return route.fallback();
+    },
+  );
+
+  await page.goto("/w/analytics/rag");
+  const heading = page.getByRole("heading", {
+    name: "Ask your knowledge base",
+  });
+  await expect(heading).toBeVisible({ timeout: 20_000 });
+  const accessibility = await new AxeBuilder({ page })
+    .exclude("#nextjs-portal")
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const widths = await page.evaluate(() => ({
+    document: document.documentElement.scrollWidth,
+    viewport: document.documentElement.clientWidth,
+  }));
+  expect(widths.document).toBe(widths.viewport);
+  await expect(heading).toBeVisible();
+
+  await page.getByRole("button", { name: "Start a new conversation" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Synthetic result question" }),
+  ).toBeVisible();
+  await page.getByRole("checkbox", { name: /synthetic evidence/i }).check();
+  await page.getByLabel("Your question").fill("What is the synthetic result?");
+  const askButton = page.getByRole("button", { name: "Ask" });
+  await expect(askButton).toBeEnabled();
+  await askButton.click();
+  await expect(
+    page.getByText("The result is blue-482. [evidence-playground]"),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Prompt templates" }).click();
+  await page.getByLabel("Name").fill("Synthetic answer");
+  await page
+    .getByRole("textbox", { name: "Template" })
+    .fill("Answer: {{question}}");
+  await page.getByRole("button", { name: "Create template" }).click();
+  await expect(page.getByText("Synthetic answer")).toBeVisible();
+
+  await page.getByRole("button", { name: "Evaluations" }).click();
+  await page.getByLabel("Set name").fill("Synthetic retrieval");
+  await page.getByLabel("Test query").fill("Find the synthetic result");
+  await page
+    .getByLabel("Expected document IDs (comma-separated UUIDs)")
+    .fill("00000000-0000-0000-0000-000000000014");
+  await page.getByRole("button", { name: "Create evaluation set" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("completed", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Compare models" }).click();
+  await page
+    .getByLabel("Comparison question")
+    .fill("Compare this synthetic result");
+  await page.getByLabel("synthetic-model-a").check();
+  await page.getByLabel("synthetic-model-b").check();
+  await page.getByRole("button", { name: "Run model comparison" }).click();
+  await expect(page.getByText("Answer from model A.")).toBeVisible();
+  await expect(page.getByText("Answer from model B.")).toBeVisible();
 });

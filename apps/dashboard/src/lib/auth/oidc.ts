@@ -84,10 +84,9 @@ export function getKeycloakServerIssuer(): string | null {
 
 export function getPublicAppOrigin(request: NextRequest): string | null {
   const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL;
-  if (!configuredOrigin) return request.nextUrl.origin;
 
   try {
-    const origin = new URL(configuredOrigin);
+    const origin = new URL(configuredOrigin || request.nextUrl.origin);
     const localDevelopmentOrigin =
       process.env.NEXT_PUBLIC_APP_ENV === "development" &&
       ["localhost", "127.0.0.1", "::1"].includes(origin.hostname);

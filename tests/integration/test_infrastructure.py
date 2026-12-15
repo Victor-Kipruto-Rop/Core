@@ -69,7 +69,8 @@ async def test_postgres_connection() -> None:
     url = os.getenv("DATABASE_URL")
     try:
         if url:
-            connection = await asyncio.wait_for(asyncpg.connect(url), timeout=3)
+            asyncpg_url = url.replace("postgresql+asyncpg://", "postgresql://", 1)
+            connection = await asyncio.wait_for(asyncpg.connect(asyncpg_url), timeout=3)
         else:
             connection = await asyncio.wait_for(
                 asyncpg.connect(
@@ -95,6 +96,7 @@ async def test_mysql_connector_live_preview() -> None:
     user = os.getenv("MYSQL_USER", "data_platform")
     password = os.getenv("MYSQL_PASSWORD", "development-only")
     database = os.getenv("MYSQL_DATABASE", "data_platform")
+    connection = None
     try:
         connection = await asyncio.wait_for(
             aiomysql.connect(
@@ -106,16 +108,21 @@ async def test_mysql_connector_live_preview() -> None:
             ),
             timeout=5,
         )
-        async with connection.cursor() as cursor:
-            await cursor.execute("CREATE TABLE IF NOT EXISTS phase05_probe (id INT PRIMARY KEY)")
-            await cursor.execute("INSERT IGNORE INTO phase05_probe (id) VALUES (1)")
-            await cursor.execute("SELECT id FROM phase05_probe LIMIT 1")
-            assert (await cursor.fetchone()) == (1,)
-            await cursor.execute("DROP TABLE IF EXISTS phase05_probe")
-        connection.close()
-        await connection.ensure_closed()
+        try:
+            async with connection.cursor() as cursor:
+                await cursor.execute("CREATE TEMPORARY TABLE phase05_probe (id INT PRIMARY KEY)")
+                await cursor.execute("INSERT INTO phase05_probe (id) VALUES (1)")
+                await cursor.execute("SELECT id FROM phase05_probe LIMIT 1")
+                assert (await cursor.fetchone()) == (1,)
+        finally:
+            async with connection.cursor() as cursor:
+                await cursor.execute("DROP TEMPORARY TABLE IF EXISTS phase05_probe")
     except Exception as exc:
         _unavailable("MySQL", exc)
+    finally:
+        if connection is not None:
+            connection.close()
+            await connection.ensure_closed()
 
 
 @pytest.mark.asyncio
@@ -128,19 +135,23 @@ async def test_mongodb_connector_live_preview() -> None:
     database = os.getenv("MONGODB_DATABASE", "data_platform")
     uri = f"mongodb://{user}:{password}@{host}:{port}/{database}?authSource=admin"
     client = None
+    collection_name = f"phase05_probe_{uuid4().hex}"
+    connected = False
     try:
         client = pymongo.AsyncMongoClient(uri, serverSelectionTimeoutMS=3000)
         await client.admin.command("ping")
-        collection = client[database]["phase05_probe"]
+        connected = True
+        collection = client[database][collection_name]
         await collection.replace_one({"id": 1}, {"id": 1, "name": "probe"}, upsert=True)
         row = await collection.find_one({"id": 1})
         assert row is not None
         assert row["name"] == "probe"
-        await collection.drop()
     except Exception as exc:
         _unavailable("MongoDB", exc)
     finally:
         if client is not None:
+            if connected:
+                await client[database][collection_name].drop()
             await client.close()
 
 

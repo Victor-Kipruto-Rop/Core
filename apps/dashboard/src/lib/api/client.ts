@@ -260,6 +260,11 @@ export const api = {
       `invitations/${encodeURIComponent(invitationId)}/accept`,
       { method: "POST" },
     ),
+  rejectPendingInvitation: async (invitationId: string) =>
+    request<{ status: "rejected"; already_rejected: boolean }>(
+      `invitations/${encodeURIComponent(invitationId)}/reject`,
+      { method: "POST" },
+    ),
   invitations: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceInvitation[]>(
       `workspaces/${encodeURIComponent(workspaceId)}/invitations`,
@@ -270,6 +275,20 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/members`,
       { signal },
     ).then((response) => response.data),
+  updateWorkspaceMember: async (
+    workspaceId: string,
+    membershipId: string,
+    payload: { role_key?: string; status?: "active" | "suspended" },
+  ) =>
+    request<WorkspaceMemberUpdateResult>(
+      `workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(membershipId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  removeWorkspaceMember: async (workspaceId: string, membershipId: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(membershipId)}`,
+      { method: "DELETE" },
+    ),
   createInvitation: async (
     workspaceId: string,
     payload: InvitationCreatePayload,
@@ -296,6 +315,164 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateWorkspace: async (
+    workspaceId: string,
+    payload: WorkspaceUpdatePayload,
+  ) =>
+    request<Workspace>(`workspaces/${encodeURIComponent(workspaceId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  projects: async (
+    workspaceId: string,
+    signal?: AbortSignal,
+    includeArchived = false,
+  ) =>
+    request<Project[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects${includeArchived ? "?include_archived=true" : ""}`,
+      { signal },
+    ).then((response) => response.data),
+  createProject: async (workspaceId: string, payload: ProjectCreatePayload) =>
+    request<Project>(`workspaces/${encodeURIComponent(workspaceId)}/projects`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProject: async (
+    workspaceId: string,
+    projectId: string,
+    payload: ProjectUpdatePayload,
+  ) =>
+    request<Project>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  archiveProject: async (workspaceId: string, projectId: string) =>
+    request<Project>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/archive`,
+      { method: "POST" },
+    ),
+  restoreProject: async (workspaceId: string, projectId: string) =>
+    request<Project>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/restore`,
+      { method: "POST" },
+    ),
+  deleteProject: async (workspaceId: string, projectId: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}`,
+      { method: "DELETE" },
+    ),
+  projectEnvironments: async (
+    workspaceId: string,
+    projectId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<ProjectEnvironment[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/environments`,
+      { signal },
+    ).then((response) => response.data),
+  updateProjectEnvironment: async (
+    workspaceId: string,
+    environmentId: string,
+    payload: ProjectEnvironmentUpdatePayload,
+  ) =>
+    request<ProjectEnvironment>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/environments/${encodeURIComponent(environmentId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  projectEnvironmentVariables: async (
+    workspaceId: string,
+    environmentId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<EnvironmentVariable[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/environments/${encodeURIComponent(environmentId)}/variables`,
+      { signal },
+    ).then((response) => response.data),
+  setProjectEnvironmentVariable: async (
+    workspaceId: string,
+    environmentId: string,
+    name: string,
+    value: string,
+  ) =>
+    request<EnvironmentVariable>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/environments/${encodeURIComponent(environmentId)}/variables/${encodeURIComponent(name)}`,
+      { method: "PUT", body: JSON.stringify({ value }) },
+    ),
+  deleteProjectEnvironmentVariable: async (
+    workspaceId: string,
+    environmentId: string,
+    name: string,
+  ) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/environments/${encodeURIComponent(environmentId)}/variables/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    ),
+  projectMembers: async (
+    workspaceId: string,
+    projectId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<ProjectMember[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/members`,
+      { signal },
+    ).then((response) => response.data),
+  setProjectMember: async (
+    workspaceId: string,
+    projectId: string,
+    payload: ProjectMemberSetPayload,
+  ) =>
+    request<ProjectMember>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/members`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  removeProjectMember: async (
+    workspaceId: string,
+    projectId: string,
+    membershipId: string,
+  ) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(membershipId)}`,
+      { method: "DELETE" },
+    ),
+  workspaceLifecycle: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceLifecycle>(
+      `workspaces/${encodeURIComponent(workspaceId)}/lifecycle`,
+      { signal },
+    ).then((response) => response.data),
+  updateWorkspaceStatus: async (
+    workspaceId: string,
+    status: "active" | "suspended",
+  ) =>
+    request<Workspace>(`workspaces/${encodeURIComponent(workspaceId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }).then((response) => response.data),
+  deleteWorkspace: async (workspaceId: string, confirmation: string) =>
+    request<{ workspace_id: string; deleted: boolean; deleted_at: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}`,
+      { method: "DELETE", body: JSON.stringify({ confirmation }) },
+    ).then((response) => response.data),
+  transferWorkspaceOwnership: async (
+    workspaceId: string,
+    membershipId: string,
+  ) =>
+    request<{ workspace_id: string; owner_membership_id: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/ownership/transfer`,
+      { method: "POST", body: JSON.stringify({ membership_id: membershipId }) },
+    ).then((response) => response.data),
+  workspaceUsage: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceUsage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/usage`,
+      { signal },
+    ).then((response) => response.data),
+  updateWorkspaceLimits: async (
+    workspaceId: string,
+    payload: WorkspaceLimits,
+  ) =>
+    request<WorkspaceLimits>(
+      `workspaces/${encodeURIComponent(workspaceId)}/limits`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
   workspaceContext: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceAccess>(
       `workspaces/${encodeURIComponent(workspaceId)}/context`,
@@ -367,10 +544,26 @@ export const api = {
     if (options.category) query.set("category", options.category);
     if (options.search) query.set("search", options.search);
     if (options.severity) query.set("severity", options.severity);
-    return request<NotificationPage>(
+    const result = await request<NotificationPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/notifications?${query}`,
       { signal: options.signal },
-    ).then((response) => response.data);
+    );
+    const page = result.data;
+    if (
+      !page ||
+      !Array.isArray(page.items) ||
+      !Number.isInteger(page.total) ||
+      !Number.isInteger(page.limit) ||
+      !Number.isInteger(page.offset)
+    ) {
+      throw new ApiError(
+        "The notification response is invalid.",
+        502,
+        "INVALID_RESPONSE",
+        result.meta?.request_id ?? null,
+      );
+    }
+    return page;
   },
   notificationUnreadCount: async (workspaceId: string, signal?: AbortSignal) =>
     request<{ count: number }>(
@@ -455,6 +648,107 @@ export const api = {
     request<NotificationDeliveryPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/notification-deliveries?limit=25&offset=0`,
       { signal },
+    ).then((response) => response.data),
+  notificationAlertRules: async (workspaceId: string, signal?: AbortSignal) =>
+    request<NotificationAlertRule[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alert-rules`,
+      { signal },
+    ).then((response) => response.data),
+  notificationAlertMetrics: async (workspaceId: string, signal?: AbortSignal) =>
+    request<{ key: string; label: string }[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alert-metrics`,
+      { signal },
+    ).then((response) => response.data),
+  createNotificationAlertRule: async (
+    workspaceId: string,
+    payload: NotificationAlertRuleInput,
+  ) =>
+    request<NotificationAlertRule>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alert-rules`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  updateNotificationAlertRule: async (
+    workspaceId: string,
+    ruleId: string,
+    payload: NotificationAlertRuleInput,
+  ) =>
+    request<NotificationAlertRule>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alert-rules/${encodeURIComponent(ruleId)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  testNotificationAlertRule: async (workspaceId: string, ruleId: string) =>
+    request<NotificationAlertRulePreview>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alert-rules/${encodeURIComponent(ruleId)}/test`,
+      { method: "POST" },
+    ).then((response) => response.data),
+  notificationAlertRuleEvaluations: async (
+    workspaceId: string,
+    ruleId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<NotificationAlertRuleEvaluationPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alert-rules/${encodeURIComponent(ruleId)}/evaluations`,
+      { signal },
+    ).then((response) => response.data),
+  notificationAlerts: async (
+    workspaceId: string,
+    status?: NotificationAlertStatus,
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams({ limit: "100", offset: "0" });
+    if (status) query.set("status", status);
+    return request<NotificationAlertPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alerts?${query}`,
+      { signal },
+    ).then((response) => response.data);
+  },
+  acknowledgeNotificationAlert: async (workspaceId: string, alertId: string) =>
+    request<NotificationAlert>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alerts/${encodeURIComponent(alertId)}/acknowledge`,
+      { method: "POST" },
+    ).then((response) => response.data),
+  assignNotificationAlert: async (
+    workspaceId: string,
+    alertId: string,
+    userId: string | null,
+  ) =>
+    request<NotificationAlert>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alerts/${encodeURIComponent(alertId)}/assignment`,
+      { method: "PUT", body: JSON.stringify({ user_id: userId }) },
+    ).then((response) => response.data),
+  silenceNotificationAlert: async (
+    workspaceId: string,
+    alertId: string,
+    until: string | null,
+  ) =>
+    request<NotificationAlert>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-alerts/${encodeURIComponent(alertId)}/silence`,
+      { method: "PUT", body: JSON.stringify({ until }) },
+    ).then((response) => response.data),
+  notificationEscalationPolicies: async (
+    workspaceId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<NotificationEscalationPolicy[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-escalation-policies`,
+      { signal },
+    ).then((response) => response.data),
+  createNotificationEscalationPolicy: async (
+    workspaceId: string,
+    payload: NotificationEscalationPolicyInput,
+  ) =>
+    request<NotificationEscalationPolicy>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-escalation-policies`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ).then((response) => response.data),
+  updateNotificationEscalationPolicy: async (
+    workspaceId: string,
+    policyId: string,
+    payload: NotificationEscalationPolicyInput,
+  ) =>
+    request<NotificationEscalationPolicy>(
+      `workspaces/${encodeURIComponent(workspaceId)}/notification-escalation-policies/${encodeURIComponent(policyId)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
     ).then((response) => response.data),
   monitoringSummary: async (
     workspaceId: string,
@@ -679,7 +973,7 @@ export const api = {
       signal,
       cache: "no-store",
     });
-    const value = (await response.json()) as ReadinessResponse;
+    const value: unknown = await response.json();
     if (!response.ok && response.status !== 503) {
       throw new ApiError(
         "Service health could not be loaded.",
@@ -688,7 +982,31 @@ export const api = {
         null,
       );
     }
-    return value;
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      !("status" in value) ||
+      typeof value.status !== "string" ||
+      !("dependencies" in value) ||
+      !Array.isArray(value.dependencies) ||
+      !value.dependencies.every(
+        (dependency: unknown) =>
+          typeof dependency === "object" &&
+          dependency !== null &&
+          "name" in dependency &&
+          typeof dependency.name === "string" &&
+          "status" in dependency &&
+          typeof dependency.status === "string",
+      )
+    ) {
+      throw new ApiError(
+        "The service health response is invalid.",
+        502,
+        "INVALID_RESPONSE",
+        response.headers.get("x-correlation-id"),
+      );
+    }
+    return value as ReadinessResponse;
   },
   connectors: async (signal?: AbortSignal) =>
     (await request<Connector[]>("connectors", { signal })).data,
@@ -1662,6 +1980,11 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/rag/models`,
       { signal },
     ),
+  ragModelComparisons: async (workspaceId: string, signal?: AbortSignal) =>
+    request<{ items: RAGModelComparison[] }, { items: RAGModelComparison[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/model-comparisons`,
+      { signal },
+    ),
   compareRagModels: async (
     workspaceId: string,
     payload: RAGModelComparisonPayload,
@@ -1684,6 +2007,8 @@ export type Workspace = {
   slug: string;
   description: string | null;
   status: string;
+  workspace_type?: "individual" | "organization";
+  organization_profile?: OrganizationProfile | null;
   settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -1693,7 +2018,103 @@ export type WorkspaceCreatePayload = Pick<
   Workspace,
   "name" | "slug" | "description"
 > & {
+  workspace_type?: "individual" | "organization";
+  organization_profile?: OrganizationProfile | null;
   settings?: Record<string, unknown>;
+};
+
+export type WorkspaceUpdatePayload = {
+  name?: string;
+  description?: string | null;
+  organization_profile?: OrganizationProfile | null;
+  settings?: Record<string, unknown>;
+};
+
+export type OrganizationProfile = {
+  organization_name: string;
+  legal_name?: string | null;
+  website?: string | null;
+  industry?: string | null;
+  size?: "1-10" | "11-50" | "51-200" | "201-1000" | "1000+" | null;
+};
+
+export type Project = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string | null;
+  created_by: string | null;
+  status: "active" | "archived";
+  archived_at: string | null;
+  access_role: "admin" | "editor" | "viewer" | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ProjectCreatePayload = Pick<Project, "name" | "description">;
+export type ProjectUpdatePayload = Partial<
+  Pick<Project, "name" | "description">
+>;
+export type ProjectEnvironmentName = "development" | "staging" | "production";
+export type ProjectEnvironment = {
+  id: string;
+  project_id: string;
+  name: ProjectEnvironmentName;
+  configuration: Record<string, unknown>;
+  cpu_millis: number | null;
+  memory_mb: number | null;
+  storage_mb: number | null;
+  max_concurrent_runs: number | null;
+  created_at: string;
+  updated_at: string;
+};
+export type ProjectEnvironmentUpdatePayload = Partial<
+  Pick<
+    ProjectEnvironment,
+    | "configuration"
+    | "cpu_millis"
+    | "memory_mb"
+    | "storage_mb"
+    | "max_concurrent_runs"
+  >
+>;
+export type EnvironmentVariable = {
+  name: string;
+  configured: true;
+  updated_at: string;
+};
+export type ProjectMember = {
+  membership_id: string;
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: "admin" | "editor" | "viewer";
+};
+export type ProjectMemberSetPayload = Pick<
+  ProjectMember,
+  "membership_id" | "role"
+>;
+
+export type WorkspaceLifecycle = {
+  workspace_id: string;
+  status: string;
+  is_owner: boolean;
+};
+
+export type WorkspaceLimits = {
+  max_members: number | null;
+  monthly_embedding_token_limit: number;
+  monthly_embedding_budget_micros: number;
+};
+
+export type WorkspaceUsage = WorkspaceLimits & {
+  active_members: number;
+  pending_invitations: number;
+  data_sources: number;
+  pipelines: number;
+  datasets: number;
+  embedding_tokens_this_month: number;
+  embedding_cost_micros_this_month: number;
 };
 
 export type WorkspaceAccess = {
@@ -1728,7 +2149,14 @@ export type WorkspaceOnboardingStepUpdate =
 export type WorkspaceReadiness = {
   ready: boolean;
   blockers: {
-    step: "profile" | "membership" | "preferences" | "team" | "source";
+    step:
+      | "profile"
+      | "membership"
+      | "preferences"
+      | "team"
+      | "project"
+      | "infrastructure"
+      | "source";
     message: string;
   }[];
 };
@@ -1827,6 +2255,91 @@ export type NotificationDeliveryPage = {
   total: number;
   limit: number;
   offset: number;
+};
+
+export type NotificationAlertStatus =
+  | "pending"
+  | "firing"
+  | "acknowledged"
+  | "resolved";
+
+export type NotificationAlertRuleInput = {
+  name: string;
+  description: string | null;
+  metric_key: string;
+  operator: "gt" | "gte" | "lt" | "lte" | "eq";
+  threshold: number;
+  severity: NotificationSeverity;
+  evaluation_interval_seconds: number;
+  pending_seconds: number;
+  escalation_policy_id: string | null;
+  enabled: boolean;
+};
+
+export type NotificationAlertRule = NotificationAlertRuleInput & {
+  id: string;
+  next_evaluation_at: string;
+};
+
+export type NotificationAlertRulePreview = {
+  observed_value: number;
+  condition_met: boolean;
+  meaning: string;
+};
+
+export type NotificationAlertRuleEvaluationPage = {
+  items: {
+    id: string;
+    status: "ok" | "unavailable";
+    observed_value: number | null;
+    condition_met: boolean | null;
+    evaluated_at: string;
+  }[];
+  total: number;
+};
+
+export type NotificationAlert = {
+  id: string;
+  rule_id: string | null;
+  source: "alertmanager" | "prometheus_rule" | "workspace_metric";
+  alert_name: string;
+  severity: NotificationSeverity;
+  status: NotificationAlertStatus;
+  summary: string;
+  description: string | null;
+  value: number | null;
+  assigned_to: string | null;
+  started_at: string;
+  last_seen_at: string;
+  acknowledged_at: string | null;
+  silenced_until: string | null;
+  escalation_level: number;
+  resolved_at: string | null;
+};
+
+export type NotificationAlertPage = {
+  items: NotificationAlert[];
+  total: number;
+};
+
+export type NotificationEscalationLevel = {
+  delay_seconds: number;
+  recipient_user_ids: string[];
+  channel_ids: string[];
+};
+
+export type NotificationEscalationPolicyInput = {
+  name: string;
+  levels: NotificationEscalationLevel[];
+  repeat_interval_seconds: number;
+  timezone: string;
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  enabled: boolean;
+};
+
+export type NotificationEscalationPolicy = NotificationEscalationPolicyInput & {
+  id: string;
 };
 
 export type WorkspaceSummary = {
@@ -2014,6 +2527,11 @@ export type WorkspaceMember = {
   suspended_at: string | null;
   authorization_version: number;
 };
+
+export type WorkspaceMemberUpdateResult = Pick<
+  WorkspaceMember,
+  "id" | "role_key" | "status" | "authorization_version"
+>;
 
 export type UserProfile = {
   id: string;

@@ -1,4 +1,7 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import cast
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
@@ -8,12 +11,13 @@ from fastapi.routing import APIRoute
 from platform_api.api.v1.endpoints import monitoring
 from platform_api.api.v1.router import router
 from platform_api.core.auth import Principal, require_platform_admin
-from platform_api.core.workspace_context import get_workspace_context
+from platform_api.core.workspace_context import WorkspaceContext, get_workspace_context
 from platform_api.monitoring.backends import (
     MonitoringBackends,
     MonitoringBackendUnavailable,
 )
 from platform_shared import Settings
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.mark.asyncio
@@ -103,6 +107,263 @@ async def test_platform_services_parses_prometheus_numeric_timestamps(
     response = await monitoring.platform_services(request, principal)
 
     assert response["data"]["services"] == [{"name": "api", "instance": "api:9100", "state": "up"}]
+
+
+@pytest.mark.asyncio
+async def test_platform_infrastructure_reports_available_and_unknown_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Backend:
+        def __init__(self) -> None:
+            self.values = iter(next(responses))
+
+        async def prometheus_query(self, _query: str) -> list[dict[str, object]]:
+            value = next(self.values)
+            if value is None:
+                return []
+            return [{"value": ["123", value]}]
+
+    responses = iter(
+        [
+            ["1000", "250", "0.25", "1", "1", "4"],
+            [None, None, None, None, None, None],
+        ]
+    )
+    monkeypatch.setattr(monitoring, "MonitoringBackends", lambda _settings: Backend())
+    monkeypatch.setattr(monitoring, "get_settings", lambda: SimpleNamespace())
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "state": {"correlation_id": "test-request"},
+        }
+    )
+    principal = Principal("admin", "user", "admin-subject", "issuer", None, None)
+
+    available = await monitoring.platform_infrastructure(request, principal)
+    unknown = await monitoring.platform_infrastructure(request, principal)
+
+    assert available["data"]["telemetry_state"] == "available"
+    assert available["data"]["metrics"]["memory_total_bytes"] == 1000.0
+    assert available["data"]["metrics"]["containers"] == 4.0
+    assert unknown["data"]["telemetry_state"] == "unknown"
+    assert all(value is None for value in unknown["data"]["metrics"].values())
+
+
+@pytest.mark.asyncio
+async def test_platform_slo_distinguishes_measured_and_insufficient_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = iter(
+        [
+            [
+                [{"value": ["123", "0.998"]}],
+                [{"value": ["123", "1.2"]}],
+                [{"value": ["123", "200"]}],
+            ],
+            [[], [], []],
+        ]
+    )
+
+    class Backend:
+        def __init__(self) -> None:
+            self.responses = iter(next(responses))
+
+        async def prometheus_query(self, _query: str) -> list[dict[str, object]]:
+            return next(self.responses)
+
+    monkeypatch.setattr(monitoring, "MonitoringBackends", lambda _settings: Backend())
+    monkeypatch.setattr(monitoring, "get_settings", lambda: SimpleNamespace())
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "state": {"correlation_id": "test-request"},
+        }
+    )
+    principal = Principal("admin", "user", "admin-subject", "issuer", None, None)
+
+    measured = await monitoring.platform_slo(request, "1h", principal)
+    insufficient = await monitoring.platform_slo(request, "1h", principal)
+
+    assert measured["data"]["telemetry_state"] == "measured"
+    assert measured["data"]["availability"]["measured"] == 0.998
+    assert measured["data"]["availability"]["met"] is False
+    assert measured["data"]["latency_p95"]["met"] is False
+    assert insufficient["data"]["telemetry_state"] == "insufficient_samples"
+    assert insufficient["data"]["availability"]["measured"] is None
+
+
+@pytest.mark.asyncio
+async def test_workspace_summary_aggregates_status_and_metric_rows() -> None:
+    workspace_id = uuid4()
+
+    def result(
+        *,
+        rows: list[object] | None = None,
+        one: tuple[object, ...] | None = None,
+        scalar: int | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            all=Mock(return_value=rows or []),
+            one=Mock(return_value=one),
+            scalar_one=Mock(return_value=scalar),
+        )
+
+    results = [
+        result(rows=[("succeeded", 2), ("failed", 1), ("running", 1)]),
+        result(rows=[("completed", 3), ("failed", 1)]),
+        result(rows=[("succeeded", 2)]),
+        result(one=(100, 90, 10, 250.0)),
+        result(one=(80, 4)),
+        result(one=(100, 95, 5)),
+        result(one=(3, 4096)),
+        result(scalar=2),
+        result(scalar=7),
+        result(scalar=1),
+    ]
+    session = cast(
+        AsyncSession,
+        SimpleNamespace(execute=AsyncMock(side_effect=results)),
+    )
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "state": {"correlation_id": "summary-test"},
+        }
+    )
+
+    response = await monitoring.workspace_summary(
+        workspace_id,
+        request,
+        "24h",
+        cast(WorkspaceContext, SimpleNamespace()),
+        session,
+    )
+
+    assert response["data"]["pipeline"]["run_count"] == 4
+    assert response["data"]["pipeline"]["success_rate"] == pytest.approx(2 / 3)
+    assert response["data"]["pipeline"]["average_execution_ms"] == 250.0
+    assert response["data"]["ingestion"]["batches_written"] == 4
+    assert response["data"]["processing"]["quarantined_records"] == 5
+    assert response["data"]["storage"]["catalogued_bytes"] == 4096
+    assert response["data"]["catalog"] == {
+        "datasets": 2,
+        "classified_fields": 7,
+        "schema_changes": 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_workspace_services_and_pipeline_monitoring_serialize_optional_times() -> None:
+    workspace_id = uuid4()
+    now = datetime.now(UTC)
+    source = SimpleNamespace(
+        id=uuid4(),
+        name="Orders",
+        status="configured",
+        last_connection_test_at=now,
+        last_successful_sync_at=None,
+    )
+    connection = SimpleNamespace(
+        id=uuid4(),
+        name="Archive",
+        status="configured",
+        last_tested_at=None,
+        health_status="unavailable",
+    )
+    service_results = [
+        SimpleNamespace(scalars=Mock(return_value=[source])),
+        SimpleNamespace(scalars=Mock(return_value=[connection])),
+    ]
+    run = SimpleNamespace(
+        id=uuid4(),
+        pipeline_id=uuid4(),
+        status="failed",
+        trigger_type="manual",
+        created_at=now,
+        started_at=None,
+        completed_at=None,
+        duration_ms=None,
+        records_extracted=4,
+        records_processed=3,
+        records_failed=1,
+    )
+    pipeline_result = SimpleNamespace(all=Mock(return_value=[(run, "Orders pipeline")]))
+    session = cast(
+        AsyncSession,
+        SimpleNamespace(
+            execute=AsyncMock(side_effect=[*service_results, pipeline_result]),
+        ),
+    )
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "state": {"correlation_id": "service-test"},
+        }
+    )
+    ctx = cast(WorkspaceContext, SimpleNamespace())
+
+    services = await monitoring.workspace_services(workspace_id, request, ctx, session)
+    pipelines = await monitoring.workspace_pipeline_monitoring(
+        workspace_id, request, "1h", 10, ctx, session
+    )
+
+    assert services["data"]["services"][0]["health"] == "recently_checked"
+    assert services["data"]["services"][1]["health"] == "unknown"
+    assert pipelines["data"][0]["pipeline_name"] == "Orders pipeline"
+    assert pipelines["data"][0]["started_at"] is None
+    assert pipelines["data"][0]["records_failed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_workspace_traces_reports_tempo_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    traces = [{"trace_id": "trace-1", "service": "api"}]
+
+    class Backend:
+        async def tempo_search(
+            self,
+            _workspace_id: str,
+            _start_unix: int,
+            _end_unix: int,
+            _limit: int,
+        ) -> list[dict[str, object]]:
+            return traces
+
+    monkeypatch.setattr(monitoring, "MonitoringBackends", lambda _settings: Backend())
+    monkeypatch.setattr(monitoring, "get_settings", lambda: SimpleNamespace())
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "state": {"correlation_id": "trace-test"},
+        }
+    )
+
+    response = await monitoring.workspace_traces(
+        uuid4(),
+        request,
+        period="6h",
+        limit=10,
+        _context=SimpleNamespace(),
+    )
+
+    assert response["data"] == traces
+    assert response["meta"]["telemetry_state"] == "available"
 
 
 @pytest.mark.asyncio

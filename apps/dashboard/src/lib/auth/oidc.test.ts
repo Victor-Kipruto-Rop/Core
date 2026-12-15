@@ -95,6 +95,23 @@ describe("OIDC authorization redirects", () => {
     expect(getPublicAppOrigin(request)).toBe("http://localhost:3000");
   });
 
+  it("requires HTTPS for an inferred public origin in production", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    vi.stubEnv("NODE_ENV", "production");
+
+    expect(
+      getPublicAppOrigin(
+        new NextRequest("http://dashboard.example.test/api/auth/login"),
+      ),
+    ).toBeNull();
+    expect(
+      getPublicAppOrigin(
+        new NextRequest("https://dashboard.example.test/api/auth/login"),
+      ),
+    ).toBe("https://dashboard.example.test");
+  });
+
   it("isolates pending authentication transactions across tabs", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",

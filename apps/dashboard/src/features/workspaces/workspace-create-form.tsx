@@ -11,19 +11,44 @@ import { errorMessage } from "@/lib/api/errors";
 import { authNotify } from "@/lib/notifications/auth-events";
 import { queryKeys } from "@/lib/query-keys";
 
-const workspaceSchema = z.object({
-  name: z.string().trim().min(2, "Enter at least 2 characters.").max(100),
-  slug: z
-    .string()
-    .trim()
-    .min(2, "Enter at least 2 characters.")
-    .max(100)
-    .regex(
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-      "Use lowercase letters, numbers, and hyphens.",
-    ),
-  description: z.string().max(1000).optional(),
-});
+const workspaceSchema = z
+  .object({
+    name: z.string().trim().min(2, "Enter at least 2 characters.").max(100),
+    slug: z
+      .string()
+      .trim()
+      .min(2, "Enter at least 2 characters.")
+      .max(100)
+      .regex(
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+        "Use lowercase letters, numbers, and hyphens.",
+      ),
+    description: z.string().max(1000).optional(),
+    workspace_type: z.enum(["individual", "organization"]),
+    organization_name: z.string().trim().optional(),
+    legal_name: z.string().trim().optional(),
+    website: z.string().trim().optional(),
+    industry: z.string().trim().optional(),
+    size: z.enum(["", "1-10", "11-50", "51-200", "201-1000", "1000+"]),
+  })
+  .superRefine((values, context) => {
+    if (values.workspace_type === "organization") {
+      if (!values.organization_name || values.organization_name.length < 2) {
+        context.addIssue({
+          code: "custom",
+          path: ["organization_name"],
+          message: "Enter an organization name.",
+        });
+      }
+      if (values.website && !z.url().safeParse(values.website).success) {
+        context.addIssue({
+          code: "custom",
+          path: ["website"],
+          message: "Enter a valid website URL.",
+        });
+      }
+    }
+  });
 
 type WorkspaceForm = z.infer<typeof workspaceSchema>;
 
@@ -32,8 +57,19 @@ export function WorkspaceCreateForm({ onCancel }: { onCancel?: () => void }) {
   const queryClient = useQueryClient();
   const form = useForm<WorkspaceForm>({
     resolver: zodResolver(workspaceSchema),
-    defaultValues: { name: "", slug: "", description: "" },
+    defaultValues: {
+      name: "",
+      slug: "",
+      description: "",
+      workspace_type: "individual",
+      organization_name: "",
+      legal_name: "",
+      website: "",
+      industry: "",
+      size: "",
+    },
   });
+  const workspaceType = form.watch("workspace_type");
   const mutation = useMutation({
     mutationFn: (values: WorkspaceCreatePayload) => api.createWorkspace(values),
     onSuccess: async (response) => {
@@ -41,7 +77,7 @@ export function WorkspaceCreateForm({ onCancel }: { onCancel?: () => void }) {
         operationId: response.data.id,
       });
       await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
-      router.replace(`/w/${encodeURIComponent(response.data.slug)}/onboarding`);
+      router.replace(`/onboarding/${encodeURIComponent(response.data.slug)}`);
     },
     onError: (error) => {
       const message = errorMessage(error);
@@ -57,9 +93,32 @@ export function WorkspaceCreateForm({ onCancel }: { onCancel?: () => void }) {
         mutation.mutate({
           ...values,
           description: values.description || null,
+          workspace_type: values.workspace_type,
+          organization_profile:
+            values.workspace_type === "organization"
+              ? {
+                  organization_name: values.organization_name ?? "",
+                  legal_name: values.legal_name || null,
+                  website: values.website || null,
+                  industry: values.industry || null,
+                  size: values.size || null,
+                }
+              : null,
         }),
       )}
     >
+      <label className="form-field">
+        <span>Workspace type</span>
+        <select {...form.register("workspace_type")}>
+          <option value="individual">Individual</option>
+          <option value="organization">Organization</option>
+        </select>
+        <small>
+          {workspaceType === "organization"
+            ? "Set up a shared workspace for your organization."
+            : "Create a private workspace for your own projects."}
+        </small>
+      </label>
       <label className="form-field">
         <span>
           Workspace name <b aria-hidden="true">*</b>
@@ -89,6 +148,57 @@ export function WorkspaceCreateForm({ onCancel }: { onCancel?: () => void }) {
           </small>
         )}
       </label>
+      {workspaceType === "organization" && (
+        <fieldset className="form-field">
+          <legend>Organization profile</legend>
+          <label className="form-field">
+            <span>
+              Organization name <b aria-hidden="true">*</b>
+            </span>
+            <input
+              autoComplete="organization"
+              {...form.register("organization_name")}
+            />
+            {form.formState.errors.organization_name && (
+              <small role="alert">
+                {form.formState.errors.organization_name.message}
+              </small>
+            )}
+          </label>
+          <label className="form-field">
+            <span>Legal name</span>
+            <input {...form.register("legal_name")} />
+          </label>
+          <label className="form-field">
+            <span>Website</span>
+            <input
+              autoComplete="url"
+              type="url"
+              {...form.register("website")}
+            />
+            {form.formState.errors.website && (
+              <small role="alert">
+                {form.formState.errors.website.message}
+              </small>
+            )}
+          </label>
+          <label className="form-field">
+            <span>Industry</span>
+            <input {...form.register("industry")} />
+          </label>
+          <label className="form-field">
+            <span>Organization size</span>
+            <select {...form.register("size")}>
+              <option value="">Select size</option>
+              <option value="1-10">1–10</option>
+              <option value="11-50">11–50</option>
+              <option value="51-200">51–200</option>
+              <option value="201-1000">201–1,000</option>
+              <option value="1000+">1,000+</option>
+            </select>
+          </label>
+        </fieldset>
+      )}
       <label className="form-field">
         <span>
           Workspace URL slug <b aria-hidden="true">*</b>

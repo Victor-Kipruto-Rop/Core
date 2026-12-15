@@ -275,3 +275,153 @@
     flex-direction: column;
   }
 }
+
+.notification-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 24px;
+}
+.notification-tabs a {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  color: var(--color-muted-foreground);
+  text-decoration: none;
+}
+.notification-tabs a:hover,
+.notification-tabs a[aria-current="page"] {
+  background: var(--color-muted);
+  color: var(--color-foreground);
+}
+.notification-filter-label {
+  display: grid;
+  gap: 6px;
+  max-width: 240px;
+  margin-bottom: 20px;
+  font-size: 13px;
+}
+.notification-filter-label select,
+.notification-row-actions select {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-foreground);
+}
+.notification-alert-row,
+.notification-rule-row,
+.notification-policy-row {
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+}
+.notification-content details {
+  margin-top: 12px;
+  color: var(--color-muted-foreground);
+}
+.notification-content summary {
+  cursor: pointer;
+  color: var(--color-foreground);
+}
+.notification-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: color-mix(in srgb, black 45%, transparent);
+}
+.notification-drawer {
+  position: fixed;
+  inset-block: 0;
+  right: 0;
+  z-index: calc(var(--z-dialog) + 1);
+  width: min(560px, 100vw);
+  overflow-y: auto;
+  padding: 28px;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-popover);
+}
+.notification-drawer h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+.notification-drawer-form {
+  display: grid;
+  gap: 18px;
+  margin-top: 24px;
+}
+.notification-drawer-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.notification-drawer-form input:not([type="checkbox"]),
+.notification-drawer-form select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+.notification-drawer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.notification-drawer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 0;
+}
+.notification-drawer-form .notification-checkbox,
+.notification-targets label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.notification-level {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.notification-level legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.notification-targets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.notification-targets fieldset {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+@media (max-width: 720px) {
+  .notification-alert-row,
+  .notification-rule-row,
+  .notification-policy-row {
+    grid-template-columns: 1fr;
+  }
+  .notification-drawer {
+    padding: 18px;
+  }
+  .notification-drawer-grid,
+  .notification-targets {
+    grid-template-columns: 1fr;
+  }
+}

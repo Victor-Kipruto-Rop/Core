@@ -144,6 +144,29 @@ export function NotificationCenterPage({
           </div>
         }
       />
+      <nav className="notification-tabs" aria-label="Notification management">
+        <Link
+          aria-current="page"
+          href={`/w/${encodeURIComponent(workspaceSlug)}/notifications`}
+        >
+          Inbox
+        </Link>
+        <Link
+          href={`/w/${encodeURIComponent(workspaceSlug)}/notification-alerts`}
+        >
+          Alerts
+        </Link>
+        <Link
+          href={`/w/${encodeURIComponent(workspaceSlug)}/notification-alert-rules`}
+        >
+          Rules
+        </Link>
+        <Link
+          href={`/w/${encodeURIComponent(workspaceSlug)}/notification-escalation-policies`}
+        >
+          Escalation
+        </Link>
+      </nav>
       <div className="notifications-filters">
         <form
           role="search"
@@ -192,6 +215,14 @@ export function NotificationCenterPage({
             <option value="">All</option>
             <option value="workspace">Workspace</option>
             <option value="pipeline">Pipeline</option>
+            <option value="security">Security</option>
+            <option value="data_source">Data sources</option>
+            <option value="ingestion">Ingestion</option>
+            <option value="processing">Processing</option>
+            <option value="quality">Data quality</option>
+            <option value="catalog">Catalog</option>
+            <option value="storage">Storage</option>
+            <option value="monitoring">Monitoring</option>
           </select>
         </label>
         <label>

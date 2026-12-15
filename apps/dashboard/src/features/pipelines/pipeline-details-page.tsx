@@ -565,7 +565,23 @@ export function PipelineDetailsPage({
                   disabled={
                     pipeline.status === "archived" || versionsQuery.isPending
                   }
-                  onClick={() => setBuilderOpen((open) => !open)}
+                  onClick={() => {
+                    if (builderOpen) {
+                      setBuilderOpen(false);
+                      return;
+                    }
+                    queryClient.removeQueries({
+                      queryKey: [
+                        "workspace",
+                        workspace.id,
+                        "pipelines",
+                        pipelineId,
+                        "draft",
+                      ],
+                      exact: true,
+                    });
+                    setBuilderOpen(true);
+                  }}
                   type="button"
                 >
                   <Workflow size={16} /> Visual builder
