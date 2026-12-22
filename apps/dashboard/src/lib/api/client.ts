@@ -1872,11 +1872,14 @@ export type MonitoringPeriod = "1h" | "6h" | "24h" | "7d";
 export type MonitoringSummary = {
   period: MonitoringPeriod;
   observed_at: string;
+  window_start?: string;
   source: string;
   pipeline: {
     run_count: number;
     by_status: Record<string, number>;
     success_rate: number | null;
+    terminal_run_count?: number;
+    runs_with_metrics?: number;
     records_extracted: number;
     records_processed: number;
     records_failed: number;
