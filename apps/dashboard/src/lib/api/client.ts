@@ -1934,6 +1934,7 @@ export type MonitoringRun = {
   records_extracted: number;
   records_processed: number;
   records_failed: number;
+  measured_records?: { extracted: number; processed: number; failed: number } | null;
 };
 
 export type MonitoringLog = { timestamp: string; line: string };
