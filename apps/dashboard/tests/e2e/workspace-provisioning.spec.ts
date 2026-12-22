@@ -39,6 +39,7 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   };
   let onboardingCompleted = false;
   let connectionTestPassed = false;
+  let providerSetupCalls = 0;
   let savedPreferences: unknown;
   let savedSource: unknown;
   const source = {
@@ -158,6 +159,10 @@ test("owner can resume setup, test a source, verify readiness and enter the work
         onboarding_completed: true,
       });
     }
+    if (path.includes("/onboarding/ai")) {
+      providerSetupCalls += 1;
+      return respond({ message: "Unexpected provider setup request" }, 500);
+    }
     if (path.endsWith("/onboarding")) return respond(setup);
     if (path.endsWith("/roles")) {
       return respond([
@@ -226,10 +231,7 @@ test("owner can resume setup, test a source, verify readiness and enter the work
     page.getByRole("heading", { name: "Connect an AI provider" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Set up AI later" }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Provider API key" }),
-  ).toHaveCount(0);
-  await page.waitForURL("**/onboarding/analytics");
+  await expect(page.getByLabel("Provider API key")).toHaveCount(0);
   await expect(page.locator(".app-shell")).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Set up Analytics" }),
@@ -285,6 +287,14 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   await page.goto("/w/analytics/onboarding");
   await page.waitForURL("**/w/analytics/overview");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.goto("/w/analytics/settings");
+  await page.getByRole("link", { name: "Manage AI provider" }).click();
+  await page.waitForURL("**/onboarding/analytics/ai");
+  await expect(page.getByRole("heading", { name: "Workspace AI settings" })).toBeVisible();
+  await expect(page.getByLabel("Provider API key")).toBeVisible();
+  await page.getByRole("link", { name: "Back to workspace" }).click();
+  await page.waitForURL("**/w/analytics/settings");
+  expect(providerSetupCalls).toBe(0);
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     const viewportWidths = await page.evaluate(() => ({

@@ -89,6 +89,18 @@ describe("workspace entry page", () => {
     );
   });
 
+  it("starts standalone setup for a verified user with no workspaces or invitations", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      jsonResponse({ data: String(input).includes("/auth/me") ? user : [] }),
+    );
+
+    renderHome();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/onboarding"),
+    );
+  });
+
   it("routes an unverified identity to email verification", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse({ data: { ...user, email_verified: false } }),
