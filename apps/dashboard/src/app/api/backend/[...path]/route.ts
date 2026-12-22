@@ -45,6 +45,29 @@ function applySessionCookie(
   return response;
 }
 
+const PLATFORM_MONITORING_READS = new Set([
+  "services",
+  "infrastructure",
+  "slo",
+  "alerts",
+  "silences",
+]);
+
+function isPlatformMonitoringRoute(path: string[], method: string): boolean {
+  if (path[0] !== "monitoring" || path[1] !== "platform") return false;
+  if (method === "GET")
+    return path.length === 3 && PLATFORM_MONITORING_READS.has(path[2]);
+  if (method === "DELETE")
+    return path.length === 4 && path[2] === "silences" && Boolean(path[3]);
+  return (
+    method === "POST" &&
+    path.length === 5 &&
+    path[2] === "alerts" &&
+    Boolean(path[3]) &&
+    (path[4] === "acknowledge" || path[4] === "silence")
+  );
+}
+
 async function forward(
   request: NextRequest,
   { params }: RouteContext,
@@ -91,6 +114,7 @@ async function forward(
   if (
     path.length === 0 ||
     (path[0] !== "health" &&
+      !isPlatformMonitoringRoute(path, method) &&
       !["auth", "workspaces", "connectors", "users", "invitations"].includes(
         path[0],
       )) ||
