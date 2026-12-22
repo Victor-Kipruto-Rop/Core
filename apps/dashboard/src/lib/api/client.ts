@@ -1262,6 +1262,7 @@ export const api = {
       page?: number;
       pageSize?: number;
       search?: string;
+      status?: string;
       signal?: AbortSignal;
     } = {},
   ) => {
@@ -1270,6 +1271,7 @@ export const api = {
       page_size: String(options.pageSize ?? 25),
     });
     if (options.search) query.set("search", options.search);
+    if (options.status) query.set("status", options.status);
     return request<Dataset[], DatasetPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/datasets?${query}`,
       { signal: options.signal },
