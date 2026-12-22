@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from platform_api.api.v1.endpoints.security import (
     ApiKeyCreate,
     ServiceAccountCreate,
@@ -163,16 +163,19 @@ async def test_api_key_creation_persists_only_requested_scopes(
         commit=AsyncMock(),
         refresh=AsyncMock(side_effect=refresh),
     )
+    headers = Response()
     response = await create_api_key(
         ApiKeyCreate(name="read-only automation", permission_keys=["datasets.read"]),
         context,
         session,
+        response=headers,
     )
 
     added = [call.args[0] for call in session.add.call_args_list]
     key = next(row for row in added if isinstance(row, ApiKey))
     grants = [row for row in added if isinstance(row, ApiKeyPermission)]
     assert response["data"]["key"] == "dp_live_one-time-secret"
+    assert headers.headers["Cache-Control"] == "no-store"
     assert key.workspace_id == context.workspace.id
     assert key.created_by == context.membership.user_id
     assert [grant.permission_id for grant in grants] == [permission.id]
@@ -188,6 +191,7 @@ async def test_api_key_creation_rejects_privilege_escalation() -> None:
             ApiKeyCreate(name="escalated", permission_keys=["datasets.read"]),
             context,
             session,
+            response=Response(),
         )
 
     assert error.value.status_code == 403
@@ -263,6 +267,7 @@ async def test_service_account_api_key_cannot_exceed_identity_scopes() -> None:
             ),
             context,
             session,
+            response=Response(),
         )
 
     assert error.value.status_code == 403

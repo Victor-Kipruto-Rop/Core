@@ -684,6 +684,20 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
       { signal },
     ).then((response) => response.data),
+  createWorkspaceApiKey: async (
+    workspaceId: string,
+    input: { name: string; permission_keys: string[]; expires_at?: string; service_account_id?: string },
+    signal: AbortSignal,
+  ) =>
+    (await request<{ id: string; key: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
+      { method: "POST", body: JSON.stringify(input), signal },
+    )).data,
+  revokeWorkspaceApiKey: async (workspaceId: string, id: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   workspaceServiceAccounts: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceServiceAccount[]>(
       `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
