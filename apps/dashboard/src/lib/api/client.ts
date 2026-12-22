@@ -296,6 +296,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateWorkspaceProfile: async (workspaceId: string, payload: { name: string; description: string | null }) =>
+    request<Workspace>(`workspaces/${encodeURIComponent(workspaceId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   workspaceContext: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceAccess>(
       `workspaces/${encodeURIComponent(workspaceId)}/context`,
