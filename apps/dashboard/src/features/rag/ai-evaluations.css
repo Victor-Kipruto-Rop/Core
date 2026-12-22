@@ -1,0 +1,113 @@
+.evaluation-console-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.65fr) minmax(0, 1.35fr);
+  gap: 15px;
+  align-items: start;
+}
+.evaluation-sets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.evaluation-sets button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 12px 15px;
+  text-align: start;
+  color: var(--color-foreground);
+  background: var(--color-surface);
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.evaluation-sets button:hover,
+.evaluation-sets button[aria-pressed="true"] {
+  background: var(--color-muted);
+}
+.evaluation-sets button:focus-visible {
+  outline-offset: -3px;
+}
+.evaluation-fields {
+  display: grid;
+  gap: 13px;
+  padding: 15px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evaluation-fields details {
+  border: 1px solid var(--color-border);
+  padding: 10px;
+  border-radius: 8px;
+}
+.evaluation-fields summary {
+  cursor: pointer;
+}
+.evaluation-case {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+.evaluation-choice {
+  display: block;
+  padding: 4px 0;
+}
+.evaluation-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.evaluation-actions h3,
+.evaluation-config p {
+  margin: 0;
+}
+.evaluation-config,
+.evaluation-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+}
+.evaluation-config p {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+.evaluation-metrics {
+  margin: 0;
+  align-items: stretch;
+}
+.evaluation-metrics > div {
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+}
+.evaluation-metrics dt {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.evaluation-metrics dd {
+  margin: 5px 0 0;
+  font-size: clamp(16px, 2.6vw, 23px);
+  font-weight: 700;
+}
+.evaluation-state {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .evaluation-console-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  .evaluation-config,
+  .evaluation-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

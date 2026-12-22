@@ -502,7 +502,7 @@ async def run_evaluation(
         except VectorOperationError as exc:
             run.status = "failed"
             run.error_type = str(exc)[:100]
-            run.results = result_rows
+            run.results = list(result_rows)
             run.completed_at = datetime.now(UTC)
             await session.commit()
             raise HTTPException(503, "Evaluation retrieval failed") from exc
@@ -527,7 +527,8 @@ async def run_evaluation(
                 "metrics": metrics,
             }
         )
-        run.results = result_rows
+        # Replace the plain JSON value so SQLAlchemy records each checkpoint.
+        run.results = list(result_rows)
         await session.commit()
 
     run.metrics = {
