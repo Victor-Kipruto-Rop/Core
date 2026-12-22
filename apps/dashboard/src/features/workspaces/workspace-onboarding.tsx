@@ -3,6 +3,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+import { workspaceOverviewPath } from "./workspace-entry-paths";
 import { useWorkspaceScope } from "@/features/workspaces/hooks";
 import { api } from "@/lib/api/client";
 import { errorMessage } from "@/lib/api/errors";
@@ -23,24 +25,33 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.access(workspace.id),
       });
-      router.replace("/");
+      router.replace(workspaceOverviewPath(slug));
     },
   });
 
-  if (workspaceQuery.isPending || (workspace && accessQuery.isPending)) {
+  const isCompleted = accessQuery.data?.onboarding_completed === true;
+  useEffect(() => {
+    if (isCompleted) router.replace(workspaceOverviewPath(slug));
+  }, [isCompleted, router, slug]);
+
+  if (
+    isCompleted ||
+    workspaceQuery.isPending ||
+    (workspace && accessQuery.isPending)
+  ) {
     return (
-      <div className="page-content">
+      <main className="page-content" id="main-content">
         <div className="entry-loading" role="status">
           <LoaderCircle aria-hidden="true" className="spin" size={18} />
           Preparing workspace onboarding
         </div>
-      </div>
+      </main>
     );
   }
   if (workspaceQuery.isError || accessQuery.isError || !workspace) {
     const error = workspaceQuery.error ?? accessQuery.error;
     return (
-      <div className="page-content">
+      <main className="page-content" id="main-content">
         <section
           className="empty-state"
           aria-labelledby="onboarding-error-title"
@@ -62,7 +73,7 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
             Try again
           </button>
         </section>
-      </div>
+      </main>
     );
   }
 
@@ -78,7 +89,7 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
   }
 
   return (
-    <div className="page-content">
+    <main className="page-content" id="main-content">
       <section
         aria-labelledby="workspace-onboarding-title"
         className="empty-state workspace-onboarding"
@@ -86,8 +97,8 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
         <p className="eyebrow">Workspace setup</p>
         <h1 id="workspace-onboarding-title">Welcome to {workspace.name}</h1>
         <p>
-          Your workspace is ready. You can invite teammates and connect data
-          sources from the dashboard whenever you’re ready.
+          Your invitation is accepted. Open the dashboard to see the tools
+          available to your workspace role.
         </p>
         {mutation.isError && (
           <div className="inline-alert error-alert" role="alert">
@@ -113,6 +124,6 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
           )}
         </button>
       </section>
-    </div>
+    </main>
   );
 }

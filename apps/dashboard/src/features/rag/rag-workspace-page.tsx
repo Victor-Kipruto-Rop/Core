@@ -30,6 +30,8 @@ import {
   type RAGRun,
 } from "@/lib/api/client";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { ApiError } from "@/lib/api/errors";
+import { workspaceAISetupPath } from "../workspaces/workspace-entry-paths";
 import "./rag-workspace.css";
 
 function sourceLabel(run: RAGRun, citationId: string): string {
@@ -69,7 +71,8 @@ function runMetadata(run: RAGRun): string {
 }
 
 export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+  const { workspace, permissions, accessQuery } =
+    useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -1189,7 +1192,29 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                   </p>
                 </article>
               )}
-              {answer.isError && <ErrorState error={answer.error} />}
+              {answer.isError &&
+                (answer.error instanceof ApiError &&
+                answer.error.code === "WORKSPACE_AI_CONNECTION_REQUIRED" ? (
+                  <div className="inline-alert" role="alert">
+                    <p>
+                      Generating an answer requires a connected workspace model.
+                      Other Core tools are still available.
+                    </p>
+                    {accessQuery?.data?.role === "owner" &&
+                    permissions.has("workspace.update") ? (
+                      <Link
+                        className="button button-secondary"
+                        href={workspaceAISetupPath(workspaceSlug)}
+                      >
+                        Connect a model
+                      </Link>
+                    ) : (
+                      <p>Ask your workspace owner to connect a model.</p>
+                    )}
+                  </div>
+                ) : (
+                  <ErrorState error={answer.error} />
+                ))}
               <form className="rag-composer" onSubmit={submitQuestion}>
                 <label htmlFor="rag-question">Your question</label>
                 <textarea

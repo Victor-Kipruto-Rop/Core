@@ -11,7 +11,7 @@ import { ApiError, errorMessage } from "@/lib/api/errors";
 import { BrandLogo } from "@/components/branding/brand-logo";
 import { AuthExperience } from "@/components/auth/auth-experience";
 import { PendingWorkspaceInvitations } from "@/features/invitations/pending-workspace-invitations";
-import { WorkspaceCreateForm } from "@/features/workspaces/workspace-create-form";
+import { workspaceLaunchPath } from "@/features/workspaces/workspace-entry-paths";
 import { queryKeys } from "@/lib/query-keys";
 import { BRAND } from "@/lib/branding/brand-config";
 
@@ -43,19 +43,20 @@ export default function Home() {
 
   useEffect(() => {
     if (
-      workspacesQuery.data?.length === 1 &&
-      pendingInvitationsQuery.isSuccess &&
-      pendingInvitationsQuery.data.length === 0
-    ) {
-      router.replace(
-        `/w/${encodeURIComponent(workspacesQuery.data[0].slug)}/overview`,
-      );
-    }
+      !workspacesQuery.isSuccess ||
+      !pendingInvitationsQuery.isSuccess ||
+      pendingInvitationsQuery.data.length
+    )
+      return;
+    if (workspacesQuery.data.length === 0) router.replace("/onboarding");
+    if (workspacesQuery.data.length === 1)
+      router.replace(workspaceLaunchPath(workspacesQuery.data[0].slug));
   }, [
     pendingInvitationsQuery.data,
     pendingInvitationsQuery.isSuccess,
     router,
     workspacesQuery.data,
+    workspacesQuery.isSuccess,
   ]);
 
   if (
@@ -196,9 +197,7 @@ export default function Home() {
                     className="workspace-choice"
                     key={workspace.id}
                     onClick={() =>
-                      router.push(
-                        `/w/${encodeURIComponent(workspace.slug)}/overview`,
-                      )
+                      router.push(workspaceLaunchPath(workspace.slug))
                     }
                     type="button"
                   >
@@ -215,7 +214,7 @@ export default function Home() {
               </div>
             </section>
           )}
-          <Link className="button button-secondary" href="/workspaces/new">
+          <Link className="button button-secondary" href="/onboarding">
             <Building2 aria-hidden="true" size={16} /> Create workspace
           </Link>
         </section>
@@ -253,11 +252,7 @@ export default function Home() {
               <button
                 className="workspace-choice"
                 key={workspace.id}
-                onClick={() =>
-                  router.push(
-                    `/w/${encodeURIComponent(workspace.slug)}/overview`,
-                  )
-                }
+                onClick={() => router.push(workspaceLaunchPath(workspace.slug))}
                 type="button"
               >
                 <span className="workspace-choice-mark">
@@ -271,7 +266,7 @@ export default function Home() {
               </button>
             ))}
           </div>
-          <Link className="button button-secondary" href="/workspaces/new">
+          <Link className="button button-secondary" href="/onboarding">
             <Building2 aria-hidden="true" size={16} /> Create workspace
           </Link>
           <Link className="entry-secondary-link" href="/demo">
@@ -296,7 +291,9 @@ export default function Home() {
         <p className="entry-description">
           Workspaces isolate platform metadata and access. Create one to begin.
         </p>
-        <WorkspaceCreateForm />
+        <Link href="/onboarding" className="button button-primary">
+          Continue to workspace setup
+        </Link>
       </section>
     </main>
   );

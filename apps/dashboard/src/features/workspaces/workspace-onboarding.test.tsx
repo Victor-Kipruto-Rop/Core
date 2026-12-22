@@ -89,7 +89,9 @@ describe("workspace onboarding", () => {
         "workspace-1",
       ),
     );
-    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/"));
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+    );
   });
 
   it("saves the required workspace preferences for an owner", async () => {

@@ -83,7 +83,21 @@ describe("workspace entry page", () => {
     );
     expect(await screen.findByText("Opening Analytics…")).toBeInTheDocument();
     await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+      expect(mockRouter.replace).toHaveBeenCalledWith(
+        "/workspaces/open/analytics",
+      ),
+    );
+  });
+
+  it("starts standalone setup for a verified user with no workspaces or invitations", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      jsonResponse({ data: String(input).includes("/auth/me") ? user : [] }),
+    );
+
+    renderHome();
+
+    await waitFor(() =>
+      expect(mockRouter.replace).toHaveBeenCalledWith("/onboarding"),
     );
   });
 
@@ -173,7 +187,7 @@ describe("workspace entry page", () => {
 
     renderHome();
     fireEvent.click(await screen.findByRole("button", { name: /research/i }));
-    expect(mockRouter.push).toHaveBeenCalledWith("/w/research/overview");
+    expect(mockRouter.push).toHaveBeenCalledWith("/workspaces/open/research");
   });
 
   it("reviews and accepts a pending invitation before resolving memberships", async () => {
@@ -212,7 +226,9 @@ describe("workspace entry page", () => {
     );
 
     await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
+      expect(mockRouter.replace).toHaveBeenCalledWith(
+        "/workspaces/open/analytics",
+      ),
     );
     expect(accepted).toBe(true);
   });

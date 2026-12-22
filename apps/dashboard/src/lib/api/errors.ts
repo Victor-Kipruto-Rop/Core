@@ -58,6 +58,8 @@ export function errorMessage(error: unknown): string {
       SERVICE_UNAVAILABLE:
         "The service is temporarily unavailable. Please try again.",
       SESSION_EXPIRED: "Your session has expired. Please sign in again.",
+      WORKSPACE_AI_CONNECTION_REQUIRED:
+        "Connect a workspace AI model to use this feature.",
       VALIDATION_ERROR: "Please review the highlighted fields.",
     };
     const codeMessage = codeMessages[error.code];

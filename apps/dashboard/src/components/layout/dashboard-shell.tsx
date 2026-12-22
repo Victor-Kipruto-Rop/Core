@@ -23,6 +23,10 @@ import {
 import { Command as CommandMenu } from "cmdk";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  workspaceOnboardingPath,
+  workspaceSourceSetupPath,
+} from "@/features/workspaces/workspace-entry-paths";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Workspace } from "@/lib/api/client";
@@ -643,32 +647,27 @@ export function DashboardShell({
     () => new Set(accessQuery.data?.permissions ?? []),
     [accessQuery.data?.permissions],
   );
-  const onboardingPath = routeFor(workspaceSlug, "onboarding");
-  const sourceSetupPath = routeFor(workspaceSlug, "data-sources");
   const onboardingCompleted = accessQuery.data?.onboarding_completed;
-  const ownerSourceSetup =
-    onboardingCompleted === false &&
-    accessQuery.data?.role === "owner" &&
-    pathname === sourceSetupPath &&
-    onboardingParameter === "1";
-
+  const role = accessQuery.data?.role;
+  const setupSourceId = searchParams.get("source_id");
   useEffect(() => {
-    if (
-      onboardingCompleted === false &&
-      pathname !== onboardingPath &&
-      !ownerSourceSetup
-    ) {
-      router.replace(onboardingPath);
-    } else if (onboardingCompleted === true && pathname === onboardingPath) {
-      router.replace(routeFor(workspaceSlug, "overview"));
-    }
+    if (onboardingCompleted !== false) return;
+    const legacySourceLink =
+      role === "owner" &&
+      pathname === routeFor(workspaceSlug, "data-sources") &&
+      onboardingParameter === "1";
+    router.replace(
+      legacySourceLink
+        ? workspaceSourceSetupPath(workspaceSlug, setupSourceId)
+        : workspaceOnboardingPath(workspaceSlug),
+    );
   }, [
     onboardingCompleted,
     onboardingParameter,
-    onboardingPath,
-    ownerSourceSetup,
     pathname,
+    role,
     router,
+    setupSourceId,
     workspaceSlug,
   ]);
 
@@ -752,13 +751,8 @@ export function DashboardShell({
       </div>
     );
   }
-  if (
-    (onboardingCompleted === false &&
-      pathname !== onboardingPath &&
-      !ownerSourceSetup) ||
-    (onboardingCompleted === true && pathname === onboardingPath)
-  ) {
-    return <LoadingState label="Preparing workspace" />;
+  if (onboardingCompleted === false) {
+    return <LoadingState label="Preparing workspace onboarding" />;
   }
 
   const accountName =

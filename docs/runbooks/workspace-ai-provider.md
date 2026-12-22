@@ -14,6 +14,7 @@ bills API inference independently of any Core service charges. It does not pay C
    Existing legacy workspaces retain their existing generation configuration until they connect a model.
 3. Use the owner's onboarding screen to select Claude Console API, Gemini API (Google Cloud
    project), or OpenAI Platform API. Use a credential scoped to a staging project.
+   Use the standalone workspace wizard after verified sign-in, or open Settings → Manage AI provider if the workspace is already active.
 4. Discover eligible text-model candidates from the provider’s first catalog page. A catalog result only establishes visibility,
    not that generation is usable. Choose a model and explicitly authorize one short synthetic
    inference request, which can incur a charge or use provider credits. The test sends a
