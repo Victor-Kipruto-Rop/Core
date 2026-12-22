@@ -1,0 +1,97 @@
+.knowledge-workspace-hero {
+  background: radial-gradient(ellipse at 96% 0%, #465776, #253343 66%);
+  border-color: #8194aa;
+}
+.knowledge-workspace-hero .dataset-count,
+.knowledge-workspace-hero .dataset-hero-actions a {
+  background: #303f56;
+  border-color: #a1b1ca;
+}
+.knowledge-workspace-hero .dataset-count strong {
+  font-size: clamp(1.25rem, 2.6vw, 1.9rem);
+}
+.knowledge-workspace-picker .dataset-panel {
+  margin-bottom: 15px;
+}
+.knowledge-picker-control {
+  padding: 13px 15px;
+}
+.knowledge-picker-control label {
+  max-width: 430px;
+}
+.knowledge-picker-control select {
+  min-width: 0;
+}
+.knowledge-picker-note {
+  padding: 5px 14px 0;
+  margin: 8px 0 0;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.knowledge-picker-records {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.knowledge-picker-records > li {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(360px, 1.2fr);
+  gap: 13px;
+  align-items: center;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+.knowledge-picker-records > li:last-child {
+  border-bottom: 0;
+}
+.knowledge-picker-identity {
+  display: grid;
+  grid-template-columns: 35px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.knowledge-picker-identity > span {
+  display: grid;
+  place-items: center;
+  background: var(--color-muted);
+  width: 35px;
+  aspect-ratio: 1;
+  border-radius: 8px;
+}
+.knowledge-picker-identity code {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.knowledge-picker-records dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.6fr) minmax(
+      0,
+      0.6fr
+    ) minmax(0, 1.2fr);
+  gap: 7px;
+  margin: 0;
+}
+.knowledge-picker-records dt {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--color-muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.knowledge-picker-records dd {
+  font-size: 12px;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 840px) {
+  .knowledge-picker-records > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  .knowledge-picker-records dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
