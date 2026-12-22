@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AIPlayground } from "@/features/rag/ai-playground";
+import { ConversationsPage } from "@/features/rag/conversations-page";
 import { RAGWorkspacePage } from "@/features/rag/rag-workspace-page";
 import { ResourcePage } from "@/features/workspace-resources/resource-page";
 import {
@@ -9,7 +10,10 @@ import {
 
 type Props = {
   params: Promise<{ workspaceSlug: string; section: string }>;
-  searchParams: Promise<{ mode?: string | string[] }>;
+  searchParams: Promise<{
+    mode?: string | string[];
+    conversation?: string | string[];
+  }>;
 };
 
 const assistantTitles: Record<string, string> = {
@@ -34,13 +38,16 @@ export default async function WorkspaceSection({
   searchParams,
 }: Props) {
   const { workspaceSlug, section } = await params;
-  if (section === "ai-playground" && (await searchParams).mode !== "answer") {
+  const options = await searchParams;
+  if (section === "conversations")
+    return <ConversationsPage workspaceSlug={workspaceSlug} />;
+  if (section === "ai-playground" && options.mode !== "answer") {
     return <AIPlayground key={workspaceSlug} workspaceSlug={workspaceSlug} />;
   }
   if (Object.hasOwn(assistantTitles, section)) {
     return (
       <RAGWorkspacePage
-        key={`${workspaceSlug}:${section}`}
+        key={`${workspaceSlug}:${section}:${typeof options.conversation === "string" ? options.conversation : ""}`}
         workspaceSlug={workspaceSlug}
         heading={
           section === "ai-playground"
@@ -50,6 +57,12 @@ export default async function WorkspaceSection({
         retrievalHref={
           section === "ai-playground"
             ? `/w/${encodeURIComponent(workspaceSlug)}/ai-playground`
+            : undefined
+        }
+        initialConversationId={
+          section === "ai-playground" &&
+          typeof options.conversation === "string"
+            ? options.conversation
             : undefined
         }
         initialTool={section === "ai-evaluations" ? "evaluations" : "ask"}

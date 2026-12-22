@@ -31,6 +31,7 @@ from ....rag.analytical import (
 )
 from ....rag.analytical_source import AnalyticalSourceError, load_dataset_table
 from ....rag.generation import grounded_messages, has_sufficient_evidence, validate_answer_citations
+from ....rag.history import unavailable_run_ids
 from ....rag.prompts import render_prompt_template
 from ....rag.providers import (
     ChatCompletion,
@@ -88,24 +89,24 @@ def _conversation_payload(conversation: RAGConversation) -> dict[str, object]:
     }
 
 
-def _run_payload(run: RAGRun) -> dict[str, object]:
+def _run_payload(run: RAGRun, *, source_access_changed: bool = False) -> dict[str, object]:
     return {
         "id": str(run.id),
         "conversation_id": str(run.conversation_id),
         "query": run.query,
-        "answer": run.answer,
+        "answer": None if source_access_changed else run.answer,
         "status": run.status,
         "strategy": run.strategy,
         "top_k": run.top_k,
         "knowledge_base_ids": run.knowledge_base_ids,
-        "evidence": run.evidence,
-        "citations": run.citations,
+        "evidence": [] if source_access_changed else run.evidence,
+        "citations": [] if source_access_changed else run.citations,
         "provider": run.provider,
         "model": run.model,
         "input_tokens": run.input_tokens,
         "output_tokens": run.output_tokens,
         "latency_ms": run.latency_ms,
-        "error_type": run.error_type,
+        "error_type": "history_sources_unavailable" if source_access_changed else run.error_type,
         "prompt_template_id": str(run.prompt_template_id) if run.prompt_template_id else None,
         "created_at": run.created_at.isoformat(),
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
@@ -358,9 +359,10 @@ async def get_conversation(
             )
         ).all()
     )
+    unavailable = await unavailable_run_ids(session, context, runs)
     return {
         "conversation": _conversation_payload(conversation),
-        "turns": [_run_payload(run) for run in runs],
+        "turns": [_run_payload(run, source_access_changed=run.id in unavailable) for run in runs],
     }
 
 
