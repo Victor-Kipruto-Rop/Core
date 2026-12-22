@@ -1572,6 +1572,15 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/search`,
       { method: "POST", body: JSON.stringify({ query }) },
     ),
+  retrieveRagEvidence: async (
+    workspaceId: string,
+    payload: Omit<AnswerRagTurnPayload, "prompt_template_id">,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: RAGEvidence[] }, { items: RAGEvidence[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/retrieve`,
+      { method: "POST", body: JSON.stringify(payload), signal },
+    ),
   ragConversations: async (workspaceId: string, signal?: AbortSignal) =>
     request<{ items: RAGConversation[] }, { items: RAGConversation[] }>(
       `workspaces/${encodeURIComponent(workspaceId)}/rag/conversations`,

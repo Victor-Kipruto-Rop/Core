@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { AIPlayground } from "@/features/rag/ai-playground";
 import { RAGWorkspacePage } from "@/features/rag/rag-workspace-page";
 import { ResourcePage } from "@/features/workspace-resources/resource-page";
 import {
@@ -6,7 +7,10 @@ import {
   resourceSections,
 } from "@/features/workspace-resources/sections";
 
-type Props = { params: Promise<{ workspaceSlug: string; section: string }> };
+type Props = {
+  params: Promise<{ workspaceSlug: string; section: string }>;
+  searchParams: Promise<{ mode?: string | string[] }>;
+};
 
 const assistantTitles: Record<string, string> = {
   "ai-playground": "AI playground",
@@ -25,14 +29,29 @@ export async function generateMetadata({ params }: Props) {
   };
 }
 
-export default async function WorkspaceSection({ params }: Props) {
+export default async function WorkspaceSection({
+  params,
+  searchParams,
+}: Props) {
   const { workspaceSlug, section } = await params;
+  if (section === "ai-playground" && (await searchParams).mode !== "answer") {
+    return <AIPlayground key={workspaceSlug} workspaceSlug={workspaceSlug} />;
+  }
   if (Object.hasOwn(assistantTitles, section)) {
     return (
       <RAGWorkspacePage
-        key={section}
+        key={`${workspaceSlug}:${section}`}
         workspaceSlug={workspaceSlug}
-        heading={assistantTitles[section]}
+        heading={
+          section === "ai-playground"
+            ? "Generate a grounded answer"
+            : assistantTitles[section]
+        }
+        retrievalHref={
+          section === "ai-playground"
+            ? `/w/${encodeURIComponent(workspaceSlug)}/ai-playground`
+            : undefined
+        }
         initialTool={section === "ai-evaluations" ? "evaluations" : "ask"}
       />
     );

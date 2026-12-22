@@ -72,10 +72,12 @@ export function RAGWorkspacePage({
   workspaceSlug,
   initialTool = "ask",
   heading = "Ask your knowledge base",
+  retrievalHref,
 }: {
   workspaceSlug: string;
   initialTool?: "ask" | "evaluations";
   heading?: string;
+  retrievalHref?: string;
 }) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
@@ -461,9 +463,14 @@ export function RAGWorkspacePage({
         actions={
           <Link
             className="button button-secondary"
-            href={`/w/${encodeURIComponent(workspaceSlug)}/knowledge-bases`}
+            href={
+              retrievalHref ??
+              `/w/${encodeURIComponent(workspaceSlug)}/knowledge-bases`
+            }
           >
-            Manage knowledge bases
+            {retrievalHref
+              ? "Back to evidence search"
+              : "Manage knowledge bases"}
           </Link>
         }
       />
