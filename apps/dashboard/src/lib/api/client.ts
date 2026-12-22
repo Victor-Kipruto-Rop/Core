@@ -1917,6 +1917,7 @@ export type MonitoringServices = {
     last_checked_at: string | null;
     last_success_at: string | null;
     health: string;
+    check_state?: "not_checked" | "invalid_timestamp" | "stale" | "recent";
   }[];
 };
 
