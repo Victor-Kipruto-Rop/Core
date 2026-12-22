@@ -1222,6 +1222,36 @@ async def platform_slo(
     }
 
 
+def _platform_alert_suppression(
+    alert: dict[str, object],
+) -> tuple[bool | None, bool | None, bool | None]:
+    """Return provider-observed silence, inhibition and mute; None means unknown."""
+    status = alert.get("status")
+    if not is_json_object(status):
+        return None, None, None
+
+    def observed(key: str) -> bool | None:
+        value = status.get(key)
+        if not isinstance(value, list) or not all(
+            isinstance(entry, str) and bool(entry.strip()) for entry in value
+        ):
+            return None
+        return bool(value)
+
+    silenced, inhibited, muted = (
+        observed("silencedBy"),
+        observed("inhibitedBy"),
+        observed("mutedBy"),
+    )
+    state = status.get("state")
+    flags = (silenced, inhibited, muted)
+    if any(flag is None for flag in flags):
+        return None, None, None
+    if (state == "active" and not any(flags)) or (state == "suppressed" and any(flags)):
+        return flags
+    return None, None, None
+
+
 @router.get("/monitoring/platform/alerts")
 async def platform_alerts(
     request: Request,
@@ -1245,13 +1275,16 @@ async def platform_alerts(
                         MonitoringAction.workspace_id.is_(None),
                         MonitoringAction.alert_fingerprint.in_(active_fingerprints),
                     )
-                    .order_by(MonitoringAction.created_at.desc())
+                    .order_by(MonitoringAction.created_at.desc(), MonitoringAction.id.desc())
                 )
             ).all()
         )
     latest_actions: dict[str, MonitoringAction] = {}
+    latest_acknowledgments: dict[str, MonitoringAction] = {}
     for action in actions:
         latest_actions.setdefault(action.alert_fingerprint, action)
+        if action.action == "acknowledged":
+            latest_acknowledgments.setdefault(action.alert_fingerprint, action)
     data: list[dict[str, object]] = []
     for alert in alerts:
         fingerprint = alert.get("fingerprint")
@@ -1262,6 +1295,19 @@ async def platform_alerts(
         labels = labels if is_json_object(labels) else {}
         annotations = annotations if is_json_object(annotations) else {}
         action = latest_actions.get(fingerprint)
+        acknowledgment = latest_acknowledgments.get(fingerprint)
+        started = alert.get("startsAt")
+        try:
+            started_at = datetime.fromisoformat(started) if isinstance(started, str) else None
+        except ValueError:
+            started_at = None
+        if acknowledgment is not None and (
+            started_at is None
+            or started_at.tzinfo is None
+            or acknowledgment.created_at < started_at
+        ):
+            acknowledgment = None
+        silenced, inhibited, muted = _platform_alert_suppression(alert)
         data.append(
             {
                 "fingerprint": fingerprint,
@@ -1271,8 +1317,13 @@ async def platform_alerts(
                 "description": annotations.get("description"),
                 "labels": labels,
                 "annotations": annotations,
-                "acknowledged": action is not None and action.action == "acknowledged",
-                "silenced": action is not None and action.action == "silenced",
+                "acknowledged": acknowledgment is not None,
+                "acknowledged_at": acknowledgment.created_at.isoformat()
+                if acknowledgment
+                else None,
+                "silenced": silenced,
+                "inhibited": inhibited,
+                "muted": muted,
                 "action_at": action.created_at.isoformat() if action else None,
                 "action_note": action.note if action else None,
             }

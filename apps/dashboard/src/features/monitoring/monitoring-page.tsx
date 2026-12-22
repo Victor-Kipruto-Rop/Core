@@ -1067,15 +1067,33 @@ function InfrastructureView({
                           <StatusBadge status={alert.severity} />
                         </td>
                         <td>
-                          <StatusBadge
-                            status={
-                              alert.silenced
-                                ? "silenced"
-                                : alert.acknowledged
-                                  ? "acknowledged"
-                                  : "firing"
-                            }
-                          />
+                          <div className="monitoring-action-buttons">
+                            {alert.silenced && (
+                              <StatusBadge status="Silenced" />
+                            )}
+                            {alert.inhibited && (
+                              <StatusBadge status="Inhibited" />
+                            )}
+                            {alert.muted && (
+                              <StatusBadge status="Muted by schedule" />
+                            )}
+                            {alert.silenced === false &&
+                            alert.inhibited === false &&
+                            alert.muted === false ? (
+                              <StatusBadge status="Firing" />
+                            ) : (
+                              [
+                                alert.silenced,
+                                alert.inhibited,
+                                alert.muted,
+                              ].some((flag) => typeof flag !== "boolean") && (
+                                <StatusBadge status="Provider state unknown" />
+                              )
+                            )}
+                            {alert.acknowledged && (
+                              <StatusBadge status="Acknowledged" />
+                            )}
+                          </div>
                         </td>
                         <td>
                           <div className="monitoring-action-buttons">
@@ -1093,11 +1111,13 @@ function InfrastructureView({
                             </button>
                             <button
                               className="button button-secondary"
-                              disabled={alert.silenced || actionPending}
+                              disabled={
+                                alert.silenced !== false || actionPending
+                              }
                               onClick={() => onSilenceAlert(alert.fingerprint)}
                               type="button"
                             >
-                              {alert.silenced ? "Silenced" : "Silence"}
+                              {alert.silenced === true ? "Silenced" : "Silence"}
                             </button>
                           </div>
                         </td>
