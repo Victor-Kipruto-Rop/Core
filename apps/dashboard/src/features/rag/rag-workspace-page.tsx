@@ -68,7 +68,15 @@ function runMetadata(run: RAGRun): string {
   return details.join(" · ");
 }
 
-export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
+export function RAGWorkspacePage({
+  workspaceSlug,
+  initialTool = "ask",
+  heading = "Ask your knowledge base",
+}: {
+  workspaceSlug: string;
+  initialTool?: "ask" | "evaluations";
+  heading?: string;
+}) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState<
@@ -86,7 +94,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   const answerAbortController = useRef<AbortController | null>(null);
   const [activeTool, setActiveTool] = useState<
     "ask" | "prompts" | "evaluations" | "comparison"
-  >("ask");
+  >(initialTool);
   const [promptTemplateId, setPromptTemplateId] = useState("");
   const [editingPromptId, setEditingPromptId] = useState("");
   const [promptName, setPromptName] = useState("");
@@ -441,7 +449,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   return (
     <Page>
       <PageHeader
-        title="Ask your knowledge base"
+        title={heading}
         description="Get evidence-backed answers from documents you can access."
         breadcrumbs={[
           {

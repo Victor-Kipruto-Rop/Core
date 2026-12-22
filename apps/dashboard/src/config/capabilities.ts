@@ -58,7 +58,8 @@ export const dashboardNavigation: DashboardNavigationGroup[] = [
         label: "Onboarding",
         path: "onboarding",
         icon: LockKeyhole,
-        state: "planned",
+        permission: "workspace.read",
+        state: "available",
       },
     ],
   },
@@ -97,7 +98,8 @@ export const dashboardNavigation: DashboardNavigationGroup[] = [
         label: "Schedules",
         path: "schedules",
         icon: CalendarDays,
-        state: "planned",
+        permission: "pipelines.read",
+        state: "available",
       },
     ],
   },
@@ -136,7 +138,8 @@ export const dashboardNavigation: DashboardNavigationGroup[] = [
         label: "Data lineage",
         path: "lineage",
         icon: GitBranch,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
       {
         label: "Cloud storage",
@@ -161,32 +164,43 @@ export const dashboardNavigation: DashboardNavigationGroup[] = [
         label: "Documents",
         path: "documents",
         icon: FileText,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
-      { label: "Embeddings", path: "embeddings", icon: Cpu, state: "planned" },
+      {
+        label: "Embeddings",
+        path: "embeddings",
+        icon: Cpu,
+        permission: "datasets.read",
+        state: "available",
+      },
       {
         label: "Vector indexes",
         path: "vector-indexes",
         icon: Archive,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
       {
         label: "AI playground",
         path: "ai-playground",
         icon: Command,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
       {
         label: "Conversations",
         path: "conversations",
         icon: MessageSquare,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
       {
         label: "AI evaluations",
         path: "ai-evaluations",
         icon: FlaskConical,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
     ],
   },
@@ -274,26 +288,47 @@ export const dashboardNavigation: DashboardNavigationGroup[] = [
         permission: "workspace.read",
         state: "available",
       },
-      { label: "Members", path: "members", icon: Users, state: "planned" },
-      { label: "Roles", path: "roles", icon: Shield, state: "planned" },
-      { label: "API keys", path: "api-keys", icon: KeyRound, state: "planned" },
+      {
+        label: "Members",
+        path: "members",
+        icon: Users,
+        permission: "members.read",
+        state: "available",
+      },
+      {
+        label: "Roles",
+        path: "roles",
+        icon: Shield,
+        permission: "workspace.read",
+        state: "available",
+      },
+      {
+        label: "API keys",
+        path: "api-keys",
+        icon: KeyRound,
+        permission: "api_keys.read",
+        state: "available",
+      },
       {
         label: "Credentials",
         path: "credentials",
         icon: LockKeyhole,
-        state: "planned",
+        permission: "credentials.read_metadata",
+        state: "available",
       },
       {
         label: "Service accounts",
         path: "service-accounts",
         icon: UserRound,
-        state: "planned",
+        permission: "service_accounts.read",
+        state: "available",
       },
       {
-        label: "Usage and billing",
+        label: "Embedding usage",
         path: "usage",
         icon: CreditCard,
-        state: "planned",
+        permission: "datasets.read",
+        state: "available",
       },
     ],
   },
@@ -301,16 +336,29 @@ export const dashboardNavigation: DashboardNavigationGroup[] = [
 
 export function visibleNavigation(
   permissions: ReadonlySet<string>,
-  includePlanned = true,
+  includePlanned = false,
+  onboardingCompleted = false,
 ): DashboardNavigationGroup[] {
   return dashboardNavigation
     .map((group) => ({
       ...group,
       entries: group.entries.filter(
         (entry) =>
-          (entry.state === "planned" ? includePlanned : true) &&
+          (entry.state !== "planned" || includePlanned) &&
+          !(entry.path === "onboarding" && onboardingCompleted) &&
           (!entry.permission || permissions.has(entry.permission)),
       ),
     }))
     .filter((group) => group.entries.length > 0);
+}
+
+export function activeNavigationPath(
+  workspacePath: string,
+  groups: DashboardNavigationGroup[],
+) {
+  const path = workspacePath === "rag" ? "ai-playground" : workspacePath;
+  return groups
+    .flatMap((group) => group.entries)
+    .filter((entry) => path === entry.path || path.startsWith(`${entry.path}/`))
+    .sort((a, b) => b.path.length - a.path.length)[0]?.path;
 }

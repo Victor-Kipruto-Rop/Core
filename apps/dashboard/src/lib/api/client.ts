@@ -667,6 +667,16 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/credentials`,
       { method: "POST", body: JSON.stringify(payload) },
     ).then((response) => response.data),
+  workspaceApiKeys: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceApiKey[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
+      { signal },
+    ).then((response) => response.data),
+  workspaceServiceAccounts: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceServiceAccount[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
+      { signal },
+    ).then((response) => response.data),
   roles: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceRole[]>(
       `workspaces/${encodeURIComponent(workspaceId)}/roles`,
@@ -1398,9 +1408,9 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms/${encodeURIComponent(termId)}`,
       { method: "DELETE" },
     ),
-  knowledgeBases: async (workspaceId: string, signal?: AbortSignal) =>
+  knowledgeBases: async (workspaceId: string, signal?: AbortSignal, offset = 0) =>
     request<KnowledgeBasePage, KnowledgeBasePage>(
-      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases`,
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases${offset ? `?limit=25&offset=${offset}` : ""}`,
       { signal },
     ),
   knowledgeBase: async (
@@ -1993,6 +2003,25 @@ export type PlatformMonitoringSilence = {
   ends_at: unknown;
   comment: unknown;
   matchers: unknown;
+};
+
+export type WorkspaceApiKey = {
+  id: string;
+  name: string;
+  key_prefix: string;
+  status: string;
+  permission_keys: string[];
+  expires_at: string | null;
+  last_used_at: string | null;
+};
+
+export type WorkspaceServiceAccount = {
+  id: string;
+  name: string;
+  description: string | null;
+  external_client_id: string | null;
+  status: string;
+  permission_keys: string[];
 };
 
 export type WorkspaceRole = {

@@ -37,9 +37,11 @@ type DetailTab = (typeof detailTabs)[number]["id"];
 export function KnowledgeBaseDetails({
   workspaceSlug,
   kbId,
+  initialTab = "overview",
 }: {
   workspaceSlug: string;
   kbId: string;
+  initialTab?: DetailTab;
 }) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
@@ -54,7 +56,7 @@ export function KnowledgeBaseDetails({
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [monthlyTokenLimit, setMonthlyTokenLimit] = useState("1000000");
   const [monthlyBudgetDollars, setMonthlyBudgetDollars] = useState("25");
-  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [selectedDocumentId, setSelectedDocumentId] = useState("");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [documentGrantDrafts, setDocumentGrantDrafts] = useState<
