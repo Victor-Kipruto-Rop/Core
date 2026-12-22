@@ -79,13 +79,21 @@ async function forward(
     path[3] === "conversations" &&
     path[5] === "turns" &&
     path[6] === "stream";
+  const workspaceAISetup =
+    method === "PUT" &&
+    path.length === 4 &&
+    path[0] === "workspaces" &&
+    path[2] === "onboarding" &&
+    path[3] === "ai";
   const eventStream = notificationStream || ragAnswerTurnStream;
   const upstreamTimeoutMs =
     ragAnswerTurn || ragAnswerTurnStream
       ? 175_000
       : storageStream || notificationStream
         ? 300_000
-        : 15_000;
+        : workspaceAISetup
+          ? 25_000
+          : 15_000;
   const publicInvitationPreview =
     method === "POST" && path.join("/") === "invitations/preview";
   if (

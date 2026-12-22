@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from ..rag.connection import WorkspaceAISelection, WorkspaceProvider
 from .common import ORMModel
 
 
@@ -41,6 +42,8 @@ class WorkspaceSetupState(BaseModel):
         default_factory=WorkspaceOnboardingPreferences
     )
     preferences_completed: bool = False
+    ai_workspace_only: bool = False
+    ai_selection: WorkspaceAISelection | None = None
     team_status: Literal["not_started", "invited", "skipped"] = "not_started"
     source_status: Literal["not_started", "pending", "connected", "skipped"] = "not_started"
     source_id: UUID | None = None
@@ -72,8 +75,16 @@ class WorkspaceOnboardingStepUpdate(BaseModel):
         return self
 
 
+class WorkspaceAIConnectionStatus(BaseModel):
+    provider: WorkspaceProvider
+    model: str
+    verified_at: datetime
+
+
 class WorkspaceOnboardingStateResponse(BaseModel):
     is_owner: bool
+    ai_connection_enabled: bool = False
+    ai_connection: WorkspaceAIConnectionStatus | None = None
     preferences: WorkspaceOnboardingPreferences
     preferences_completed: bool
     team_status: Literal["not_started", "invited", "skipped"]

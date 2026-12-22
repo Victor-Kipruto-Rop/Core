@@ -17,6 +17,8 @@ const { mockApi, mockRouter, mockAccess } = vi.hoisted(() => ({
     updateWorkspaceOnboardingPreferences: vi.fn(),
     updateWorkspaceOnboardingStep: vi.fn(),
     workspaceOnboardingReadiness: vi.fn(),
+    discoverWorkspaceAIModels: vi.fn(),
+    connectWorkspaceAI: vi.fn(),
     roles: vi.fn(),
     invitations: vi.fn(),
   },
@@ -164,5 +166,94 @@ describe("workspace onboarding", () => {
         { step: "team", status: "skipped" },
       ),
     );
+  });
+  it("allows optional model setup and requests consent before paid verification", async () => {
+    mockAccess.role = "owner";
+    mockApi.workspaceOnboarding.mockResolvedValue({
+      data: {
+        is_owner: true,
+        ai_connection_enabled: true,
+        ai_connection: null,
+        preferences: { default_sync_mode: "full_refresh" },
+        preferences_completed: false,
+        team_status: "not_started",
+        source_status: "not_started",
+        source_id: null,
+      },
+    });
+    mockApi.discoverWorkspaceAIModels.mockResolvedValue({
+      data: ["claude-test"],
+    });
+    mockApi.connectWorkspaceAI.mockResolvedValue({
+      data: {
+        provider: "anthropic",
+        model: "claude-test",
+        verified_at: "2026-12-22T12:00:00Z",
+      },
+    });
+    renderOnboarding();
+
+    const key = await screen.findByLabelText("Provider API key");
+    expect(key.getAttribute("type")).toBe("password");
+    expect(
+      screen.getByRole("button", { name: "Set up AI later" }),
+    ).toBeDefined();
+    expect(
+      screen
+        .getByRole("button", { name: /Preferences/ })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    fireEvent.change(key, { target: { value: "mock-provider-key" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Find available models" }),
+    );
+    const model = await screen.findByLabelText("Default text model");
+    fireEvent.change(model, { target: { value: "claude-test" } });
+    const submit = screen.getByRole("button", {
+      name: "Verify and save model",
+    });
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    expect(mockApi.connectWorkspaceAI).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Authorize one short test/ }),
+    );
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(mockApi.connectWorkspaceAI).toHaveBeenCalledWith("workspace-1", {
+        provider: "anthropic",
+        api_key: "mock-provider-key",
+        model: "claude-test",
+        authorize_test_inference: true,
+      }),
+    );
+    expect(
+      await screen.findByLabelText("Default sync mode for new sources"),
+    ).toBeDefined();
+    expect(screen.queryByDisplayValue("mock-provider-key")).toBeNull();
+  });
+  it("can skip AI and continue without sending anything to a provider", async () => {
+    mockAccess.role = "owner";
+    mockApi.workspaceOnboarding.mockResolvedValue({
+      data: {
+        is_owner: true,
+        ai_connection_enabled: true,
+        ai_connection: null,
+        preferences: { default_sync_mode: "full_refresh" },
+        preferences_completed: false,
+        team_status: "not_started",
+        source_status: "not_started",
+        source_id: null,
+      },
+    });
+    renderOnboarding();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up AI later" }),
+    );
+    expect(
+      await screen.findByLabelText("Default sync mode for new sources"),
+    ).toBeDefined();
+    expect(mockApi.discoverWorkspaceAIModels).not.toHaveBeenCalled();
+    expect(mockApi.connectWorkspaceAI).not.toHaveBeenCalled();
   });
 });

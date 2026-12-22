@@ -75,7 +75,9 @@ async def test_comparison_model_catalog_exposes_only_configured_models(
     )
     monkeypatch.setattr(rag_playground, "get_settings", lambda: settings)
 
-    response = await rag_playground.list_comparison_models(uuid4())
+    response = await rag_playground.list_comparison_models(
+        SimpleNamespace(workspace=SimpleNamespace(settings={}))
+    )
 
     assert response == {
         "provider": "ollama",
@@ -97,7 +99,9 @@ async def test_comparison_is_disabled_without_a_configured_provider(
     )
     monkeypatch.setattr(rag_playground, "get_settings", lambda: settings)
 
-    response = await rag_playground.list_comparison_models(uuid4())
+    response = await rag_playground.list_comparison_models(
+        SimpleNamespace(workspace=SimpleNamespace(settings={}))
+    )
 
     assert response["configured"] is False
     assert response["comparison_enabled"] is False
@@ -116,6 +120,7 @@ async def test_cancelling_a_stream_persists_the_run_as_cancelled(
         updated_at=datetime.now(UTC),
     )
     context = SimpleNamespace(
+        workspace=SimpleNamespace(settings={}),
         membership=SimpleNamespace(user_id=user_id),
         principal=SimpleNamespace(principal_type="user"),
         correlation_id="stream-cancellation-test",
@@ -226,6 +231,7 @@ async def test_successful_stream_persists_only_the_citation_validated_answer(
         updated_at=datetime.now(UTC),
     )
     context = SimpleNamespace(
+        workspace=SimpleNamespace(settings={}),
         membership=SimpleNamespace(user_id=user_id),
         principal=SimpleNamespace(principal_type="user"),
         correlation_id="stream-completion-test",

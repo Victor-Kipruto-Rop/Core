@@ -30,6 +30,7 @@ from ....rag.analytical import (
     query_dataset_table,
 )
 from ....rag.analytical_source import AnalyticalSourceError, load_dataset_table
+from ....rag.connection import ProviderConnectionError, load_workspace_model
 from ....rag.generation import grounded_messages, has_sufficient_evidence, validate_answer_citations
 from ....rag.prompts import render_prompt_template
 from ....rag.providers import (
@@ -382,6 +383,16 @@ async def answer_conversation(
     )
     if knowledge_bases is None:
         raise HTTPException(404, "One or more knowledge bases are unavailable")
+    try:
+        workspace_model = await load_workspace_model(
+            session,
+            workspace_id,
+            context.workspace.settings.get("workspace_setup"),
+        )
+    except ProviderConnectionError as exc:
+        raise HTTPException(
+            409, detail={"code": "WORKSPACE_AI_CONNECTION_REQUIRED", "message": str(exc)}
+        ) from None
     settings = get_settings()
     if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
         knowledge_bases,
@@ -477,6 +488,7 @@ async def answer_conversation(
         completion = await complete_chat(
             grounded_messages(question, evidence, additional_instructions),
             external_content_authorized=external_content_authorized,
+            workspace_model=workspace_model,
         )
         evidence_by_id: dict[str, dict[str, object]] = {}
         for item in evidence:
@@ -557,6 +569,16 @@ async def stream_conversation_answer(
     )
     if knowledge_bases is None:
         raise HTTPException(404, "One or more knowledge bases are unavailable")
+    try:
+        workspace_model = await load_workspace_model(
+            session,
+            workspace_id,
+            context.workspace.settings.get("workspace_setup"),
+        )
+    except ProviderConnectionError as exc:
+        raise HTTPException(
+            409, detail={"code": "WORKSPACE_AI_CONNECTION_REQUIRED", "message": str(exc)}
+        ) from None
     settings = get_settings()
     if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
         knowledge_bases,
@@ -661,6 +683,7 @@ async def stream_conversation_answer(
         provider_stream = stream_chat(
             grounded_messages(question, evidence, additional_instructions),
             external_content_authorized=external_content_authorized,
+            workspace_model=workspace_model,
         )
         try:
             while True:
