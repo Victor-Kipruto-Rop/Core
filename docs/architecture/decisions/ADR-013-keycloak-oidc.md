@@ -15,6 +15,10 @@
   their own backup and validation. See the
   [Keycloak recovery-code support announcement](https://www.keycloak.org/2025/10/recovery-codes)
   and [26.3 upgrade guide](https://www.keycloak.org/docs/26.3.5/upgrading/).
+- Fresh realm recovery setup: Discover the copied conditional OTP subflow by
+  its execution hierarchy, not its display name. Keycloak may label the
+  same flow Conditional 2FA. If the required gate and OTP form are absent
+  or ambiguous, leave the active browser flow unchanged.
 - MFA enrollment audit follow-up (2026-12-09): Keep enrollment conditional
   through per-user Keycloak required actions instead of forcing it on every
   account. The recovery-code setup script enables the `UPDATE_TOTP` event and

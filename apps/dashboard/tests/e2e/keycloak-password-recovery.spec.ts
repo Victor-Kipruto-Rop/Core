@@ -191,6 +191,8 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
       username: name,
       email,
       emailVerified: true,
+      firstName: "Core",
+      lastName: "Recovery Fixture",
       enabled: true,
       credentials: [{ type: "password", value: oldPassword, temporary: false }],
     },
