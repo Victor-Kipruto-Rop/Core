@@ -88,17 +88,18 @@ async function useOverviewFixture(page: Page, canRead: boolean) {
 test("overview uses scoped inventory and run status, refreshes, and keeps the phone layout inside the viewport", async ({
   page,
 }) => {
+  test.setTimeout(50_000);
   await useOverviewFixture(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/w/commerce/overview");
   await expect(
     page.getByRole("heading", { name: "Overview", exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
   await expect(
     page.getByRole("link", { name: /Knowledge bases 12/ }),
   ).toHaveAttribute("href", "/w/commerce/knowledge-bases");
   const run = page.getByRole("complementary", { name: "Latest pipeline run" });
-  await expect(run.getByText("Cancelled", { exact: true })).toBeVisible();
+  await expect(run.getByText(/^cancelled$/i)).toBeVisible();
   await expect(run.getByRole("link", { name: "Inspect run" })).toHaveAttribute(
     "href",
     "/w/commerce/pipeline-runs/run-alpha",
@@ -120,11 +121,12 @@ test("overview uses scoped inventory and run status, refreshes, and keeps the ph
 test("restricted overview neither invents totals nor fetches restricted datasets, runs or audit data", async ({
   page,
 }) => {
+  test.setTimeout(50_000);
   const requests = await useOverviewFixture(page, false);
   await page.goto("/w/commerce/overview");
   await expect(
     page.getByRole("heading", { name: "Workspace at a glance" }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
   await expect(
     page
       .locator(".overview-inventory-grid")

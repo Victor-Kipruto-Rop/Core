@@ -650,3 +650,39 @@
     justify-content: flex-start;
   }
 }
+
+/* At tablet widths the expanded rail leaves less room for the top bar.
+   Keep every control available, but use its icon and accessible name. */
+@media (min-width: 761px) and (max-width: 960px) {
+  .app-shell .app-header {
+    gap: 8px;
+    padding-inline: 15px;
+  }
+  .app-shell .live-header-badge,
+  .app-shell .avatar-name,
+  .app-shell .command-trigger span {
+    display: none;
+  }
+  .app-shell .command-trigger {
+    min-width: 34px;
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-shell .top-breadcrumbs > span {
+    overflow: hidden;
+  }
+  .app-shell .top-breadcrumbs a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .app-shell .top-breadcrumbs svg {
+    flex-shrink: 0;
+  }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .app-shell:not(.app-shell-collapsed) .sidebar .brand-copy {
+    display: grid;
+  }
+}
