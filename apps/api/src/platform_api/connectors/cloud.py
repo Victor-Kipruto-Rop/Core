@@ -5,6 +5,7 @@ import base64
 from collections.abc import AsyncIterator, Mapping
 from datetime import datetime
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from platform_shared import get_settings
 from pydantic import Field
@@ -57,12 +58,30 @@ class S3Connector(BaseConnector[S3Config]):
             ) from exc
         settings = get_settings()
         endpoint = self.config.endpoint_url or settings.s3_endpoint_url
-        access_key = self.credential.get("access_key") or settings.s3_access_key.get_secret_value()
-        secret_key = self.credential.get("secret_key") or settings.s3_secret_key.get_secret_value()
-        if not isinstance(access_key, str) or not isinstance(secret_key, str):
-            raise ConnectorError(
-                "CREDENTIAL_REQUIRED", "S3-compatible storage credentials are required."
+        if (
+            self.credential
+            or endpoint != settings.s3_endpoint_url
+            or settings.app_env == "production"
+        ):
+            access_key = self.credential.get("access_key_id") or self.credential.get("access_key")
+            secret_key = self.credential.get("secret_access_key") or self.credential.get(
+                "secret_key"
             )
+        else:
+            access_key = settings.s3_access_key.get_secret_value()
+            secret_key = settings.s3_secret_key.get_secret_value()
+        if (
+            not isinstance(access_key, str)
+            or not access_key.strip()
+            or not isinstance(secret_key, str)
+            or not secret_key.strip()
+        ):
+            raise ConnectorError(
+                "CREDENTIAL_REQUIRED", "Attach a complete workspace S3 credential for this source."
+            )
+        session_token = self.credential.get("session_token")
+        if session_token is not None and not isinstance(session_token, str):
+            raise ConnectorError("CREDENTIAL_FORMAT_INVALID", "The S3 session token is invalid.")
         boto3_module = cast(Any, boto3)
         client: Any = boto3_module.client(
             "s3",
@@ -70,12 +89,26 @@ class S3Connector(BaseConnector[S3Config]):
             region_name=self.config.region or settings.s3_region,
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
+            aws_session_token=session_token or None,
         )
         return client
 
     async def _validate_endpoint(self) -> None:
         settings = get_settings()
         endpoint = self.config.endpoint_url or settings.s3_endpoint_url
+        if endpoint != settings.s3_endpoint_url:
+            try:
+                external = urlsplit(endpoint)
+                port = external.port
+            except ValueError as exc:
+                raise ConnectorError(
+                    "UNSAFE_URL", "The object storage endpoint is invalid."
+                ) from exc
+            if external.scheme != "https" or external.query or port == 0:
+                raise ConnectorError(
+                    "UNSAFE_URL",
+                    "External object storage sources require HTTPS without query parameters.",
+                )
         await validate_remote_url(
             endpoint,
             allow_private=endpoint == settings.s3_endpoint_url or settings.app_env == "testing",
