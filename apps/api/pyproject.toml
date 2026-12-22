@@ -43,7 +43,6 @@ dependencies = [
   "opentelemetry-instrumentation-redis==0.67b1",
   "opentelemetry-instrumentation-celery==0.67b1",
   "litellm==1.114.2",
-  "llama-index-core==0.14.26",
 ]
 
 [build-system]

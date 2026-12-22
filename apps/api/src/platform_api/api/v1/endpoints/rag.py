@@ -200,7 +200,7 @@ async def retrieve(
         "items": [
             {
                 "citation_id": node.node.node_id,
-                "text": node.node.get_content(),
+                "text": node.node.text,
                 "score": node.score,
                 "source": node.node.metadata,
             }
@@ -448,7 +448,7 @@ async def answer_conversation(
     evidence: list[dict[str, object]] = [
         {
             "citation_id": node.node.node_id,
-            "text": node.node.get_content(),
+            "text": node.node.text,
             "score": node.score,
             "source": node.node.metadata,
         }
@@ -623,7 +623,7 @@ async def stream_conversation_answer(
     evidence: list[dict[str, object]] = [
         {
             "citation_id": node.node.node_id,
-            "text": node.node.get_content(),
+            "text": node.node.text,
             "score": node.score,
             "source": node.node.metadata,
         }

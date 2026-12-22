@@ -4,9 +4,6 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal, cast
 from uuid import UUID
 
-from llama_index.core.callbacks import CallbackManager
-from llama_index.core.retrievers import BaseRetriever
-from llama_index.core.schema import NodeWithScore, QueryBundle, TextNode
 from platform_shared import get_settings
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +19,7 @@ from ..vector.usage import (
     embedding_provider_is_authorized,
 )
 from .reranking import rerank_hybrid_candidates
+from .results import RankedChunk, SourceChunk
 
 EmbeddingCall = Callable[
     [AsyncSession, KnowledgeBase, list[str]],
@@ -44,7 +42,7 @@ def reciprocal_rank_fusion(rankings: dict[UUID, dict[str, int]]) -> dict[UUID, f
     }
 
 
-class WorkspaceHybridRetriever(BaseRetriever):
+class WorkspaceHybridRetriever:
     """Fuse authorized semantic and keyword candidates into provenance-bearing nodes."""
 
     def __init__(
@@ -59,11 +57,6 @@ class WorkspaceHybridRetriever(BaseRetriever):
         index: QdrantIndex | None = None,
         embedder: EmbeddingCall | None = None,
     ) -> None:
-        # LlamaIndex leaves callback manager object-map types partially Unknown.
-        super().__init__(  # pyright: ignore[reportUnknownMemberType]
-            callback_manager=CallbackManager([]),
-            verbose=False,
-        )
         if not knowledge_bases:
             raise ValueError("knowledge_bases_required")
         if any(kb.workspace_id != context.workspace.id for kb in knowledge_bases):
@@ -81,11 +74,8 @@ class WorkspaceHybridRetriever(BaseRetriever):
         self._index = index or QdrantIndex()
         self._embedder = embedder or _embed_knowledge_base_query
 
-    def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
-        raise NotImplementedError("Use the asynchronous aretrieve interface")
-
-    async def _aretrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
-        query = query_bundle.query_str.strip()
+    async def aretrieve(self, query: str) -> list[RankedChunk]:
+        query = query.strip()
         if not query:
             raise ValueError("empty_query")
 
@@ -103,7 +93,7 @@ class WorkspaceHybridRetriever(BaseRetriever):
         knowledge_bases = {kb.id: kb for kb in self._knowledge_bases}
         documents = await self._load_authorized_documents({chunk.document_id for chunk in chunks})
 
-        ranked_nodes: list[tuple[float, TextNode]] = []
+        ranked_nodes: list[tuple[float, SourceChunk]] = []
         for chunk in chunks:
             document = documents.get(chunk.document_id)
             if document is None:
@@ -115,8 +105,8 @@ class WorkspaceHybridRetriever(BaseRetriever):
             channels = sorted(
                 {channel.rsplit(":", maxsplit=1)[-1] for channel in rankings[chunk.id]}
             )
-            node = TextNode(
-                id_=str(chunk.id),
+            node = SourceChunk(
+                node_id=str(chunk.id),
                 text=chunk.text,
                 metadata={
                     "workspace_id": str(self._context.workspace.id),
@@ -138,9 +128,7 @@ class WorkspaceHybridRetriever(BaseRetriever):
             ranked_nodes = rerank_hybrid_candidates(query, ranked_nodes)
         else:
             ranked_nodes.sort(key=lambda result: (-result[0], result[1].node_id))
-        return [
-            NodeWithScore(node=node, score=score) for score, node in ranked_nodes[: self._top_k]
-        ]
+        return [RankedChunk(node=node, score=score) for score, node in ranked_nodes[: self._top_k]]
 
     async def _collect_semantic(
         self,

@@ -9,7 +9,6 @@ from uuid import UUID, uuid4
 
 import pyarrow as pa
 import pytest
-from llama_index.core.schema import NodeWithScore, TextNode
 from platform_api.api.v1.endpoints import rag as rag_endpoints
 from platform_api.core.auth import Principal
 from platform_api.core.workspace_context import WorkspaceContext
@@ -25,6 +24,7 @@ from platform_api.rag.analytical import (
     AnalyticalTable,
 )
 from platform_api.rag.providers import ChatCompletion, ChatMessage, LLMProviderError
+from platform_api.rag.results import RankedChunk, SourceChunk
 from platform_api.vector.engine import point_id
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
@@ -192,8 +192,10 @@ async def test_conversation_turns_persist_grounded_evidence_and_reject_bad_citat
                     "source_end": len(evidence_text),
                     "retrieval_channels": ["keyword"],
                 }
-                node = NodeWithScore(
-                    node=TextNode(id_=str(chunk_id), text=evidence_text, metadata=source_metadata),
+                node = RankedChunk(
+                    node=SourceChunk(
+                        node_id=str(chunk_id), text=evidence_text, metadata=source_metadata
+                    ),
                     score=0.9,
                 )
 
@@ -201,7 +203,7 @@ async def test_conversation_turns_persist_grounded_evidence_and_reject_bad_citat
                     def __init__(self, *args: object, **kwargs: object) -> None:
                         pass
 
-                    async def aretrieve(self, query: str) -> list[NodeWithScore]:
+                    async def aretrieve(self, query: str) -> list[RankedChunk]:
                         return [] if query == "no evidence" else [node]
 
                 monkeypatch.setattr(rag_endpoints, "WorkspaceHybridRetriever", StubRetriever)
