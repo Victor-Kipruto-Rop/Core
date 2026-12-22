@@ -270,6 +270,13 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/members`,
       { signal },
     ).then((response) => response.data),
+  updateWorkspaceMember: async (workspaceId: string, memberId: string, payload: { role_key?: string; status?: "active" | "suspended" }) =>
+    request<Pick<WorkspaceMember, "id" | "role_key" | "status" | "authorization_version">>(
+      `workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  removeWorkspaceMember: async (workspaceId: string, memberId: string) =>
+    request<void>(`workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`, { method: "DELETE" }),
   createInvitation: async (
     workspaceId: string,
     payload: InvitationCreatePayload,
