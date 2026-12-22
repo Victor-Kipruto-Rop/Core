@@ -20,6 +20,8 @@ from litellm.types.utils import ModelResponse
 from platform_shared import Settings, get_settings
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .connection import WorkspaceModel
+
 logger = logging.getLogger(__name__)
 
 litellm.turn_off_message_logging = True
@@ -27,6 +29,12 @@ _acompletion: Callable[..., Awaitable[object]] = cast(
     Callable[..., Awaitable[object]],
     litellm.acompletion,  # pyright: ignore[reportUnknownMemberType] -- LiteLLM leaves message types Unknown.
 )
+
+_WORKSPACE_API_BASES = {
+    "anthropic": "https://api.anthropic.com/v1/messages",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    "openai": "https://api.openai.com/v1",
+}
 
 MessageRole = Literal["system", "user", "assistant"]
 
@@ -161,11 +169,12 @@ async def complete_chat(
     external_content_authorized: bool = False,
     model_override: str | None = None,
     settings: Settings | None = None,
+    workspace_model: WorkspaceModel | None = None,
 ) -> ChatCompletion:
     """Call the configured provider without logging or implicitly exporting prompts."""
     config = settings or get_settings()
-    provider = config.rag_llm_provider
-    model = config.rag_llm_model
+    provider = workspace_model.provider if workspace_model else config.rag_llm_provider
+    model = workspace_model.model if workspace_model else config.rag_llm_model
     if not messages:
         raise LLMProviderError("empty_prompt")
     if provider is None or model is None or not model.strip():
@@ -174,7 +183,9 @@ async def complete_chat(
     model_name = model.strip()
     if model_override is not None:
         selected_model = model_override.strip()
-        allowed_models = {model_name, *config.rag_llm_comparison_models}
+        allowed_models = (
+            {model_name} if workspace_model else {model_name, *config.rag_llm_comparison_models}
+        )
         if (
             not selected_model
             or selected_model not in allowed_models
@@ -184,7 +195,14 @@ async def complete_chat(
         model_name = selected_model
     selected_model_name = model_name
     api_key: str | None = None
-    if provider == "openai":
+    if workspace_model:
+        if not config.rag_llm_external_authorized or not external_content_authorized:
+            raise LLMProviderError("external_provider_not_authorized")
+        api_key = workspace_model.api_key
+        if not api_key:
+            raise LLMProviderError("provider_credentials_unavailable")
+        model_name = f"{provider}/{model_name}"
+    elif provider == "openai":
         if not config.rag_llm_external_authorized or not external_content_authorized:
             raise LLMProviderError("external_provider_not_authorized")
         api_key = (
@@ -213,7 +231,13 @@ async def complete_chat(
             "max_tokens": config.rag_llm_max_output_tokens,
             "num_retries": config.rag_llm_max_retries,
         }
-        if provider == "openai":
+        if workspace_model:
+            response = await _acompletion(
+                **common_arguments,
+                api_key=api_key,
+                api_base=_WORKSPACE_API_BASES[workspace_model.provider],
+            )
+        elif provider == "openai":
             response = await _acompletion(**common_arguments, api_key=api_key)
         else:
             response = await _acompletion(
@@ -225,25 +249,25 @@ async def complete_chat(
             "RAG provider request was rate limited",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_rate_limited", retryable=True) from exc
+        raise LLMProviderError("provider_rate_limited", retryable=True) from None
     except AuthenticationError as exc:
         logger.error(
             "RAG provider rejected configured credentials",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_authentication_failed") from exc
+        raise LLMProviderError("provider_authentication_failed") from None
     except (Timeout, APIConnectionError) as exc:
         logger.warning(
             "RAG provider is unavailable",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_unavailable", retryable=True) from exc
+        raise LLMProviderError("provider_unavailable", retryable=True) from None
     except APIError as exc:
         logger.error(
             "RAG provider request failed",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_request_failed") from exc
+        raise LLMProviderError("provider_request_failed") from None
 
     return _model_response(
         response,
@@ -259,11 +283,12 @@ async def stream_chat(
     external_content_authorized: bool = False,
     model_override: str | None = None,
     settings: Settings | None = None,
+    workspace_model: WorkspaceModel | None = None,
 ) -> AsyncIterator[ChatStreamEvent]:
     """Stream provider tokens and finish with persisted-call metadata."""
     config = settings or get_settings()
-    provider = config.rag_llm_provider
-    model = config.rag_llm_model
+    provider = workspace_model.provider if workspace_model else config.rag_llm_provider
+    model = workspace_model.model if workspace_model else config.rag_llm_model
     if not messages:
         raise LLMProviderError("empty_prompt")
     if provider is None or model is None or not model.strip():
@@ -272,7 +297,9 @@ async def stream_chat(
     model_name = model.strip()
     if model_override is not None:
         selected_model = model_override.strip()
-        allowed_models = {model_name, *config.rag_llm_comparison_models}
+        allowed_models = (
+            {model_name} if workspace_model else {model_name, *config.rag_llm_comparison_models}
+        )
         if (
             not selected_model
             or selected_model not in allowed_models
@@ -282,7 +309,14 @@ async def stream_chat(
         model_name = selected_model
     selected_model_name = model_name
     api_key: str | None = None
-    if provider == "openai":
+    if workspace_model:
+        if not config.rag_llm_external_authorized or not external_content_authorized:
+            raise LLMProviderError("external_provider_not_authorized")
+        api_key = workspace_model.api_key
+        if not api_key:
+            raise LLMProviderError("provider_credentials_unavailable")
+        model_name = f"{provider}/{model_name}"
+    elif provider == "openai":
         if not config.rag_llm_external_authorized or not external_content_authorized:
             raise LLMProviderError("external_provider_not_authorized")
         api_key = (
@@ -309,7 +343,15 @@ async def stream_chat(
     }
     started_at = perf_counter()
     try:
-        if provider == "openai":
+        if workspace_model:
+            response = await _acompletion(
+                **common_arguments,
+                api_key=api_key,
+                api_base=_WORKSPACE_API_BASES[workspace_model.provider],
+                stream=True,
+                **({"stream_options": {"include_usage": True}} if provider == "openai" else {}),
+            )
+        elif provider == "openai":
             response = await _acompletion(
                 **common_arguments,
                 api_key=api_key,
@@ -346,25 +388,25 @@ async def stream_chat(
             "RAG provider request was rate limited",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_rate_limited", retryable=True) from exc
+        raise LLMProviderError("provider_rate_limited", retryable=True) from None
     except AuthenticationError as exc:
         logger.error(
             "RAG provider rejected configured credentials",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_authentication_failed") from exc
+        raise LLMProviderError("provider_authentication_failed") from None
     except (Timeout, APIConnectionError) as exc:
         logger.warning(
             "RAG provider is unavailable",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_unavailable", retryable=True) from exc
+        raise LLMProviderError("provider_unavailable", retryable=True) from None
     except APIError as exc:
         logger.error(
             "RAG provider request failed",
             extra={"provider": provider, "error_type": type(exc).__name__},
         )
-        raise LLMProviderError("provider_request_failed") from exc
+        raise LLMProviderError("provider_request_failed") from None
 
     if not collected.strip():
         raise LLMProviderError("empty_provider_response")

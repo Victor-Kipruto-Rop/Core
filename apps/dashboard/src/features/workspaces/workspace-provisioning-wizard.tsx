@@ -9,9 +9,12 @@ import { api, type WorkspaceOnboardingState } from "@/lib/api/client";
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/query-keys";
 
-type SetupStep = "preferences" | "team" | "source" | "review";
+import { WorkspaceAIStep } from "./workspace-ai-step";
+
+type SetupStep = "ai" | "preferences" | "team" | "source" | "review";
 
 const setupSteps: { id: SetupStep; label: string }[] = [
+  { id: "ai", label: "Connect AI provider" },
   { id: "preferences", label: "Preferences" },
   { id: "team", label: "Invite team" },
   { id: "source", label: "Connect data source" },
@@ -19,6 +22,13 @@ const setupSteps: { id: SetupStep; label: string }[] = [
 ];
 
 function firstIncompleteStep(state: WorkspaceOnboardingState): SetupStep {
+  if (
+    state.ai_connection_enabled &&
+    !state.ai_connection &&
+    !state.preferences_completed
+  ) {
+    return "ai";
+  }
   if (!state.preferences_completed) return "preferences";
   if (state.team_status === "not_started") return "team";
   if (
@@ -214,42 +224,47 @@ export function WorkspaceProvisioningWizard({
         <p className="eyebrow">Welcome to Core</p>
         <h1 id="workspace-setup-title">Set up {workspaceName}</h1>
         <p className="workspace-setup-description">
+          {state.ai_connection_enabled &&
+            "You can connect an AI model now or later. "}
           Finish the required preferences, optionally invite teammates and
           connect a source, then verify workspace readiness.
         </p>
         <nav aria-label="Workspace setup progress">
           <ol className="workspace-setup-steps">
-            {setupSteps.map((item, index) => {
-              const isComplete =
-                (item.id === "preferences" && state.preferences_completed) ||
-                (item.id === "team" && state.team_status !== "not_started") ||
-                (item.id === "source" &&
-                  ["connected", "skipped"].includes(state.source_status)) ||
-                (item.id === "review" && readiness?.ready === true);
-              return (
-                <li key={item.id}>
-                  <button
-                    aria-current={step === item.id ? "step" : undefined}
-                    className={
-                      step === item.id
-                        ? "workspace-setup-step active"
-                        : "workspace-setup-step"
-                    }
-                    onClick={() => setSelectedStep(item.id)}
-                    type="button"
-                  >
-                    <span className="workspace-setup-step-number">
-                      {isComplete ? (
-                        <CheckCircle2 aria-hidden="true" size={16} />
-                      ) : (
-                        index + 1
-                      )}
-                    </span>
-                    <span>{item.label}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {setupSteps
+              .filter((item) => item.id !== "ai" || state.ai_connection_enabled)
+              .map((item, index) => {
+                const isComplete =
+                  (item.id === "ai" && Boolean(state.ai_connection)) ||
+                  (item.id === "preferences" && state.preferences_completed) ||
+                  (item.id === "team" && state.team_status !== "not_started") ||
+                  (item.id === "source" &&
+                    ["connected", "skipped"].includes(state.source_status)) ||
+                  (item.id === "review" && readiness?.ready === true);
+                return (
+                  <li key={item.id}>
+                    <button
+                      aria-current={step === item.id ? "step" : undefined}
+                      className={
+                        step === item.id
+                          ? "workspace-setup-step active"
+                          : "workspace-setup-step"
+                      }
+                      onClick={() => setSelectedStep(item.id)}
+                      type="button"
+                    >
+                      <span className="workspace-setup-step-number">
+                        {isComplete ? (
+                          <CheckCircle2 aria-hidden="true" size={16} />
+                        ) : (
+                          index + 1
+                        )}
+                      </span>
+                      <span>{item.label}</span>
+                    </button>
+                  </li>
+                );
+              })}
           </ol>
         </nav>
 
@@ -259,6 +274,33 @@ export function WorkspaceProvisioningWizard({
           </div>
         )}
 
+        {step === "ai" && (
+          <WorkspaceAIStep
+            connection={state.ai_connection ?? null}
+            workspaceId={workspaceId}
+            onSkip={() =>
+              setSelectedStep(
+                firstIncompleteStep({
+                  ...state,
+                  ai_connection_enabled: false,
+                }),
+              )
+            }
+            onComplete={(connection) => {
+              queryClient.setQueryData<WorkspaceOnboardingState>(
+                onboardingKey,
+                (current) =>
+                  current ? { ...current, ai_connection: connection } : current,
+              );
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.workspaceReadiness(workspaceId),
+              });
+              setSelectedStep(
+                firstIncompleteStep({ ...state, ai_connection: connection }),
+              );
+            }}
+          />
+        )}
         {step === "preferences" && (
           <section aria-labelledby="workspace-preferences-title">
             <h2 id="workspace-preferences-title">Workspace preferences</h2>

@@ -308,6 +308,27 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/onboarding`,
       { signal },
     ),
+  discoverWorkspaceAIModels: async (
+    workspaceId: string,
+    payload: { provider: WorkspaceAIProvider; api_key: string },
+  ) =>
+    request<string[]>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai/models`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  connectWorkspaceAI: async (
+    workspaceId: string,
+    payload: {
+      provider: WorkspaceAIProvider;
+      api_key: string;
+      model: string;
+      authorize_test_inference: true;
+    },
+  ) =>
+    request<WorkspaceAIConnection>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   updateWorkspaceOnboardingPreferences: async (
     workspaceId: string,
     preferences: WorkspaceOnboardingPreferences,
@@ -1707,7 +1728,17 @@ export type WorkspaceOnboardingPreferences = {
   default_sync_mode: "full_refresh" | "incremental" | "streaming";
 };
 
+export type WorkspaceAIProvider = "anthropic" | "gemini" | "openai";
+
+export type WorkspaceAIConnection = {
+  provider: WorkspaceAIProvider;
+  model: string;
+  verified_at: string;
+};
+
 export type WorkspaceOnboardingState = {
+  ai_connection_enabled?: boolean;
+  ai_connection?: WorkspaceAIConnection | null;
   is_owner: boolean;
   preferences: WorkspaceOnboardingPreferences;
   preferences_completed: boolean;
