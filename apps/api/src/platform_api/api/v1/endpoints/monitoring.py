@@ -164,12 +164,13 @@ async def workspace_summary(
 ) -> dict[str, object]:
     del context
     since = _range_start(period)
+    observed_at = datetime.now(UTC)
     pipeline_status_rows = (
         await session.execute(
             select(PipelineRun.status, func.count())
             .where(
                 PipelineRun.workspace_id == workspace_id,
-                PipelineRun.created_at >= since,
+                PipelineRun.created_at.between(since, observed_at),
             )
             .group_by(PipelineRun.status)
         )
@@ -179,7 +180,7 @@ async def workspace_summary(
             select(IngestionRun.status, func.count())
             .where(
                 IngestionRun.workspace_id == workspace_id,
-                IngestionRun.created_at >= since,
+                IngestionRun.created_at.between(since, observed_at),
             )
             .group_by(IngestionRun.status)
         )
@@ -189,7 +190,7 @@ async def workspace_summary(
             select(ProcessingRun.status, func.count())
             .where(
                 ProcessingRun.workspace_id == workspace_id,
-                ProcessingRun.created_at >= since,
+                ProcessingRun.created_at.between(since, observed_at),
             )
             .group_by(ProcessingRun.status)
         )
@@ -201,11 +202,13 @@ async def workspace_summary(
                 func.coalesce(func.sum(PipelineRunMetric.records_processed), 0),
                 func.coalesce(func.sum(PipelineRunMetric.records_failed), 0),
                 func.avg(PipelineRunMetric.execution_ms),
+                func.count(PipelineRunMetric.id),
             )
             .join(PipelineRun, PipelineRun.id == PipelineRunMetric.pipeline_run_id)
             .where(
                 PipelineRunMetric.workspace_id == workspace_id,
-                PipelineRun.created_at >= since,
+                PipelineRun.workspace_id == workspace_id,
+                PipelineRun.created_at.between(since, observed_at),
             )
         )
     ).one()
@@ -216,7 +219,7 @@ async def workspace_summary(
                 func.coalesce(func.sum(IngestionRun.batches_written), 0),
             ).where(
                 IngestionRun.workspace_id == workspace_id,
-                IngestionRun.created_at >= since,
+                IngestionRun.created_at.between(since, observed_at),
             )
         )
     ).one()
@@ -228,7 +231,7 @@ async def workspace_summary(
                 func.coalesce(func.sum(ProcessingRun.quarantine_record_count), 0),
             ).where(
                 ProcessingRun.workspace_id == workspace_id,
-                ProcessingRun.created_at >= since,
+                ProcessingRun.created_at.between(since, observed_at),
             )
         )
     ).one()
@@ -268,7 +271,7 @@ async def workspace_summary(
                 .select_from(SchemaChangeEvent)
                 .where(
                     SchemaChangeEvent.workspace_id == workspace_id,
-                    SchemaChangeEvent.created_at >= since,
+                    SchemaChangeEvent.created_at.between(since, observed_at),
                 )
             )
         ).scalar_one()
@@ -288,12 +291,15 @@ async def workspace_summary(
     return {
         "data": {
             "period": period,
-            "observed_at": datetime.now(UTC).isoformat(),
+            "observed_at": observed_at.isoformat(),
+            "window_start": since.isoformat(),
             "source": "workspace_database_records",
             "pipeline": {
                 "run_count": pipeline_total,
                 "by_status": pipeline_counts,
                 "success_rate": success_rate,
+                "terminal_run_count": completed_pipelines,
+                "runs_with_metrics": int(pipeline_metrics[4]),
                 "records_extracted": int(pipeline_metrics[0]),
                 "records_processed": int(pipeline_metrics[1]),
                 "records_failed": int(pipeline_metrics[2]),

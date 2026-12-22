@@ -130,6 +130,14 @@ function SummaryView({
   workspaceSlug: string;
 }) {
   const successRate = summary.pipeline.success_rate;
+  const terminalRuns =
+    summary.pipeline.terminal_run_count ??
+    ["succeeded", "failed", "cancelled"].reduce(
+      (total, status) => total + (summary.pipeline.by_status[status] ?? 0),
+      0,
+    );
+  const measured = summary.pipeline.runs_with_metrics;
+  const runCount = summary.pipeline.run_count;
   return (
     <>
       <section aria-label="Pipeline reliability" className="monitoring-hero">
@@ -141,20 +149,30 @@ function SummaryView({
             <p className="monitoring-kicker">Pipeline success</p>
             <h2>
               {successRate == null
-                ? "No completed runs"
+                ? "No terminal runs"
                 : `${(successRate * 100).toFixed(1)}%`}
             </h2>
             <p>
               {successRate == null
-                ? "A success rate appears after completed pipeline runs."
-                : `Across ${summary.pipeline.run_count.toLocaleString()} runs in the selected window.`}
+                ? "Success rate is unavailable until a run succeeds, fails or is cancelled."
+                : `${terminalRuns.toLocaleString()} terminal runs (succeeded, failed or cancelled). ${(runCount - terminalRuns).toLocaleString()} other runs are excluded.`}
             </p>
           </div>
         </div>
         <div className="monitoring-hero-measure">
           <span>Records processed</span>
-          <strong>{summary.pipeline.records_processed.toLocaleString()}</strong>
-          <span>{summary.period} · workspace database records</span>
+          <strong>
+            {!measured
+              ? "Not measured"
+              : summary.pipeline.records_processed.toLocaleString()}
+          </strong>
+          <span>
+            {measured === undefined
+              ? "Metric coverage was not reported."
+              : measured === 0
+                ? "No run metrics recorded in this window."
+                : `${measured.toLocaleString()} of ${runCount.toLocaleString()} runs reported metrics`}
+          </span>
         </div>
       </section>
       <div className="monitoring-overview-grid">
@@ -190,7 +208,7 @@ function SummaryView({
         </Section>
         <Section
           title="Data footprint"
-          description="Workspace catalog and stored-object records."
+          description="Catalog and storage totals are current snapshots; schema changes use the selected window."
         >
           <div className="monitoring-ledger">
             <MetricLine
@@ -214,7 +232,9 @@ function SummaryView({
         </Section>
       </div>
       <p className="monitoring-footnote">
-        Database activity is measured from {formatDate(summary.observed_at)}.
+        {summary.window_start
+          ? `Run window: ${formatDate(summary.window_start)} to ${formatDate(summary.observed_at)} (run creation time).`
+          : `Database snapshot: ${formatDate(summary.observed_at)}.`}{" "}
         Infrastructure telemetry is shown separately.
       </p>
     </>
@@ -258,7 +278,8 @@ export function MonitoringPage({
     | "logs"
     | "traces";
 }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+  const { workspace, permissions, workspaceQuery, accessQuery } =
+    useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState<MonitoringPeriod>("24h");
   const [severity, setSeverity] = useState("");
@@ -420,14 +441,33 @@ export function MonitoringPage({
     }
   };
 
-  if (!workspace && section !== "infrastructure") {
+  if (
+    section !== "infrastructure" &&
+    (workspaceQuery?.isError || accessQuery?.isError)
+  ) {
     return (
       <Page>
-        <SectionLoading label="workspace" />
+        <QueryError
+          error={workspaceQuery?.error ?? accessQuery?.error}
+          onRetry={() => {
+            if (workspaceQuery?.isError) void workspaceQuery.refetch();
+            if (accessQuery?.isError) void accessQuery.refetch();
+          }}
+        />
       </Page>
     );
   }
-  if (!canRead && section !== "infrastructure") {
+  if (
+    section !== "infrastructure" &&
+    (workspaceQuery?.isPending || (workspace && accessQuery?.isPending))
+  ) {
+    return (
+      <Page>
+        <SectionLoading label="workspace access" />
+      </Page>
+    );
+  }
+  if ((!workspace || !canRead) && section !== "infrastructure") {
     return (
       <Page>
         <AccessDenied
