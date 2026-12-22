@@ -1,9 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
-import { useMemo, useState } from "react";
-import { DataTable } from "@/components/ui/data-table";
+import { useState } from "react";
 import { Drawer } from "@/components/ui/dialog";
 import {
   AccessDenied,
@@ -11,74 +9,53 @@ import {
   ErrorState,
   LoadingState,
 } from "@/components/ui/feedback";
-import { Page, PageHeader } from "@/components/ui/page";
+import { Page, PageHeader, Section } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { api, type AuditLog } from "@/lib/api/client";
+import { api, type AuditLog, type AuditLogFilters } from "@/lib/api/client";
 import { formatDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import "./audit-logs.css";
 
 export function AuditLogsPage({ workspaceSlug }: { workspaceSlug: string }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+  const { workspace, workspaceQuery, accessQuery, permissions } =
+    useWorkspaceScope(workspaceSlug);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<AuditLog>();
-  const auditQuery = useQuery({
-    queryKey: queryKeys.auditLogs(workspace?.id ?? workspaceSlug, page),
-    queryFn: async ({ signal }) => {
-      if (!workspace) throw new Error("Workspace not found");
-      return api.auditLogs(workspace.id, page, signal);
-    },
-    enabled: Boolean(workspace && permissions.has("audit_logs.read")),
-  });
-  const columns = useMemo<ColumnDef<AuditLog, unknown>[]>(
-    () => [
-      {
-        accessorKey: "action",
-        header: "Event",
-        cell: ({ row }) => (
-          <button
-            className="table-link table-event-button"
-            onClick={() => setSelected(row.original)}
-            type="button"
-          >
-            {row.original.action.replaceAll(".", " ")}
-          </button>
-        ),
-      },
-      { accessorKey: "actor_type", header: "Actor" },
-      {
-        accessorKey: "resource_type",
-        header: "Resource",
-        cell: ({ row }) =>
-          `${row.original.resource_type} · ${row.original.resource_id.slice(0, 8)}`,
-      },
-      {
-        accessorKey: "outcome",
-        header: "Outcome",
-        cell: ({ row }) => <StatusBadge status={row.original.outcome} />,
-      },
-      {
-        accessorKey: "created_at",
-        header: "Timestamp",
-        cell: ({ row }) => formatDate(row.original.created_at),
-      },
-      {
-        accessorKey: "request_id",
-        header: "Request ID",
-        cell: ({ row }) => (
-          <span className="mono">{row.original.request_id}</span>
-        ),
-      },
-    ],
-    [],
+  const [draft, setDraft] = useState<AuditLogFilters>({});
+  const [filters, setFilters] = useState<AuditLogFilters>({});
+  const allowed = Boolean(
+    workspace && accessQuery.isSuccess && permissions.has("audit_logs.read"),
   );
-  if (!workspace)
+  const auditQuery = useQuery({
+    queryKey: [
+      ...queryKeys.auditLogs(workspace?.id ?? workspaceSlug, page),
+      filters,
+    ],
+    queryFn: ({ signal }) =>
+      api.auditLogs(workspace!.id, page, signal, filters),
+    enabled: allowed,
+  });
+  if (workspaceQuery.isError || accessQuery.isError) {
     return (
-      <div className="page-content">
-        <LoadingState label="Loading workspace" />
-      </div>
+      <Page>
+        <ErrorState
+          error={workspaceQuery.error ?? accessQuery.error}
+          onRetry={() => {
+            if (workspaceQuery.isError) void workspaceQuery.refetch();
+            if (accessQuery.isError) void accessQuery.refetch();
+          }}
+        />
+      </Page>
     );
-  if (!permissions.has("audit_logs.read"))
+  }
+  if (workspaceQuery.isPending || (workspace && accessQuery.isPending))
+    return (
+      <Page>
+        <LoadingState label="Checking audit access" />
+      </Page>
+    );
+  if (!allowed)
     return (
       <Page>
         <AccessDenied
@@ -90,8 +67,84 @@ export function AuditLogsPage({ workspaceSlug }: { workspaceSlug: string }) {
     <Page>
       <PageHeader
         title="Audit logs"
-        description="Read-only workspace events. Sensitive event metadata is not exposed by the API."
+        description="Search recorded workspace events. The audit view is read-only and does not expose actors’ identities or raw event metadata."
+        actions={
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => void auditQuery.refetch()}
+            disabled={auditQuery.isFetching}
+          >
+            Refresh audit logs
+          </button>
+        }
       />
+      <Section
+        title="Find audit events"
+        description="Exact filters apply to all recorded matching events, not just this page."
+      >
+        <form
+          className="audit-filters"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setSelected(undefined);
+            setPage(1);
+            setFilters({
+              action: draft.action?.trim(),
+              outcome: draft.outcome?.trim(),
+              requestId: draft.requestId?.trim(),
+            });
+          }}
+        >
+          <label className="form-field">
+            <span>Event action</span>
+            <input
+              maxLength={100}
+              value={draft.action ?? ""}
+              onChange={(event) =>
+                setDraft({ ...draft, action: event.target.value })
+              }
+            />
+          </label>
+          <label className="form-field">
+            <span>Outcome</span>
+            <input
+              maxLength={32}
+              value={draft.outcome ?? ""}
+              onChange={(event) =>
+                setDraft({ ...draft, outcome: event.target.value })
+              }
+            />
+          </label>
+          <label className="form-field">
+            <span>Request ID</span>
+            <input
+              maxLength={64}
+              value={draft.requestId ?? ""}
+              onChange={(event) =>
+                setDraft({ ...draft, requestId: event.target.value })
+              }
+            />
+          </label>
+          <div>
+            <button className="button button-primary" type="submit">
+              Apply filters
+            </button>{" "}
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => {
+                setDraft({});
+                setFilters({});
+                setPage(1);
+                setSelected(undefined);
+              }}
+            >
+              Clear
+            </button>
+          </div>
+        </form>
+      </Section>
       {auditQuery.isPending ? (
         <LoadingState label="Loading audit events" />
       ) : auditQuery.isError ? (
@@ -99,33 +152,73 @@ export function AuditLogsPage({ workspaceSlug }: { workspaceSlug: string }) {
           error={auditQuery.error}
           onRetry={() => void auditQuery.refetch()}
         />
-      ) : auditQuery.data.data.length === 0 ? (
-        <EmptyState
-          title="No audit events recorded"
-          description="Events recorded by the API will appear here."
-        />
       ) : (
-        <DataTable
-          columns={columns}
-          data={auditQuery.data.data}
-          emptyDescription="No events match this page’s search."
-          searchPlaceholder="Search this page"
-          serverPagination={{
-            page,
-            pageSize: auditQuery.data.pagination.page_size,
-            totalItems: auditQuery.data.pagination.total_items,
-            totalPages: auditQuery.data.pagination.total_pages,
-            onPageChange: setPage,
-          }}
-        />
+        <Section title="Recorded events">
+          <p className="audit-results-total" role="status">
+            Matching events:{" "}
+            {auditQuery.data.pagination.total_items.toLocaleString()}
+          </p>
+          {!auditQuery.data.data.length ? (
+            <EmptyState
+              title="No matching audit events"
+              description="Try different filters or return to the first page."
+            />
+          ) : (
+            <ul className="audit-results" aria-label="Workspace audit events">
+              {auditQuery.data.data.map((row) => (
+                <li key={row.id}>
+                  <div>
+                    <button
+                      className="table-link table-event-button"
+                      onClick={() => setSelected(row)}
+                      type="button"
+                    >
+                      {row.action}
+                    </button>
+                    <p>
+                      {row.actor_type} · {row.resource_type}
+                    </p>
+                  </div>
+                  <StatusBadge status={row.outcome} />
+                  <time dateTime={row.created_at}>
+                    {formatDate(row.created_at)}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(page > 1 || auditQuery.data.pagination.total_pages > 1) && (
+            <nav className="audit-pagination" aria-label="Audit event pages">
+              <button
+                className="button button-secondary"
+                type="button"
+                disabled={page === 1}
+                onClick={() => setPage(page - 1)}
+              >
+                Previous
+              </button>
+              <span>
+                Page {page} of {auditQuery.data.pagination.total_pages || 1}
+              </span>
+              <button
+                className="button button-secondary"
+                type="button"
+                disabled={page >= auditQuery.data.pagination.total_pages}
+                onClick={() => setPage(page + 1)}
+              >
+                Next
+              </button>
+            </nav>
+          )}
+        </Section>
       )}
       <Drawer
-        description="Read-only sanitized event details."
+        title="Audit event"
+        description="Sanitized event details."
+        open={Boolean(selected)}
         onOpenChange={(open) => {
           if (!open) setSelected(undefined);
         }}
-        open={Boolean(selected)}
-        title="Audit event"
       >
         {selected && (
           <dl className="detail-list">
@@ -157,7 +250,7 @@ export function AuditLogsPage({ workspaceSlug }: { workspaceSlug: string }) {
             </div>
             <div>
               <dt>Request ID</dt>
-              <dd className="mono">{selected.request_id}</dd>
+              <dd className="mono">{selected.request_id ?? "Not recorded"}</dd>
             </div>
           </dl>
         )}
