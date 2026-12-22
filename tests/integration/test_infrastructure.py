@@ -179,14 +179,14 @@ async def test_minio_authenticated_object_operations() -> None:
     object_url = f"{bucket_url}/probe.txt"
     payload = b"phase-01-integration-probe"
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
             response = await client.get(f"{endpoint}/minio/health/ready")
     except httpx.RequestError as exc:
         _unavailable("MinIO", exc)
     if response.status_code != 200:
         pytest.fail(f"MinIO health check failed: HTTP {response.status_code}")
 
-    async with httpx.AsyncClient(timeout=3) as client:
+    async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
         created = False
         object_created = False
         try:
@@ -224,14 +224,14 @@ async def test_qdrant_isolated_collection_operations() -> None:
     collection_url = f"{endpoint}/collections/phase01_test_{uuid4().hex}"
     headers = {"api-key": os.environ["QDRANT_API_KEY"]} if os.getenv("QDRANT_API_KEY") else {}
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
             response = await client.get(f"{endpoint}/healthz", headers=headers)
     except httpx.RequestError as exc:
         _unavailable("Qdrant", exc)
     if response.status_code != 200:
         _unavailable("Qdrant", f"HTTP {response.status_code}")
 
-    async with httpx.AsyncClient(timeout=3) as client:
+    async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
         created = False
         try:
             response = await client.put(
