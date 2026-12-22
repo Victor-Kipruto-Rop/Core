@@ -502,7 +502,7 @@ export const api = {
     period: MonitoringPeriod,
     signal?: AbortSignal,
   ) =>
-    request<MonitoringTrace[]>(
+    request<MonitoringTrace[], MonitoringTracesResponse>(
       `workspaces/${encodeURIComponent(workspaceId)}/monitoring/traces?period=${period}`,
       { signal },
     ),
@@ -1956,7 +1956,20 @@ export type MonitoringLogsResponse = Envelope<MonitoringLog[]> & {
     limit?: number;
   };
 };
-export type MonitoringTrace = Record<string, unknown>;
+export type MonitoringTrace = {
+  traceID: string;
+  rootTraceName?: string | null;
+  rootServiceName?: string | null;
+  startTimeUnixNano?: string | null;
+  durationMs?: number | null;
+};
+export type MonitoringTracesResponse = Envelope<MonitoringTrace[]> & {
+  meta?: {
+    request_id?: string;
+    telemetry_state?: "available" | "partial" | "unverified_entries" | "no_recent_entries";
+    limit?: number;
+  };
+};
 
 export type MonitoringAlert = {
   fingerprint: string;

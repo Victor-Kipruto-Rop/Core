@@ -35,6 +35,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
 import { DataOperationsView } from "./data-operations";
 import { PipelineHealth } from "./pipeline-health";
+import { TraceResults } from "./trace-results";
 import { WorkspaceAlerts } from "./workspace-alerts";
 import { WorkspaceServices } from "./workspace-services";
 import "./monitoring.css";
@@ -618,72 +619,23 @@ export function MonitoringPage({
           severity={severity}
         />
       )}
-      {section === "traces" && (
-        <>
-          {tracesQuery.isPending ? (
-            <SectionLoading label="workspace traces" />
-          ) : tracesQuery.isError ? (
+      {section === "traces" &&
+        (tracesQuery.isPending ? (
+          <SectionLoading label="workspace traces" />
+        ) : tracesQuery.isError ? (
+          <Section title="Trace telemetry unavailable">
             <QueryError
               error={tracesQuery.error}
               onRetry={() => void tracesQuery.refetch()}
             />
-          ) : tracesQuery.data.data.length === 0 ? (
-            <EmptyState
-              title="No traces found"
-              description="Traces tagged to this workspace will appear after telemetry has been collected."
-            />
-          ) : (
-            <Section title="Workspace traces">
-              <div className="monitoring-table-wrap">
-                <table className="monitoring-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Trace</th>
-                      <th scope="col">Root operation</th>
-                      <th scope="col">Duration</th>
-                      <th scope="col">Started</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tracesQuery.data.data.map((trace, index) => {
-                      const traceId =
-                        typeof trace.traceID === "string"
-                          ? trace.traceID
-                          : `Trace ${index + 1}`;
-                      return (
-                        <tr key={traceId}>
-                          <th className="monitoring-mono" scope="row">
-                            {traceId}
-                          </th>
-                          <td>
-                            {typeof trace.rootTraceName === "string"
-                              ? trace.rootTraceName
-                              : "Unknown operation"}
-                          </td>
-                          <td>
-                            {typeof trace.durationMs === "number"
-                              ? `${trace.durationMs.toFixed(2)} ms`
-                              : "Not available"}
-                          </td>
-                          <td>
-                            {typeof trace.startTimeUnixNano === "string"
-                              ? formatDate(
-                                  new Date(
-                                    Number(trace.startTimeUnixNano) / 1_000_000,
-                                  ).toISOString(),
-                                )
-                              : "Not available"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
-          )}
-        </>
-      )}
+          </Section>
+        ) : (
+          <TraceResults
+            key={`${workspaceId}:${period}`}
+            response={tracesQuery.data}
+            period={period}
+          />
+        ))}
       {section === "infrastructure" && (
         <InfrastructureView
           infrastructureQuery={infrastructureQuery}
