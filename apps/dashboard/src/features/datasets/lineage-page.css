@@ -1,0 +1,84 @@
+.lineage-hero {
+  background: radial-gradient(ellipse at 96% 0%, #3e5c55, #253533 62%);
+  border-color: #719c8d;
+}
+.lineage-hero .dataset-count,
+.lineage-hero .dataset-hero-actions a {
+  background: #2d473f;
+  border-color: #9bbcb0;
+}
+.lineage-hero .dataset-count strong {
+  font-size: clamp(1.25rem, 2.6vw, 1.9rem);
+}
+.lineage-console .dataset-panel {
+  margin-bottom: 15px;
+}
+.lineage-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 13px 15px;
+}
+.lineage-picker label,
+.lineage-picker input,
+.lineage-picker select {
+  min-width: 0;
+}
+.lineage-picker .search-field {
+  min-height: 40px;
+}
+.lineage-state,
+.lineage-message {
+  padding: 0 14px 10px;
+}
+.lineage-message {
+  margin: 8px 0 1px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.lineage-edges {
+  padding: 0 14px 13px;
+  margin: 0;
+  list-style: none;
+  display: grid;
+  gap: 7px;
+}
+.lineage-edges li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, 0.35fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 10px;
+}
+.lineage-asset {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lineage-asset span,
+.lineage-asset small {
+  display: block;
+  font-size: 11px;
+  color: var(--color-muted-foreground);
+  text-transform: capitalize;
+}
+.lineage-asset strong {
+  font-size: 13px;
+}
+.lineage-relation {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+@media (max-width: 575px) {
+  .lineage-picker,
+  .lineage-edges li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lineage-relation svg {
+    transform: rotate(90deg);
+  }
+}
