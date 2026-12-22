@@ -1,3 +1,4 @@
+import { getServerEnvironment } from "./server-environment";
 import { createHash, randomBytes } from "node:crypto";
 import { createClient, type RedisClientType } from "redis";
 import type { OidcTransaction } from "./oidc";
@@ -19,13 +20,12 @@ function redisClient(): RedisClientType {
   if (client) return client;
 
   const configuredUrl = process.env.REDIS_URL?.trim();
-  const appEnvironment =
-    process.env.APP_ENV ??
-    process.env.NEXT_PUBLIC_APP_ENV ??
-    process.env.NODE_ENV;
+  const appEnvironment = getServerEnvironment();
   const redisUrl =
     configuredUrl ||
-    (appEnvironment === "production" ? "" : "redis://localhost:6379");
+    (appEnvironment === "development" || appEnvironment === "testing"
+      ? "redis://localhost:6379"
+      : "");
   if (!redisUrl) {
     throw new Error("REDIS_URL is required for authentication sessions.");
   }

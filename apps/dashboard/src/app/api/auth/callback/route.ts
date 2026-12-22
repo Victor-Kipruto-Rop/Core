@@ -1,3 +1,4 @@
+import { getServerEnvironment } from "@/lib/auth/server-environment";
 import { randomUUID } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
@@ -125,8 +126,12 @@ function isProvisioningResponse(
 async function provisionIdentity(
   accessToken: string,
 ): Promise<AuthFailureReason | null> {
-  const appEnvironment =
-    process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
+  let appEnvironment;
+  try {
+    appEnvironment = getServerEnvironment();
+  } catch {
+    return "configuration_error";
+  }
   const configuredApiUrl =
     process.env.API_BASE_URL?.trim() ||
     (appEnvironment === "development"

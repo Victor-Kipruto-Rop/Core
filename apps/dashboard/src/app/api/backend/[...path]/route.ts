@@ -1,3 +1,4 @@
+import { getServerEnvironment } from "@/lib/auth/server-environment";
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
@@ -166,8 +167,22 @@ async function forward(
     }
   }
   const accessToken = authSession?.accessToken;
-  const appEnvironment =
-    process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
+  let appEnvironment;
+  try {
+    appEnvironment = getServerEnvironment();
+  } catch {
+    return NextResponse.json(
+      {
+        error: {
+          code: "AUTHENTICATION_CONFIGURATION_ERROR",
+          message: SAFE_ERRORS[503],
+          details: [],
+        },
+        meta: { request_id: correlationId },
+      },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   if (
     !accessToken &&

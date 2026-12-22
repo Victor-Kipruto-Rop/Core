@@ -20,6 +20,23 @@ vi.mock("@/lib/auth/token-refresh", () => ({
 
 import { GET, POST, PUT } from "./route";
 
+it("does not use a public development label to skip production API authentication", async () => {
+  vi.stubEnv("APP_ENV", undefined);
+  vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
+  vi.stubEnv("NODE_ENV", "production");
+  mockCookies.mockResolvedValue({ get: () => undefined });
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const response = await GET(
+    new NextRequest("https://core.example.test/api/backend/workspaces"),
+    {
+      params: Promise.resolve({ path: ["workspaces"] }),
+    },
+  );
+  expect(response.status).toBe(401);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
