@@ -1473,6 +1473,11 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs`,
       { signal },
     ),
+  retryKnowledgeBaseJob: async (workspaceId: string, kbId: string, jobId: string) =>
+    request<{ job_id: string; status: string }, { job_id: string; status: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs/${encodeURIComponent(jobId)}/retry`,
+      { method: "POST" },
+    ),
   knowledgeBaseUsage: async (
     workspaceId: string,
     kbId: string,

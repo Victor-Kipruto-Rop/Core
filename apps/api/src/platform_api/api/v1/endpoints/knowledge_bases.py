@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from platform_shared import get_settings
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1102,6 +1102,23 @@ class IndexRequest(BaseModel):
     storage_object_id: UUID
 
 
+async def _record_queue_unavailable(
+    session: AsyncSession, workspace_id: UUID, kb_id: UUID, job_id: UUID
+) -> None:
+    # A worker may already have claimed a job if publish acknowledgement was lost.
+    await session.execute(
+        update(IndexingJob)
+        .where(
+            IndexingJob.workspace_id == workspace_id,
+            IndexingJob.knowledge_base_id == kb_id,
+            IndexingJob.id == job_id,
+            IndexingJob.status == "pending",
+        )
+        .values(error_type="queue_unavailable")
+    )
+    await session.commit()
+
+
 @router.post("/{kb_id}/index", status_code=202)
 async def start_indexing(
     workspace_id: UUID,
@@ -1155,7 +1172,7 @@ async def start_indexing(
         )
     )
     if active:
-        return {"job_id": active.id, "status": active.status}
+        return {"job_id": active.id, "status": active.status, "error_type": active.error_type}
     job = IndexingJob(
         id=uuid4(), workspace_id=workspace_id, knowledge_base_id=kb_id, document_id=document.id
     )
@@ -1167,6 +1184,7 @@ async def start_indexing(
             "platform_api.tasks.vector_indexing.index_document", args=[str(job.id)]
         )
     except Exception as exc:
+        await _record_queue_unavailable(session, workspace_id, kb_id, job.id)
         raise HTTPException(503, "Indexing queue unavailable; job remains pending") from exc
     return {"job_id": job.id, "status": job.status}
 
@@ -1183,11 +1201,13 @@ async def retry_job(
     if await _active_model_migration(session, kb.id) is not None:
         raise HTTPException(409, "Wait for the active model migration before retrying")
     job = await session.scalar(
-        select(IndexingJob).where(
+        select(IndexingJob)
+        .where(
             IndexingJob.id == job_id,
             IndexingJob.workspace_id == workspace_id,
             IndexingJob.knowledge_base_id == kb_id,
         )
+        .with_for_update()
     )
     if job is None:
         raise HTTPException(404, "Indexing job not found")
@@ -1197,12 +1217,14 @@ async def retry_job(
     if job.status not in {"pending", "failed"}:
         raise HTTPException(409, "Job is not retryable")
     job.status = "pending"
+    job.error_type = None
     await session.commit()
     try:
         celery_app.send_task(  # pyright: ignore[reportUnknownMemberType] -- Celery stubs use Unknown
             "platform_api.tasks.vector_indexing.index_document", args=[str(job.id)]
         )
     except Exception as exc:
+        await _record_queue_unavailable(session, workspace_id, kb_id, job.id)
         raise HTTPException(503, "Indexing queue unavailable; job remains pending") from exc
     return {"job_id": job.id, "status": job.status}
 

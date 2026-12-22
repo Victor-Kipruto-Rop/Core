@@ -34,6 +34,14 @@ const detailTabs = [
 ] as const;
 type DetailTab = (typeof detailTabs)[number]["id"];
 
+import {
+  IndexingJobList,
+  needsJobPolling,
+  refreshIndexing,
+  useRefreshAfterIndexing,
+} from "./indexing-state";
+import "./embeddings-page.css";
+
 export function KnowledgeBaseDetails({
   workspaceSlug,
   kbId,
@@ -141,12 +149,9 @@ export function KnowledgeBaseDetails({
     queryFn: ({ signal }) => api.knowledgeBaseJobs(workspace!.id, kbId, signal),
     enabled,
     refetchInterval: (query) =>
-      query.state.data?.items.some(
-        (job) => !["completed", "failed", "cancelled"].includes(job.status),
-      )
-        ? 2000
-        : false,
+      query.state.data?.items.some(needsJobPolling) ? 2000 : false,
   });
+  useRefreshAfterIndexing(workspace?.id, kbId, jobs.data?.items);
   const usage = useQuery({
     queryKey: ["knowledge-usage", workspace?.id, kbId],
     queryFn: ({ signal }) =>
@@ -175,15 +180,8 @@ export function KnowledgeBaseDetails({
   const index = useMutation({
     mutationFn: () =>
       api.indexKnowledgeBaseObject(workspace!.id, kbId, storageObjectId.trim()),
-    onSuccess: () => {
-      setStorageObjectId("");
-      void queryClient.invalidateQueries({
-        queryKey: ["knowledge-jobs", workspace?.id, kbId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["knowledge-documents", workspace?.id, kbId],
-      });
-    },
+    onSuccess: () => setStorageObjectId(""),
+    onSettled: () => refreshIndexing(queryClient, workspace?.id, kbId),
   });
   const upload = useMutation({
     mutationFn: async () => {
@@ -258,13 +256,8 @@ export function KnowledgeBaseDetails({
       setExternalEmbeddingAllowed(false);
       setExternalLlmAllowed(false);
       setUploadError(null);
-      void queryClient.invalidateQueries({
-        queryKey: ["knowledge-jobs", workspace?.id, kbId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["knowledge-documents", workspace?.id, kbId],
-      });
     },
+    onSettled: () => refreshIndexing(queryClient, workspace?.id, kbId),
     onError: (error) => {
       setUploadError(
         error instanceof Error ? error.message : "Document upload failed.",
@@ -692,15 +685,13 @@ export function KnowledgeBaseDetails({
                   description="Jobs appear after an indexing request."
                 />
               ) : (
-                <ul>
-                  {jobs.data.items.map((job) => (
-                    <li key={job.id}>
-                      <StatusBadge status={job.status} /> ·{" "}
-                      {job.processed_chunks} / {job.total_chunks} chunks
-                      {job.error_type ? ` · ${job.error_type}` : ""}
-                    </li>
-                  ))}
-                </ul>
+                <IndexingJobList
+                  id={workspace.id}
+                  kb={kbId}
+                  jobs={jobs.data.items}
+                  documents={visibleDocuments}
+                  canUpdate={permissions.has("datasets.update")}
+                />
               )}
             </Section>
           </div>
