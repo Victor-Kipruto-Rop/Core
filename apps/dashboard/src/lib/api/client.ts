@@ -1518,6 +1518,11 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs/${encodeURIComponent(jobId)}/retry`,
       { method: "POST" },
     ),
+  workspaceEmbeddingUsage: async (workspaceId: string, signal?: AbortSignal) =>
+    (await request<WorkspaceEmbeddingUsage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/embedding-usage`,
+      { signal },
+    )).data,
   knowledgeBaseUsage: async (
     workspaceId: string,
     kbId: string,
@@ -3136,4 +3141,27 @@ export type RAGModelComparison = {
   error_type: string | null;
   created_at: string;
   completed_at: string | null;
+};
+
+export type WorkspaceEmbeddingUsage = {
+  period_start: string;
+  as_of: string;
+  quota: { tokens_limit: number; budget_micros: number };
+  totals: {
+    records: number;
+    completed: number;
+    reserved: number;
+    unknown: number;
+    estimated_tokens: number | null;
+    estimated_cost_micros: number | null;
+  };
+  items: Array<{
+    id: string;
+    provider: string;
+    model: string;
+    status: "completed" | "reserved" | "unknown";
+    estimated_tokens: number;
+    estimated_cost_micros: number;
+    recorded_at: string;
+  }>;
 };
