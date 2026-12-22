@@ -18,7 +18,7 @@ from .core.exceptions import PlatformError
 from .database.engine import dispose_engine, engine
 from .middleware.correlation import CorrelationIdMiddleware
 from .monitoring.metrics import MetricsServer, RequestMetricsMiddleware, start_metrics_server
-from .monitoring.telemetry import configure_api_telemetry, flush_telemetry
+from .monitoring.telemetry import configure_api_telemetry, flush_telemetry, instrument_api_requests
 from .routes.health import router as health_router
 
 HTTP_ERROR_MESSAGES = {
@@ -38,7 +38,7 @@ HTTP_ERROR_MESSAGES = {
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(
         settings.log_level,
@@ -70,7 +70,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     log_handler = None
     try:
         log_handler = configure_api_telemetry(
-            application,
             settings,
             engine,
             (
@@ -255,6 +254,12 @@ def create_app() -> FastAPI:
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         return response
 
+    try:
+        instrument_api_requests(application, settings)
+    except (OSError, RuntimeError, ValueError) as exc:
+        logging.getLogger("platform_api").error(
+            "OpenTelemetry request instrumentation failed (%s)", type(exc).__name__
+        )
     return application
 
 

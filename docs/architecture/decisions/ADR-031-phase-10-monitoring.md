@@ -22,3 +22,8 @@
   10-second timeout after live 24-hour query measurements exceeded the former
   five-second limit. Live authenticated verification of that final timeout
   change remains a completion gate; production deployment evidence is separate.
+- Install the FastAPI HTTP span wrapper before the lifespan starts. The ASGI
+  application may build its middleware stack for lifespan itself; wrapping it
+  afterward can leave HTTP request spans uninstrumented. Keep database and
+  logger startup in lifespan. Treat the log-export thread’s own diagnostics as
+  local only so each export cannot generate another export.
