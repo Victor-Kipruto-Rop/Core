@@ -196,3 +196,64 @@ export async function deleteAuthSession(sessionId: string): Promise<void> {
   const redis = await connectedClient();
   await redis.del(key);
 }
+
+const REFRESH_LOCK_SECONDS = 25;
+
+export async function acquireAuthRefreshLock(
+  sessionId: string,
+): Promise<string | null> {
+  const key = sessionKey(sessionId);
+  if (!key) return null;
+  const owner = randomBytes(24).toString("base64url");
+  const redis = await connectedClient();
+  const result = await redis.set(`${key}:refresh`, owner, {
+    EX: REFRESH_LOCK_SECONDS,
+    NX: true,
+  });
+  return result === "OK" ? owner : null;
+}
+
+export async function releaseAuthRefreshLock(
+  sessionId: string,
+  owner: string,
+): Promise<void> {
+  const key = sessionKey(sessionId);
+  if (!key) return;
+  const redis = await connectedClient();
+  await redis.eval(
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+    { keys: [`${key}:refresh`], arguments: [owner] },
+  );
+}
+
+/** Commit only while this request still owns the lease, without reviving a logged-out session. */
+export async function finishAuthRefresh(
+  sessionId: string,
+  owner: string,
+  updated: AuthSession | null,
+): Promise<"saved" | "missing" | "lost"> {
+  const key = sessionKey(sessionId);
+  if (!key || (updated !== null && !isAuthSession(updated))) return "missing";
+  const redis = await connectedClient();
+  const result = await redis.eval(
+    `if redis.call('get', KEYS[1]) ~= ARGV[1] then return -1 end
+     if redis.call('exists', KEYS[2]) == 0 then return 0 end
+     if ARGV[2] == 'delete' then
+       redis.call('del', KEYS[2])
+     else
+       redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4], 'XX')
+     end
+     return 1`,
+    {
+      keys: [`${key}:refresh`, key],
+      arguments: [
+        owner,
+        updated ? "save" : "delete",
+        updated ? JSON.stringify(updated) : "",
+        String(SESSION_TTL_SECONDS),
+      ],
+    },
+  );
+  if (result === 1) return "saved";
+  return result === 0 ? "missing" : "lost";
+}

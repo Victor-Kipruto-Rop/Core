@@ -7,13 +7,9 @@ import {
   OIDC_COOKIE_NAMES,
   secureAuthCookie,
 } from "@/lib/auth/oidc";
-import {
-  deleteAuthSession,
-  readAuthSession,
-  updateAuthSession,
-} from "@/lib/auth/session-store";
+import { readAuthSession } from "@/lib/auth/session-store";
 import type { AuthSession } from "@/lib/auth/session-store";
-import { refreshOidcSession } from "@/lib/auth/token-refresh";
+import { refreshStoredOidcSession } from "@/lib/auth/token-refresh";
 
 type RouteContext = { params: Promise<{ path: string[] }> };
 
@@ -267,7 +263,7 @@ async function forward(
 
   if (upstream.status === 401) {
     if (sessionId && authSession) {
-      const refreshed = await refreshOidcSession(authSession);
+      const refreshed = await refreshStoredOidcSession(sessionId, authSession);
       if (refreshed.status === "unavailable") {
         return NextResponse.json(
           {
@@ -295,56 +291,19 @@ async function forward(
         );
       }
       if (refreshed.status === "expired") {
-        try {
-          await deleteAuthSession(sessionId);
-          expiredSession = true;
-        } catch {
-          return NextResponse.json(
-            {
-              error: {
-                code: "AUTHENTICATION_STORE_UNAVAILABLE",
-                message: SAFE_ERRORS[503],
-                details: [],
-              },
-              meta: { request_id: correlationId },
-            },
-            { status: 503, headers: { "Cache-Control": "no-store" } },
-          );
-        }
+        expiredSession = true;
       } else {
-        try {
-          const saved = await updateAuthSession(sessionId, refreshed.session);
-          if (!saved) {
-            expiredSession = true;
-          } else {
-            authSession = refreshed.session;
-            refreshedSessionId = sessionId;
-            headers.set(
-              "Authorization",
-              `Bearer ${refreshed.session.accessToken}`,
-            );
-            upstream = await fetch(upstreamUrl, {
-              method,
-              headers,
-              body: requestBody,
-              cache: "no-store",
-              redirect: "manual",
-              signal: AbortSignal.timeout(upstreamTimeoutMs),
-            }).catch(() => upstream);
-          }
-        } catch {
-          return NextResponse.json(
-            {
-              error: {
-                code: "AUTHENTICATION_STORE_UNAVAILABLE",
-                message: SAFE_ERRORS[503],
-                details: [],
-              },
-              meta: { request_id: correlationId },
-            },
-            { status: 503, headers: { "Cache-Control": "no-store" } },
-          );
-        }
+        authSession = refreshed.session;
+        refreshedSessionId = sessionId;
+        headers.set("Authorization", `Bearer ${refreshed.session.accessToken}`);
+        upstream = await fetch(upstreamUrl, {
+          method,
+          headers,
+          body: requestBody,
+          cache: "no-store",
+          redirect: "manual",
+          signal: AbortSignal.timeout(upstreamTimeoutMs),
+        }).catch(() => upstream);
       }
     }
   }
