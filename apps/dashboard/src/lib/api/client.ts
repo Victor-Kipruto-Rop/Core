@@ -1701,11 +1701,16 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
       180_000,
     ),
-  auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal) =>
-    request<AuditLog[], AuditLogPage>(
-      `workspaces/${encodeURIComponent(workspaceId)}/audit-logs?page=${page}&page_size=25`,
+  auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal, filters: AuditLogFilters = {}) => {
+    const query = new URLSearchParams({ page: String(page), page_size: "25" });
+    if (filters.action) query.set("action", filters.action);
+    if (filters.outcome) query.set("outcome", filters.outcome);
+    if (filters.requestId) query.set("request_id", filters.requestId);
+    return request<AuditLog[], AuditLogPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/audit-logs?${query}`,
       { signal },
-    ),
+    );
+  },
 };
 
 export type Workspace = {
@@ -2800,6 +2805,8 @@ export type QuarantineRecord = {
   created_at: string;
 };
 
+export type AuditLogFilters = { action?: string; outcome?: string; requestId?: string };
+
 export type AuditLog = {
   id: string;
   actor_type: string;
@@ -2807,7 +2814,7 @@ export type AuditLog = {
   resource_type: string;
   resource_id: string;
   outcome: string;
-  request_id: string;
+  request_id: string | null;
   created_at: string;
 };
 
