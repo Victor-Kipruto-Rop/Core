@@ -8,9 +8,15 @@ const TRANSACTION_TTL_SECONDS = 600;
 const SESSION_KEY_PREFIX = "core:auth:session:";
 const TRANSACTION_KEY_PREFIX = "core:auth:oidc:transaction:";
 
+type SessionPrincipal = { issuer: string; subject: string };
+
+const GENERATION_PREFIX = "core:auth:issuer-subject-generation:";
+
 export type AuthSession = {
   accessToken: string;
   refreshToken: string;
+  owner?: string;
+  generation?: string;
 };
 
 let client: RedisClientType | undefined;
@@ -98,7 +104,15 @@ function isAuthSession(value: unknown): value is AuthSession {
     value.accessToken.length > 0 &&
     "refreshToken" in value &&
     typeof value.refreshToken === "string" &&
-    value.refreshToken.length > 0
+    value.refreshToken.length > 0 &&
+    ("owner" in value || "generation" in value
+      ? "owner" in value &&
+        typeof value.owner === "string" &&
+        /^[a-f0-9]{64}$/.test(value.owner) &&
+        "generation" in value &&
+        typeof value.generation === "string" &&
+        /^(?:[A-Za-z0-9_-]{32})?$/.test(value.generation)
+      : true)
   );
 }
 
@@ -140,7 +154,10 @@ export async function consumeOidcTransaction(
   return parsed;
 }
 
-export async function createAuthSession(session: AuthSession): Promise<string> {
+export async function createAuthSession(
+  session: AuthSession,
+  principal?: SessionPrincipal,
+): Promise<string> {
   if (!isAuthSession(session)) {
     throw new Error("Authentication session data is invalid.");
   }
@@ -149,9 +166,44 @@ export async function createAuthSession(session: AuthSession): Promise<string> {
   if (!key) throw new Error("Generated authentication session ID is invalid.");
 
   const redis = await connectedClient();
-  await redis.set(key, JSON.stringify(session), {
-    EX: SESSION_TTL_SECONDS,
-  });
+  if (principal) {
+    if (!principal.issuer.trim() || !principal.subject.trim()) {
+      throw new Error("Verified session identity is required.");
+    }
+    const owner = createHash("sha256")
+      .update(JSON.stringify([principal.issuer, principal.subject]))
+      .digest("hex");
+    await redis.eval(
+      `local value = cjson.decode(ARGV[1])
+       value.owner = ARGV[2]
+       value.generation = redis.call('get', KEYS[2]) or ''
+       if value.generation ~= '' then redis.call('expire', KEYS[2], ARGV[3] * 2) end
+       return redis.call('set', KEYS[1], cjson.encode(value), 'EX', ARGV[3])`,
+      {
+        keys: [key, GENERATION_PREFIX + owner],
+        arguments: [
+          JSON.stringify({
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken,
+          }),
+          owner,
+          String(SESSION_TTL_SECONDS),
+        ],
+      },
+    );
+  } else {
+    // Legacy sessions cannot opt themselves into account-wide management.
+    await redis.set(
+      key,
+      JSON.stringify({
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+      }),
+      {
+        EX: SESSION_TTL_SECONDS,
+      },
+    );
+  }
   return sessionId;
 }
 
@@ -173,21 +225,14 @@ export async function readAuthSession(
   if (!isAuthSession(parsed)) {
     throw new Error("Stored authentication session is invalid.");
   }
+  if (
+    parsed.owner &&
+    parsed.generation !==
+      ((await redis.get(GENERATION_PREFIX + parsed.owner)) ?? "")
+  ) {
+    return null;
+  }
   return parsed;
-}
-
-export async function updateAuthSession(
-  sessionId: string,
-  session: AuthSession,
-): Promise<boolean> {
-  const key = sessionKey(sessionId);
-  if (!key || !isAuthSession(session)) return false;
-  const redis = await connectedClient();
-  const result = await redis.set(key, JSON.stringify(session), {
-    EX: SESSION_TTL_SECONDS,
-    XX: true,
-  });
-  return result === "OK";
 }
 
 export async function deleteAuthSession(sessionId: string): Promise<void> {
@@ -237,11 +282,20 @@ export async function finishAuthRefresh(
   const redis = await connectedClient();
   const result = await redis.eval(
     `if redis.call('get', KEYS[1]) ~= ARGV[1] then return -1 end
-     if redis.call('exists', KEYS[2]) == 0 then return 0 end
+     local stored = redis.call('get', KEYS[2])
+     if not stored then return 0 end
+     local current = cjson.decode(stored)
+     if current.owner and current.generation ~= (redis.call('get', ARGV[5] .. current.owner) or '') then return 0 end
      if ARGV[2] == 'delete' then
        redis.call('del', KEYS[2])
      else
-       redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4], 'XX')
+       local replacement = cjson.decode(ARGV[3])
+       replacement.owner = current.owner
+       replacement.generation = current.generation
+       if current.owner and current.generation ~= '' then
+         redis.call('expire', ARGV[5] .. current.owner, ARGV[4] * 2)
+       end
+       redis.call('set', KEYS[2], cjson.encode(replacement), 'EX', ARGV[4], 'XX')
      end
      return 1`,
     {
@@ -251,9 +305,41 @@ export async function finishAuthRefresh(
         updated ? "save" : "delete",
         updated ? JSON.stringify(updated) : "",
         String(SESSION_TTL_SECONDS),
+        GENERATION_PREFIX,
       ],
     },
   );
   if (result === 1) return "saved";
   return result === 0 ? "missing" : "lost";
+}
+
+/** Invalidate only sessions for the verified issuer and subject of the caller. */
+export async function revokeAllAuthSessions(
+  sessionId: string,
+): Promise<"revoked" | "missing" | "legacy"> {
+  const key = sessionKey(sessionId);
+  if (!key) return "missing";
+  const redis = await connectedClient();
+  const result = await redis.eval(
+    `local raw = redis.call('get', KEYS[1])
+     if not raw then return 0 end
+     local current = cjson.decode(raw)
+     if not current.owner or not current.generation then return -1 end
+     if not string.match(current.owner, '^[a-f0-9]+$') or string.len(current.owner) ~= 64 then return 0 end
+     local generationKey = ARGV[1] .. current.owner
+     if current.generation ~= (redis.call('get', generationKey) or '') then return 0 end
+     redis.call('set', generationKey, ARGV[2], 'EX', ARGV[3])
+     redis.call('del', KEYS[1])
+     return 1`,
+    {
+      keys: [key],
+      arguments: [
+        GENERATION_PREFIX,
+        randomBytes(24).toString("base64url"),
+        String(SESSION_TTL_SECONDS * 2),
+      ],
+    },
+  );
+  if (result === 1) return "revoked";
+  return result === -1 ? "legacy" : "missing";
 }
