@@ -650,3 +650,19 @@
     justify-content: flex-start;
   }
 }
+
+}
+
+/* Keep the current page readable when the mobile top bar is icon-only. */
+@media (max-width: 560px) {
+  .app-shell .top-breadcrumbs > span:not(:last-child),
+  .app-shell .top-breadcrumbs > span:last-child > span[aria-hidden="true"] {
+    display: none;
+  }
+  .app-shell .top-breadcrumbs [aria-current="page"] {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
