@@ -2104,6 +2104,7 @@ export type WorkspaceRole = {
   name: string;
   description: string | null;
   is_system_role: boolean;
+  permission_keys?: string[];
 };
 
 export type WorkspaceMember = {
