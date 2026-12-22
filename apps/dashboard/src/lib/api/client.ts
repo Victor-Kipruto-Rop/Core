@@ -1263,6 +1263,8 @@ export const api = {
       pageSize?: number;
       search?: string;
       status?: string;
+      classification?: string;
+      businessDomain?: string;
       signal?: AbortSignal;
     } = {},
   ) => {
@@ -1272,6 +1274,8 @@ export const api = {
     });
     if (options.search) query.set("search", options.search);
     if (options.status) query.set("status", options.status);
+    if (options.classification) query.set("classification", options.classification);
+    if (options.businessDomain) query.set("business_domain", options.businessDomain);
     return request<Dataset[], DatasetPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/datasets?${query}`,
       { signal: options.signal },
