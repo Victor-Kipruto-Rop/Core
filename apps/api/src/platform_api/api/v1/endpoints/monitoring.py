@@ -39,6 +39,7 @@ _RANGE_HOURS = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
 _CORRELATION_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _PLATFORM_SLO_AVAILABILITY = 0.999
 _PLATFORM_SLO_P95_SECONDS = 1.0
+_WORKSPACE_ALERT_HISTORY_DAYS = 30
 
 
 class AlertActionRequest(BaseModel):
@@ -580,15 +581,17 @@ async def _workspace_failure_alerts(
     workspace_id: UUID,
     session: AsyncSession,
 ) -> list[dict[str, object]]:
-    since = datetime.now(UTC) - timedelta(days=30)
+    now = datetime.now(UTC)
+    since = now - timedelta(days=_WORKSPACE_ALERT_HISTORY_DAYS)
     pipeline_failures = (
         await session.execute(
             select(PipelineRun, Pipeline.name)
             .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
             .where(
                 PipelineRun.workspace_id == workspace_id,
+                Pipeline.workspace_id == workspace_id,
                 PipelineRun.status.in_(("failed", "error")),
-                PipelineRun.created_at >= since,
+                PipelineRun.created_at.between(since, now),
             )
             .order_by(PipelineRun.created_at.desc())
             .limit(100)
@@ -600,7 +603,7 @@ async def _workspace_failure_alerts(
             .where(
                 IngestionRun.workspace_id == workspace_id,
                 IngestionRun.status.in_(("failed", "error")),
-                IngestionRun.created_at >= since,
+                IngestionRun.created_at.between(since, now),
             )
             .order_by(IngestionRun.created_at.desc())
             .limit(100)
@@ -612,7 +615,7 @@ async def _workspace_failure_alerts(
             .where(
                 ProcessingRun.workspace_id == workspace_id,
                 ProcessingRun.status.in_(("failed", "error")),
-                ProcessingRun.created_at >= since,
+                ProcessingRun.created_at.between(since, now),
             )
             .order_by(ProcessingRun.created_at.desc())
             .limit(100)
@@ -675,7 +678,9 @@ async def _workspace_failure_alerts(
         alert["acknowledged"] = action is not None and action.action == "acknowledged"
         alert["acknowledged_at"] = action.created_at.isoformat() if action else None
         alert["acknowledgement_note"] = action.note if action else None
-    return alerts
+    return sorted(
+        alerts, key=lambda row: (str(row["created_at"]), str(row["fingerprint"])), reverse=True
+    )
 
 
 @router.get("/workspaces/{workspace_id}/monitoring/alerts")
@@ -691,7 +696,8 @@ async def workspace_alerts(
         "meta": {
             "request_id": getattr(request.state, "correlation_id", "unknown"),
             "source": "workspace_run_records",
-            "history_days": 30,
+            "history_days": _WORKSPACE_ALERT_HISTORY_DAYS,
+            "limit_per_resource_type": 100,
         },
     }
 
@@ -711,22 +717,47 @@ async def acknowledge_workspace_alert(
         "ingestion_run": IngestionRun,
         "processing_run": ProcessingRun,
     }[alert_type]
+    now = datetime.now(UTC)
     row = await session.scalar(
-        select(model).where(
+        select(model)
+        .where(
             model.id == resource_id,
             model.workspace_id == workspace_id,
             model.status.in_(("failed", "error")),
+            model.created_at.between(now - timedelta(days=_WORKSPACE_ALERT_HISTORY_DAYS), now),
         )
+        .with_for_update()
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Failed workspace alert not found")
     fingerprint = f"{alert_type}:{resource_id}"
+    # Serialize acknowledgments for the same source run and keep the first audit record.
+    existing = await session.scalar(
+        select(MonitoringAction)
+        .where(
+            MonitoringAction.workspace_id == workspace_id,
+            MonitoringAction.alert_fingerprint == fingerprint,
+            MonitoringAction.action == "acknowledged",
+        )
+        .order_by(MonitoringAction.created_at, MonitoringAction.id)
+        .limit(1)
+    )
+    if existing is not None:
+        return {
+            "data": {
+                "fingerprint": fingerprint,
+                "action": existing.action,
+                "acknowledged_at": existing.created_at.isoformat(),
+                "note": existing.note,
+            },
+            "meta": {"request_id": context.correlation_id},
+        }
+
     alert_name = {
         "pipeline_run": "PipelineRunFailed",
         "ingestion_run": "IngestionRunFailed",
         "processing_run": "ProcessingRunFailed",
     }[alert_type]
-    now = datetime.now(UTC)
     action_id = uuid4()
     action = MonitoringAction(
         id=action_id,
