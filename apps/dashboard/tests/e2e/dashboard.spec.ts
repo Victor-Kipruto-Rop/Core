@@ -596,7 +596,7 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Review and accept" }).click();
 
-  await expect(page).toHaveURL(/\/w\/research\/onboarding$/, {
+  await expect(page).toHaveURL(/\/onboarding\/research$/, {
     timeout: 20_000,
   });
   await expect(

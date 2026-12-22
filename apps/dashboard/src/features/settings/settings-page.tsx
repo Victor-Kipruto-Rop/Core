@@ -3,6 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { KeyRound, UserRound } from "lucide-react";
+import Link from "next/link";
+import { workspaceAISetupPath } from "../workspaces/workspace-entry-paths";
 import {
   AccessDenied,
   EmptyState,
@@ -155,6 +157,20 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
           </form>
         </div>
       </Section>
+      {accessQuery.data?.role === "owner" &&
+        permissions.has("workspace.update") && (
+          <Section
+            title="AI model"
+            description="Connect or replace the model used by this workspace’s AI features."
+          >
+            <Link
+              className="button button-secondary"
+              href={workspaceAISetupPath(workspaceSlug)}
+            >
+              Manage AI provider
+            </Link>
+          </Section>
+        )}
       <Section
         title="Workspace access"
         description={`Your active membership in ${workspace.name}.`}

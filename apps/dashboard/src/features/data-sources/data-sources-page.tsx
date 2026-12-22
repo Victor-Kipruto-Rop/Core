@@ -31,6 +31,7 @@ import { formatDate } from "@/lib/format";
 import { notify } from "@/lib/notifications";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { workspaceOnboardingPath } from "../workspaces/workspace-entry-paths";
 import { SourceOperationsDrawer } from "./source-operations-drawer";
 
 const sourceSchema = z.object({
@@ -311,7 +312,13 @@ export function SourceFormFields({
   );
 }
 
-export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
+export function DataSourcesPage({
+  workspaceSlug,
+  onboardingEntry = false,
+}: {
+  workspaceSlug: string;
+  onboardingEntry?: boolean;
+}) {
   const { workspace, permissions, accessQuery } =
     useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
@@ -319,8 +326,9 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
   const searchParams = useSearchParams();
   const searchFromUrl = searchParams.get("search") ?? "";
   const onboardingMode =
-    searchParams.get("onboarding") === "1" &&
-    accessQuery.data?.role === "owner";
+    onboardingEntry &&
+    accessQuery.data?.role === "owner" &&
+    accessQuery.data.onboarding_completed === false;
   const canCreateSources = permissions.has("data_sources.create");
   const canUseCredentials =
     permissions.has("credentials.use") &&
@@ -496,7 +504,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           queryKey: queryKeys.access(workspace.id),
         }),
       ]);
-      router.replace(`/w/${encodeURIComponent(workspaceSlug)}/onboarding`);
+      router.replace(workspaceOnboardingPath(workspaceSlug));
     } catch (error) {
       setOnboardingError(
         `Connection test passed, but setup could not be updated: ${errorMessage(error)}`,
@@ -685,7 +693,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           </p>
           <Link
             className="text-button"
-            href={`/w/${encodeURIComponent(workspaceSlug)}/onboarding`}
+            href={workspaceOnboardingPath(workspaceSlug)}
           >
             Back to workspace setup
           </Link>

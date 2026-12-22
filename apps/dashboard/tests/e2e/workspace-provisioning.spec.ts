@@ -13,6 +13,8 @@ const workspace = {
 
 type SetupState = {
   is_owner: boolean;
+  ai_connection_enabled: boolean;
+  ai_connection: null;
   preferences: {
     default_sync_mode: "full_refresh" | "incremental" | "streaming";
   };
@@ -27,6 +29,8 @@ test("owner can resume setup, test a source, verify readiness and enter the work
 }) => {
   const setup: SetupState = {
     is_owner: true,
+    ai_connection_enabled: true,
+    ai_connection: null,
     preferences: { default_sync_mode: "full_refresh" },
     preferences_completed: false,
     team_status: "not_started",
@@ -216,7 +220,17 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/w/analytics/onboarding");
+  await page.goto("/");
+  await page.waitForURL("**/onboarding/analytics");
+  await expect(
+    page.getByRole("heading", { name: "Connect an AI provider" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Set up AI later" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Provider API key" }),
+  ).toHaveCount(0);
+  await page.waitForURL("**/onboarding/analytics");
+  await expect(page.locator(".app-shell")).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Set up Analytics" }),
   ).toBeVisible();
@@ -226,7 +240,8 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   await page.getByRole("button", { name: "Save preferences" }).click();
   await page.getByRole("button", { name: "Continue without inviting" }).click();
   await page.getByRole("link", { name: "Select a connector" }).click();
-  await page.waitForURL("**/w/analytics/data-sources?onboarding=1");
+  await page.waitForURL("**/onboarding/analytics/sources");
+  await expect(page.locator(".app-shell")).toHaveCount(0);
 
   const sourceForm = page.getByRole("dialog", { name: "New data source" });
   await expect(sourceForm).toBeVisible();
@@ -267,6 +282,8 @@ test("owner can resume setup, test a source, verify readiness and enter the work
     );
   await page.getByRole("button", { name: "Complete onboarding" }).click();
   await page.waitForURL("**/w/analytics/overview", { waitUntil: "commit" });
+  await page.goto("/w/analytics/onboarding");
+  await page.waitForURL("**/w/analytics/overview");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 });

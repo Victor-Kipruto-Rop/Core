@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  workspaceSourceSetupPath,
+  workspaceOverviewPath,
+} from "./workspace-entry-paths";
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle2, LoaderCircle } from "lucide-react";
 import Link from "next/link";
@@ -153,23 +158,23 @@ export function WorkspaceProvisioningWizard({
       await queryClient.invalidateQueries({
         queryKey: queryKeys.access(workspaceId),
       });
-      router.replace(`/w/${encodeURIComponent(slug)}/overview`);
+      router.replace(workspaceOverviewPath(slug));
     },
   });
 
   if (setupQuery.isPending) {
     return (
-      <div className="page-content">
+      <main className="page-content" id="main-content">
         <div className="entry-loading" role="status">
           <LoaderCircle aria-hidden="true" className="spin" size={18} />
           Resuming workspace setup
         </div>
-      </div>
+      </main>
     );
   }
   if (setupQuery.isError || !state) {
     return (
-      <div className="page-content">
+      <main className="page-content" id="main-content">
         <section className="empty-state" aria-labelledby="setup-error-title">
           <h1 id="setup-error-title">Workspace setup unavailable</h1>
           <p>
@@ -185,20 +190,20 @@ export function WorkspaceProvisioningWizard({
             Try again
           </button>
         </section>
-      </div>
+      </main>
     );
   }
   if (!state.is_owner) {
     return (
-      <div className="page-content">
+      <main className="page-content" id="main-content">
         <section className="empty-state" aria-labelledby="setup-role-title">
           <h1 id="setup-role-title">Workspace setup belongs to its owner</h1>
           <p>
-            Your membership onboarding is available below. Workspace
-            provisioning steps are managed by an owner.
+            Continue through your membership onboarding. Workspace provisioning
+            steps are managed by an owner.
           </p>
         </section>
-      </div>
+      </main>
     );
   }
 
@@ -211,9 +216,7 @@ export function WorkspaceProvisioningWizard({
     inviteDelivery !== "failed" &&
     (inviteDelivery === "sent" || (invitationsQuery.data?.length ?? 0) > 0);
   const readiness = readinessQuery.data;
-  const sourceHref = `/w/${encodeURIComponent(slug)}/data-sources?onboarding=1${
-    state.source_id ? `&source_id=${encodeURIComponent(state.source_id)}` : ""
-  }`;
+  const sourceHref = workspaceSourceSetupPath(slug, state.source_id);
 
   return (
     <main className="workspace-setup-page" id="main-content">
