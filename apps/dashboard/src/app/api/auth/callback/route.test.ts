@@ -127,7 +127,7 @@ function callbackRequest(returnTo = "/w/acme") {
 
 describe("OIDC callback", () => {
   it("accepts a signed ID token with the expected claims and clears flow cookies", async () => {
-    const { fetchMock } = await mockKeycloak(nonce);
+    const { fetchMock, issuer } = await mockKeycloak(nonce);
 
     const response = await GET(callbackRequest());
 
@@ -155,10 +155,13 @@ describe("OIDC callback", () => {
             cookie.value === "test-refresh-token",
         ),
     ).toBe(false);
-    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith({
-      accessToken: "test-access-token",
-      refreshToken: "test-refresh-token",
-    });
+    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith(
+      {
+        accessToken: "test-access-token",
+        refreshToken: "test-refresh-token",
+      },
+      { issuer, subject: "test-user" },
+    );
     expect(
       fetchMock.mock.calls.some(
         ([url, init]) =>

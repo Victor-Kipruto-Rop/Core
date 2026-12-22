@@ -342,6 +342,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  let principal: { issuer: string; subject: string };
   try {
     const jwks = createRemoteJWKSet(
       new URL(`${serverIssuer}/protocol/openid-connect/certs`),
@@ -352,7 +353,11 @@ export async function GET(request: NextRequest) {
       algorithms: ["RS256"],
       requiredClaims: ["exp", "iat", "sub", "nonce"],
     });
-    if (payload.nonce !== transaction.nonce) {
+    if (
+      payload.nonce !== transaction.nonce ||
+      payload.iss !== issuer ||
+      !payload.sub?.trim()
+    ) {
       return authFailure(
         request,
         "invalid_transaction",
@@ -361,6 +366,7 @@ export async function GET(request: NextRequest) {
         transaction,
       );
     }
+    principal = { issuer: payload.iss, subject: payload.sub };
     if (payload.email_verified === false) {
       return authFailure(
         request,
@@ -396,10 +402,13 @@ export async function GET(request: NextRequest) {
 
   let sessionId: string;
   try {
-    sessionId = await createAuthSession({
-      accessToken: tokenBody.access_token,
-      refreshToken: tokenBody.refresh_token,
-    });
+    sessionId = await createAuthSession(
+      {
+        accessToken: tokenBody.access_token,
+        refreshToken: tokenBody.refresh_token,
+      },
+      principal,
+    );
   } catch {
     return authFailure(
       request,
