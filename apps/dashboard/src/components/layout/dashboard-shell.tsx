@@ -26,7 +26,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Workspace } from "@/lib/api/client";
-import { visibleNavigation } from "@/config/capabilities";
+import {
+  activeNavigationPath,
+  dashboardNavigation,
+  visibleNavigation,
+} from "@/config/capabilities";
 import { formatSlug } from "@/lib/format";
 import { notify } from "@/lib/notifications";
 import { authNotify } from "@/lib/notifications/auth-events";
@@ -88,6 +92,12 @@ function BreadcrumbTrail({
     retry: false,
   });
   const names: Record<string, string> = {
+    ...Object.fromEntries(
+      dashboardNavigation
+        .flatMap((group) => group.entries)
+        .filter((entry) => !entry.path.includes("/"))
+        .map((entry) => [entry.path, entry.label]),
+    ),
     overview: "Overview",
     "data-sources": "Data sources",
     connectors: "Connectors",
@@ -179,6 +189,7 @@ function CommandPalette({
   workspaceId,
   workspaces,
   permissions,
+  onboardingCompleted,
 }: {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -186,6 +197,7 @@ function CommandPalette({
   workspaceId: string;
   workspaces: Workspace[];
   permissions: ReadonlySet<string>;
+  onboardingCompleted: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -193,7 +205,7 @@ function CommandPalette({
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const normalizedSearch = debouncedSearch.trim();
   const shouldSearch = open && normalizedSearch.length >= 2;
-  const groups = visibleNavigation(permissions, false);
+  const groups = visibleNavigation(permissions, false, onboardingCompleted);
   const workspaceSearch = useQuery({
     queryKey: queryKeys.workspaceSearch(normalizedSearch),
     queryFn: async ({ signal }) =>
@@ -483,6 +495,7 @@ function Sidebar({
   permissions,
   mobile = false,
   onNavigate,
+  onboardingCompleted,
 }: {
   slug: string;
   workspaces: Workspace[];
@@ -490,9 +503,15 @@ function Sidebar({
   setCollapsed: (collapsed: boolean) => void;
   permissions: Set<string>;
   mobile?: boolean;
+  onboardingCompleted: boolean;
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const groups = visibleNavigation(permissions, false, onboardingCompleted);
+  const activePath = activeNavigationPath(
+    pathname.split("/").filter(Boolean).slice(2).join("/"),
+    groups,
+  );
   return (
     <aside
       className={`sidebar ${collapsed && !mobile ? "sidebar-collapsed" : ""} ${mobile ? "sidebar-mobile" : ""}`}
@@ -522,13 +541,13 @@ function Sidebar({
         <div className="sidebar-workspace">
           <span>Workspace</span>
           <WorkspaceSelect slug={slug} workspaces={workspaces} />
-          <Link href="/workspaces/new">
+          <Link href="/workspaces/new" onClick={onNavigate}>
             <Plus aria-hidden="true" size={14} /> New workspace
           </Link>
         </div>
       )}
       <nav aria-label="Primary navigation" className="sidebar-nav">
-        {visibleNavigation(permissions).map((group) => {
+        {groups.map((group) => {
           return (
             <section
               aria-label={group.group}
@@ -538,38 +557,22 @@ function Sidebar({
               {(!collapsed || mobile) && <h2>{group.group}</h2>}
               {group.entries.map((entry) => {
                 const Icon = entry.icon;
-                const active =
-                  pathname === routeFor(slug, entry.path) ||
-                  pathname.startsWith(`${routeFor(slug, entry.path)}/`);
-                const unavailable = entry.state === "planned";
-                const content = (
-                  <>
-                    <Icon aria-hidden="true" size={18} />
-                    {(!collapsed || mobile) && <span>{entry.label}</span>}
-                    {unavailable && (!collapsed || mobile) && (
-                      <small>Planned</small>
-                    )}
-                  </>
-                );
-                return unavailable ? (
-                  <span
-                    aria-disabled="true"
-                    className="nav-link nav-link-disabled"
-                    key={entry.path}
-                    title={`${entry.label} is planned for a later phase.`}
-                  >
-                    {content}
-                  </span>
-                ) : (
+                const active = activePath === entry.path;
+                return (
                   <Link
                     aria-current={active ? "page" : undefined}
+                    aria-label={entry.label}
                     className={`nav-link ${active ? "nav-link-active" : ""}`}
                     href={routeFor(slug, entry.path)}
                     key={entry.path}
                     onClick={onNavigate}
                     title={collapsed && !mobile ? entry.label : undefined}
                   >
-                    {content}
+                    <Icon aria-hidden="true" size={18} />
+                    {(!collapsed || mobile) && <span>{entry.label}</span>}
+                    {active && (!collapsed || mobile) && (
+                      <span className="nav-current-dot" aria-hidden="true" />
+                    )}
                   </Link>
                 );
               })}
@@ -766,6 +769,7 @@ export function DashboardShell({
   return (
     <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""}`}>
       <Sidebar
+        onboardingCompleted={onboardingCompleted === true}
         collapsed={collapsed}
         permissions={permissions}
         setCollapsed={setCollapsed}
@@ -859,6 +863,7 @@ export function DashboardShell({
         {children}
       </div>
       <CommandPalette
+        onboardingCompleted={onboardingCompleted === true}
         open={paletteOpen}
         setOpen={setPaletteOpen}
         slug={workspaceSlug}
@@ -869,12 +874,9 @@ export function DashboardShell({
       <Dialog.Root onOpenChange={setMobileOpen} open={mobileOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="dialog-overlay mobile-overlay" />
-          <Dialog.Content
-            aria-label="Mobile navigation"
-            className="mobile-navigation"
-          >
+          <Dialog.Content className="mobile-navigation">
             <div className="mobile-nav-head">
-              <Dialog.Title>Navigation</Dialog.Title>
+              <Dialog.Title>Mobile navigation</Dialog.Title>
               <Dialog.Close
                 aria-label="Close navigation"
                 className="icon-button"
@@ -883,6 +885,7 @@ export function DashboardShell({
               </Dialog.Close>
             </div>
             <Sidebar
+              onboardingCompleted={onboardingCompleted === true}
               collapsed={false}
               mobile
               onNavigate={() => setMobileOpen(false)}
