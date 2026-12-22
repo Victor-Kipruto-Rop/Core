@@ -688,7 +688,7 @@ async def compare_models(
     evidence: list[dict[str, object]] = [
         {
             "citation_id": node.node.node_id,
-            "text": node.node.get_content(),
+            "text": node.node.text,
             "score": node.score,
             "source": node.node.metadata,
         }

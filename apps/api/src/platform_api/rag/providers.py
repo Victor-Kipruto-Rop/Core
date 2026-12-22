@@ -22,7 +22,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 logger = logging.getLogger(__name__)
 
-litellm.telemetry = False
 litellm.turn_off_message_logging = True
 _acompletion: Callable[..., Awaitable[object]] = cast(
     Callable[..., Awaitable[object]],
