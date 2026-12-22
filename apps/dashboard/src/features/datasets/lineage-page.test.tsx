@@ -59,7 +59,7 @@ describe("data lineage", () => {
     await screen.findByRole("option", { name: "Orders" });
     expect(f.graph).not.toHaveBeenCalled();
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Dataset", exact: true }),
+      screen.getByRole("combobox", { name: /^Dataset$/ }),
       { target: { value: "d" } },
     );
     expect(await screen.findByText("2 of 2 relationships shown")).toBeVisible();
