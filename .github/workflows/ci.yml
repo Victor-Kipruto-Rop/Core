@@ -83,6 +83,7 @@ jobs:
         run: uv run pytest
         env:
           REQUIRE_INFRASTRUCTURE: "1"
+          DATABASE_POOL_SIZE: "0"
       - name: Stop isolated fixture containers
         if: ${{ always() }}
         run: docker compose -p core-ci-fixtures down
