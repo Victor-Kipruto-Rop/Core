@@ -1890,6 +1890,7 @@ export type MonitoringSummary = {
     by_status: Record<string, number>;
     records_extracted: number;
     batches_written: number;
+    runs_with_output_evidence?: number;
   };
   processing: {
     run_count: number;
@@ -1897,6 +1898,9 @@ export type MonitoringSummary = {
     input_records: number;
     valid_records: number;
     quarantined_records: number;
+    completed_output_runs?: number;
+    completed_valid_records?: number;
+    completed_quarantined_records?: number;
   };
   storage: { catalogued_objects: number; catalogued_bytes: number };
   catalog: {

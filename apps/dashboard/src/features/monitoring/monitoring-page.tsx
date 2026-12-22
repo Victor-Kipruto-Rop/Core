@@ -33,6 +33,7 @@ import { ApiError } from "@/lib/api/errors";
 import { formatDate, formatRelativeDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { DataOperationsView } from "./data-operations";
 import { PipelineHealth } from "./pipeline-health";
 import { WorkspaceServices } from "./workspace-services";
 import "./monitoring.css";
@@ -746,95 +747,6 @@ export function MonitoringPage({
         />
       )}
     </Page>
-  );
-}
-
-function DataOperationsView({
-  summary,
-}: {
-  summary: import("@/lib/api/client").MonitoringSummary;
-}) {
-  return (
-    <div className="monitoring-overview-grid">
-      <Section title="Ingestion">
-        <div className="monitoring-ledger">
-          <MetricLine
-            label="Runs"
-            value={summary.ingestion.run_count.toLocaleString()}
-          />
-          <MetricLine
-            label="Records extracted"
-            value={summary.ingestion.records_extracted.toLocaleString()}
-          />
-          <MetricLine
-            label="Batches written"
-            value={summary.ingestion.batches_written.toLocaleString()}
-          />
-          {Object.entries(summary.ingestion.by_status).map(
-            ([status, count]) => (
-              <MetricLine
-                key={status}
-                label={status}
-                value={count.toLocaleString()}
-              />
-            ),
-          )}
-        </div>
-      </Section>
-      <Section title="Processing">
-        <div className="monitoring-ledger">
-          <MetricLine
-            label="Runs"
-            value={summary.processing.run_count.toLocaleString()}
-          />
-          <MetricLine
-            label="Input records"
-            value={summary.processing.input_records.toLocaleString()}
-          />
-          <MetricLine
-            label="Valid records"
-            value={summary.processing.valid_records.toLocaleString()}
-          />
-          <MetricLine
-            label="Quarantined"
-            value={summary.processing.quarantined_records.toLocaleString()}
-          />
-          {Object.entries(summary.processing.by_status).map(
-            ([status, count]) => (
-              <MetricLine
-                key={status}
-                label={status}
-                value={count.toLocaleString()}
-              />
-            ),
-          )}
-        </div>
-      </Section>
-      <Section title="Storage and catalog">
-        <div className="monitoring-ledger">
-          <MetricLine
-            label="Catalogued objects"
-            value={summary.storage.catalogued_objects.toLocaleString()}
-          />
-          <MetricLine
-            label="Recorded bytes"
-            value={formatBytes(summary.storage.catalogued_bytes)}
-          />
-          <MetricLine
-            label="Datasets"
-            value={summary.catalog.datasets.toLocaleString()}
-          />
-          <MetricLine
-            label="Classified fields"
-            value={summary.catalog.classified_fields.toLocaleString()}
-          />
-          <MetricLine
-            label="Schema changes"
-            value={summary.catalog.schema_changes.toLocaleString()}
-          />
-        </div>
-      </Section>
-    </div>
   );
 }
 
