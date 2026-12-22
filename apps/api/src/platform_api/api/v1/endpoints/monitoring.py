@@ -431,15 +431,23 @@ async def workspace_pipeline_monitoring(
     _context: WorkspaceContext = Depends(require_workspace_permission("monitoring.read")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    observed_at = datetime.now(UTC)
+    since = observed_at - timedelta(hours=_RANGE_HOURS[period])
     rows = (
         await session.execute(
-            select(PipelineRun, Pipeline.name)
+            select(PipelineRun, Pipeline.name, PipelineRunMetric)
             .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
+            .outerjoin(
+                PipelineRunMetric,
+                (PipelineRunMetric.pipeline_run_id == PipelineRun.id)
+                & (PipelineRunMetric.workspace_id == workspace_id),
+            )
             .where(
                 PipelineRun.workspace_id == workspace_id,
-                PipelineRun.created_at >= _range_start(period),
+                Pipeline.workspace_id == workspace_id,
+                PipelineRun.created_at.between(since, observed_at),
             )
-            .order_by(PipelineRun.created_at.desc())
+            .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
             .limit(limit)
         )
     ).all()
@@ -458,8 +466,17 @@ async def workspace_pipeline_monitoring(
                 "records_extracted": run.records_extracted,
                 "records_processed": run.records_processed,
                 "records_failed": run.records_failed,
+                "measured_records": (
+                    {
+                        "extracted": metric.records_extracted,
+                        "processed": metric.records_processed,
+                        "failed": metric.records_failed,
+                    }
+                    if metric is not None
+                    else None
+                ),
             }
-            for run, pipeline_name in rows
+            for run, pipeline_name, metric in rows
         ],
         "meta": {
             "period": period,

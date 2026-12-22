@@ -33,6 +33,7 @@ import { ApiError } from "@/lib/api/errors";
 import { formatDate, formatRelativeDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { PipelineHealth } from "./pipeline-health";
 import { WorkspaceServices } from "./workspace-services";
 import "./monitoring.css";
 
@@ -551,47 +552,13 @@ export function MonitoringPage({
               description="Pipeline execution records will appear here when a run starts."
             />
           ) : (
-            <Section
-              title="Recent runs"
-              description={`Latest ${pipelineQuery.data.data.length} runs in the ${period} window.`}
-            >
-              <div className="monitoring-table-wrap">
-                <table className="monitoring-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Pipeline</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Trigger</th>
-                      <th scope="col">Duration</th>
-                      <th scope="col">Records</th>
-                      <th scope="col">Started</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pipelineQuery.data.data.map((run) => (
-                      <tr key={run.id}>
-                        <th scope="row">{run.pipeline_name}</th>
-                        <td>
-                          <StatusBadge status={run.status} />
-                        </td>
-                        <td>{run.trigger_type}</td>
-                        <td>
-                          {run.duration_ms == null
-                            ? "—"
-                            : `${(run.duration_ms / 1000).toFixed(2)} s`}
-                        </td>
-                        <td>{run.records_processed.toLocaleString()}</td>
-                        <td>
-                          {run.started_at
-                            ? formatRelativeDate(run.started_at)
-                            : formatRelativeDate(run.created_at)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
+            <PipelineHealth
+              key={period}
+              runs={pipelineQuery.data.data}
+              period={period}
+              workspaceSlug={workspaceSlug}
+              canOpen={permissions.has("pipelines.read")}
+            />
           )}
         </>
       )}
