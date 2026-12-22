@@ -79,13 +79,35 @@ describe("knowledge registry", () => {
     );
     const form = within(screen.getByRole("dialog"));
     expect(form.getByLabelText("Provider")).toHaveValue("ollama");
+    expect(form.getByLabelText("Embedding model")).toHaveValue(
+      "nomic-embed-text",
+    );
+    expect(form.getByLabelText("Vector dimension")).toHaveValue(768);
+    expect(
+      form.getByLabelText(
+        "Configured budget estimate per million input tokens (micro-USD)",
+      ),
+    ).toHaveValue(0);
     fireEvent.change(form.getByLabelText("Name"), {
       target: { value: "Workspace manuals" },
     });
     fireEvent.change(form.getByLabelText("Provider"), {
       target: { value: "openai" },
     });
+    expect(
+      form.getByRole("checkbox", {
+        name: /authorize sending document and search text to openai/i,
+      }),
+    ).not.toBeChecked();
     expect(form.getByRole("button", { name: /^Create$/ })).toBeDisabled();
     expect(fixture.create).not.toHaveBeenCalled();
+  });
+  it("does not request knowledge bases without workspace read permission", () => {
+    fixture.permissions = [];
+    renderPage();
+    expect(
+      screen.getByRole("heading", { name: "Access restricted" }),
+    ).toBeVisible();
+    expect(fixture.list).not.toHaveBeenCalled();
   });
 });
