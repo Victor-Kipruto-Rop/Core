@@ -20,7 +20,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import {
   api,
   type MonitoringAlert,
-  type MonitoringLog,
+  type MonitoringLogsResponse,
   type MonitoringPeriod,
   type MonitoringSummary,
   type PlatformMonitoringAlertData,
@@ -730,19 +730,27 @@ function LogsView({
   severity,
 }: {
   correlationInput: string;
-  logsQuery: MonitoringApiQuery<MonitoringLog[]>;
+  logsQuery: UseQueryResult<MonitoringLogsResponse, Error>;
   onApplyCorrelation: () => void;
   onChangeCorrelation: (value: string) => void;
   onChangeSeverity: (value: string) => void;
   onClear: () => void;
   severity: string;
 }) {
+  const [filterError, setFilterError] = useState(false);
+  const telemetryState = logsQuery.data?.meta?.telemetry_state;
   return (
     <>
       <form
         className="monitoring-log-filters"
         onSubmit={(event) => {
           event.preventDefault();
+          const requested = correlationInput.trim();
+          if (requested && !/^[A-Za-z0-9._:-]{1,128}$/.test(requested)) {
+            setFilterError(true);
+            return;
+          }
+          setFilterError(false);
           onApplyCorrelation();
         }}
       >
@@ -767,7 +775,12 @@ function LogsView({
           <input
             autoComplete="off"
             maxLength={128}
-            onChange={(event) => onChangeCorrelation(event.target.value)}
+            aria-invalid={filterError || undefined}
+            aria-describedby={filterError ? "log-filter-error" : undefined}
+            onChange={(event) => {
+              setFilterError(false);
+              onChangeCorrelation(event.target.value);
+            }}
             placeholder="Filter by request"
             value={correlationInput}
           />
@@ -777,44 +790,88 @@ function LogsView({
         </button>
         <button
           className="button button-secondary"
-          onClick={onClear}
+          onClick={() => {
+            setFilterError(false);
+            onClear();
+          }}
           type="button"
         >
           Clear
         </button>
       </form>
+      {filterError && (
+        <p id="log-filter-error" role="alert">
+          Use letters, numbers, dots, underscores, colons or hyphens.
+        </p>
+      )}
       {logsQuery.isPending ? (
         <SectionLoading label="workspace logs" />
       ) : logsQuery.isError ? (
-        <QueryError
-          error={logsQuery.error}
-          onRetry={() => void logsQuery.refetch()}
-        />
+        <Section title="Log telemetry unavailable">
+          <QueryError
+            error={logsQuery.error}
+            onRetry={() => void logsQuery.refetch()}
+          />
+        </Section>
       ) : logsQuery.data.data.length === 0 ? (
-        <EmptyState
-          title="No matching log entries"
-          description="The log service is reachable, but returned no entries for this workspace and filter."
-        />
+        telemetryState === "unverified_entries" ? (
+          <EmptyState
+            title="No verified log entries"
+            description="Core withheld entries whose workspace, timestamp or selected filters could not be confirmed."
+          />
+        ) : (
+          <EmptyState
+            title="No matching log entries"
+            description="The log service is reachable but returned no entries for this filter."
+          />
+        )
       ) : (
-        <Section title="Log entries">
+        <Section
+          title="Log entries"
+          description={`Newest verified results · up to ${logsQuery.data.meta?.limit ?? 100} entries.`}
+        >
+          {telemetryState === "partial" && (
+            <p className="monitoring-section-note" role="status">
+              Some returned entries could not be verified and were withheld.
+            </p>
+          )}
           <div className="monitoring-log-stream">
-            {logsQuery.data.data.map((entry, index) => (
-              <article
-                className="monitoring-log-entry"
-                key={`${entry.timestamp}-${index}`}
-              >
-                <time
-                  dateTime={new Date(
-                    Number(entry.timestamp) / 1e6,
-                  ).toISOString()}
+            {logsQuery.data.data.map((entry, index) => {
+              const timestamp = new Date(Number(entry.timestamp) / 1e6);
+              const iso = Number.isFinite(timestamp.getTime())
+                ? timestamp.toISOString()
+                : undefined;
+              return (
+                <article
+                  className="monitoring-log-entry"
+                  key={`${entry.timestamp}-${index}`}
                 >
-                  {formatDate(
-                    new Date(Number(entry.timestamp) / 1e6).toISOString(),
-                  )}
-                </time>
-                <pre>{entry.line}</pre>
-              </article>
-            ))}
+                  <div>
+                    <time dateTime={iso}>
+                      {iso ? formatDate(iso) : "Time unavailable"}
+                    </time>
+                    {entry.level && <StatusBadge status={entry.level} />}
+                  </div>
+                  <div>
+                    {entry.service && (
+                      <p className="monitoring-section-note">
+                        {entry.service}
+                        {entry.correlation_id
+                          ? ` · ${entry.correlation_id}`
+                          : ""}
+                      </p>
+                    )}
+                    <pre>{entry.message ?? entry.line}</pre>
+                    {entry.message && (
+                      <details>
+                        <summary>Structured entry</summary>
+                        <pre>{entry.line}</pre>
+                      </details>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </Section>
       )}

@@ -492,7 +492,7 @@ export const api = {
     if (options.severity) query.set("severity", options.severity);
     if (options.correlationId)
       query.set("correlation_id", options.correlationId);
-    return request<MonitoringLog[]>(
+    return request<MonitoringLog[], MonitoringLogsResponse>(
       `workspaces/${encodeURIComponent(workspaceId)}/monitoring/logs?${query}`,
       { signal: options.signal },
     );
@@ -1941,7 +1941,21 @@ export type MonitoringRun = {
   measured_records?: { extracted: number; processed: number; failed: number } | null;
 };
 
-export type MonitoringLog = { timestamp: string; line: string };
+export type MonitoringLog = {
+  timestamp: string;
+  line: string;
+  level?: string | null;
+  service?: string | null;
+  message?: string | null;
+  correlation_id?: string | null;
+};
+export type MonitoringLogsResponse = Envelope<MonitoringLog[]> & {
+  meta?: {
+    request_id?: string;
+    telemetry_state?: "available" | "partial" | "unverified_entries" | "no_recent_entries";
+    limit?: number;
+  };
+};
 export type MonitoringTrace = Record<string, unknown>;
 
 export type MonitoringAlert = {
