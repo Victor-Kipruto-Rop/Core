@@ -35,6 +35,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
 import { DataOperationsView } from "./data-operations";
 import { PipelineHealth } from "./pipeline-health";
+import { WorkspaceAlerts } from "./workspace-alerts";
 import { WorkspaceServices } from "./workspace-services";
 import "./monitoring.css";
 
@@ -389,25 +390,19 @@ export function MonitoringPage({
     onSuccess: invalidatePlatformAlerts,
   });
   const acknowledgeMutation = useMutation({
-    mutationFn: (alert: MonitoringAlert) => {
+    mutationFn: ({
+      alert,
+      note,
+    }: {
+      alert: MonitoringAlert;
+      note?: string;
+    }) => {
       if (!workspace) throw new Error("Workspace not found");
-      const [alertType, resourceId] = alert.fingerprint.split(":");
-      if (
-        !resourceId ||
-        !(
-          alertType === "pipeline_run" ||
-          alertType === "ingestion_run" ||
-          alertType === "processing_run"
-        )
-      ) {
-        throw new Error(
-          "This alert cannot be acknowledged from the workspace.",
-        );
-      }
       return api.acknowledgeMonitoringAlert(
         workspace.id,
-        alertType,
-        resourceId,
+        alert.resource_type,
+        alert.resource_id,
+        note,
       );
     },
     onSuccess: async () => {
@@ -592,43 +587,18 @@ export function MonitoringPage({
               description="Failed pipeline, ingestion, and processing runs from the last 30 days appear here."
             />
           ) : (
-            <Section
-              title="Failed workspace operations"
-              description="Alerts are derived from persisted run records; acknowledgment is recorded in the workspace audit log."
-            >
-              {acknowledgeMutation.isError && (
-                <ErrorState error={acknowledgeMutation.error} />
-              )}
-              <div className="monitoring-table-wrap">
-                <table className="monitoring-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Alert</th>
-                      <th scope="col">Resource</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Created</th>
-                      <th scope="col">Acknowledgment</th>
-                      {permissions.has("monitoring.alerts.manage") && (
-                        <th scope="col">Action</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {alertsQuery.data.data.map((alert) => (
-                      <WorkspaceAlertRow
-                        alert={alert}
-                        canAcknowledge={permissions.has(
-                          "monitoring.alerts.manage",
-                        )}
-                        isPending={acknowledgeMutation.isPending}
-                        key={alert.fingerprint}
-                        onAcknowledge={() => acknowledgeMutation.mutate(alert)}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
+            <WorkspaceAlerts
+              key={workspaceId}
+              alerts={alertsQuery.data.data}
+              workspaceSlug={workspaceSlug}
+              canOpenRun={permissions.has("pipelines.read")}
+              canAcknowledge={permissions.has("monitoring.alerts.manage")}
+              pending={acknowledgeMutation.isPending}
+              error={acknowledgeMutation.error}
+              onAcknowledge={(alert, note) =>
+                acknowledgeMutation.mutate({ alert, note })
+              }
+            />
           )}
         </>
       )}
@@ -747,54 +717,6 @@ export function MonitoringPage({
         />
       )}
     </Page>
-  );
-}
-
-function WorkspaceAlertRow({
-  alert,
-  canAcknowledge,
-  isPending,
-  onAcknowledge,
-}: {
-  alert: MonitoringAlert;
-  canAcknowledge: boolean;
-  isPending: boolean;
-  onAcknowledge: () => void;
-}) {
-  return (
-    <tr>
-      <th scope="row">
-        <strong>{alert.alert_name}</strong>
-        <small className="monitoring-row-subtitle">{alert.summary}</small>
-      </th>
-      <td className="monitoring-mono">{alert.resource_id.slice(0, 12)}</td>
-      <td>
-        <StatusBadge status={alert.status} />
-      </td>
-      <td>{formatRelativeDate(alert.created_at)}</td>
-      <td>
-        {alert.acknowledged
-          ? `Acknowledged ${alert.acknowledged_at ? formatRelativeDate(alert.acknowledged_at) : ""}`
-          : "Unacknowledged"}
-        {alert.acknowledgement_note && (
-          <small className="monitoring-row-subtitle">
-            {alert.acknowledgement_note}
-          </small>
-        )}
-      </td>
-      {canAcknowledge && (
-        <td>
-          <button
-            className="button button-secondary"
-            disabled={alert.acknowledged || isPending}
-            onClick={onAcknowledge}
-            type="button"
-          >
-            {alert.acknowledged ? "Acknowledged" : "Acknowledge"}
-          </button>
-        </td>
-      )}
-    </tr>
   );
 }
 
