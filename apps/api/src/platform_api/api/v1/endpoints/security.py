@@ -303,10 +303,35 @@ async def revoke_api_key(
     await session.commit()
 
 
+def _service_account_audit(context: WorkspaceContext, row: ServiceAccount, action: str) -> AuditLog:
+    return AuditLog(
+        workspace_id=context.workspace.id,
+        actor_id=context.membership.user_id if context.membership else None,
+        actor_type=context.principal.principal_type,
+        action=action,
+        resource_type="service_account",
+        resource_id=row.id,
+        outcome="success",
+        request_id=context.correlation_id,
+        change_summary=(
+            "Service account created"
+            if action == "service_account.created"
+            else "Service account disabled"
+        ),
+        metadata_={},
+        created_at=datetime.now(UTC),
+    )
+
+
 class ServiceAccountCreate(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
     permission_keys: list[str] = Field(min_length=1, max_length=len(PERMISSIONS))
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("permission_keys")
     @classmethod
@@ -402,6 +427,7 @@ async def create_service_account(
                 created_at=datetime.now(UTC),
             )
         )
+    session.add(_service_account_audit(context, row, "service_account.created"))
     await session.commit()
     await session.refresh(row)
     return {
@@ -436,6 +462,7 @@ async def disable_service_account(
         return
     row.status = "disabled"
     row.disabled_at = datetime.now(UTC)
+    session.add(_service_account_audit(context, row, "service_account.disabled"))
     await session.commit()
 
 

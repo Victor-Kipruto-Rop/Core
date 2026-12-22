@@ -18,7 +18,13 @@ from platform_api.core.workspace_context import (
     WorkspaceContext,
     require_workspace_permission,
 )
-from platform_api.models.auth import ApiKey, ApiKeyPermission, ServiceAccountPermission
+from platform_api.models.audit import AuditLog
+from platform_api.models.auth import (
+    ApiKey,
+    ApiKeyPermission,
+    ServiceAccount,
+    ServiceAccountPermission,
+)
 from platform_shared.config import get_settings
 
 
@@ -212,7 +218,7 @@ async def test_service_account_creation_persists_delegated_scopes() -> None:
 
     def add(row: object) -> None:
         nonlocal account_row
-        if not isinstance(row, ServiceAccountPermission):
+        if isinstance(row, ServiceAccount):
             account_row = row
 
     session = SimpleNamespace(
@@ -238,6 +244,11 @@ async def test_service_account_creation_persists_delegated_scopes() -> None:
     assert grants[0].service_account_id == account_row.id
     assert grants[0].permission_id == permission.id
     assert account_row.created_by == context.membership.user_id
+    audit = next(
+        row.args[0] for row in session.add.call_args_list if isinstance(row.args[0], AuditLog)
+    )
+    assert audit.action == "service_account.created"
+    assert audit.metadata_ == {}
 
 
 async def test_service_account_api_key_cannot_exceed_identity_scopes() -> None:

@@ -5,6 +5,7 @@ import { ConversationsPage } from "@/features/rag/conversations-page";
 import { RAGWorkspacePage } from "@/features/rag/rag-workspace-page";
 import { CredentialsPage } from "@/features/workspaces/credentials-page";
 import { ApiKeysPage } from "@/features/workspaces/api-keys-page";
+import { ServiceAccountsPage } from "@/features/workspaces/service-accounts-page";
 import { RolesPage } from "@/features/workspaces/roles-page";
 import { MembersPage } from "@/features/workspaces/members-page";
 import { ResourcePage } from "@/features/workspace-resources/resource-page";
@@ -51,6 +52,8 @@ export default async function WorkspaceSection({
     return <ApiKeysPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
   if (section === "credentials")
     return <CredentialsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
+  if (section === "service-accounts")
+    return <ServiceAccountsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
   const options = await searchParams;
   if (section === "ai-evaluations")
     return <AIEvaluations workspaceSlug={workspaceSlug} />;
