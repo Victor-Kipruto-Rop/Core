@@ -3,6 +3,7 @@ import { AIEvaluations } from "@/features/rag/ai-evaluations";
 import { AIPlayground } from "@/features/rag/ai-playground";
 import { ConversationsPage } from "@/features/rag/conversations-page";
 import { RAGWorkspacePage } from "@/features/rag/rag-workspace-page";
+import { MembersPage } from "@/features/workspaces/members-page";
 import { ResourcePage } from "@/features/workspace-resources/resource-page";
 import {
   isResourceSection,
@@ -39,6 +40,8 @@ export default async function WorkspaceSection({
   searchParams,
 }: Props) {
   const { workspaceSlug, section } = await params;
+  if (section === "members")
+    return <MembersPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
   const options = await searchParams;
   if (section === "ai-evaluations")
     return <AIEvaluations workspaceSlug={workspaceSlug} />;
