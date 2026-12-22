@@ -481,7 +481,10 @@ async def create_credential(
     payload: CredentialCreate,
     context: WorkspaceContext = Depends(require_workspace_permission("credentials.create")),
     session: AsyncSession = Depends(get_db_session),
+    *,
+    response: Response,
 ) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
     row = Credential(
         workspace_id=context.workspace.id,
         name=payload.name,
@@ -511,6 +514,21 @@ async def create_credential(
             created_at=datetime.now(UTC),
         )
     )
+    session.add(
+        AuditLog(
+            workspace_id=context.workspace.id,
+            actor_id=context.membership.user_id if context.membership else None,
+            actor_type=context.principal.principal_type,
+            action="credential.created",
+            resource_type="credential",
+            resource_id=row.id,
+            outcome="success",
+            request_id=context.correlation_id,
+            change_summary="Credential stored",
+            metadata_={},
+            created_at=datetime.now(UTC),
+        )
+    )
     await session.commit()
     await session.refresh(row)
     return {
@@ -519,7 +537,6 @@ async def create_credential(
             "name": row.name,
             "credential_type": row.credential_type,
             "status": row.status,
-            "secret_reference": row.secret_reference,
         },
         "meta": {"request_id": context.correlation_id},
     }
