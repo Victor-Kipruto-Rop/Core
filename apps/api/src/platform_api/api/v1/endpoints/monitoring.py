@@ -217,6 +217,11 @@ async def workspace_summary(
             select(
                 func.coalesce(func.sum(IngestionRun.records_extracted), 0),
                 func.coalesce(func.sum(IngestionRun.batches_written), 0),
+                func.count().filter(
+                    (IngestionRun.status == "succeeded")
+                    | (IngestionRun.batches_written > 0)
+                    | (IngestionRun.records_extracted > 0)
+                ),
             ).where(
                 IngestionRun.workspace_id == workspace_id,
                 IngestionRun.created_at.between(since, observed_at),
@@ -229,6 +234,19 @@ async def workspace_summary(
                 func.coalesce(func.sum(ProcessingRun.input_record_count), 0),
                 func.coalesce(func.sum(ProcessingRun.valid_record_count), 0),
                 func.coalesce(func.sum(ProcessingRun.quarantine_record_count), 0),
+                func.count().filter(ProcessingRun.status == "completed"),
+                func.coalesce(
+                    func.sum(ProcessingRun.valid_record_count).filter(
+                        ProcessingRun.status == "completed"
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(ProcessingRun.quarantine_record_count).filter(
+                        ProcessingRun.status == "completed"
+                    ),
+                    0,
+                ),
             ).where(
                 ProcessingRun.workspace_id == workspace_id,
                 ProcessingRun.created_at.between(since, observed_at),
@@ -312,6 +330,7 @@ async def workspace_summary(
                 "by_status": ingestion_counts,
                 "records_extracted": int(ingestion_metrics[0]),
                 "batches_written": int(ingestion_metrics[1]),
+                "runs_with_output_evidence": int(ingestion_metrics[2]),
             },
             "processing": {
                 "run_count": sum(processing_counts.values()),
@@ -319,6 +338,9 @@ async def workspace_summary(
                 "input_records": int(processing_metrics[0]),
                 "valid_records": int(processing_metrics[1]),
                 "quarantined_records": int(processing_metrics[2]),
+                "completed_output_runs": int(processing_metrics[3]),
+                "completed_valid_records": int(processing_metrics[4]),
+                "completed_quarantined_records": int(processing_metrics[5]),
             },
             "storage": {
                 "catalogued_objects": int(storage_metrics[0]),
