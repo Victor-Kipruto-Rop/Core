@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { AIEvaluations } from "@/features/rag/ai-evaluations";
 import { AIPlayground } from "@/features/rag/ai-playground";
 import { ConversationsPage } from "@/features/rag/conversations-page";
 import { RAGWorkspacePage } from "@/features/rag/rag-workspace-page";
@@ -39,6 +40,8 @@ export default async function WorkspaceSection({
 }: Props) {
   const { workspaceSlug, section } = await params;
   const options = await searchParams;
+  if (section === "ai-evaluations")
+    return <AIEvaluations workspaceSlug={workspaceSlug} />;
   if (section === "conversations")
     return <ConversationsPage workspaceSlug={workspaceSlug} />;
   if (section === "ai-playground" && options.mode !== "answer") {
@@ -65,7 +68,6 @@ export default async function WorkspaceSection({
             ? options.conversation
             : undefined
         }
-        initialTool={section === "ai-evaluations" ? "evaluations" : "ask"}
       />
     );
   }
