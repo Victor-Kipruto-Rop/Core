@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, CheckCheck, RotateCw } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AccessDenied,
   EmptyState,
@@ -19,6 +19,7 @@ import {
 import { formatRelativeDate } from "@/lib/format";
 import { notify } from "@/lib/notifications";
 import { useWorkspaceScope } from "@/features/workspaces/hooks";
+import { workspaceNotificationPath } from "./workspace-notification-path";
 import "./notifications.css";
 
 const pageSize = 20;
@@ -38,7 +39,16 @@ export function NotificationCenterPage({
   const [unread, setUnread] = useState(false);
   const [archived, setArchived] = useState(false);
   const [page, setPage] = useState(0);
+  const [confirmReadAll, setConfirmReadAll] = useState(false);
   const workspaceId = workspace?.id ?? "";
+  const canRead = Boolean(
+    workspace && accessQuery.isSuccess && permissions.has("workspace.read"),
+  );
+  const count = useQuery({
+    queryKey: ["notification-count", workspaceId],
+    queryFn: ({ signal }) => api.notificationUnreadCount(workspaceId, signal),
+    enabled: canRead,
+  });
   const query = useQuery({
     queryKey: [
       "notifications",
@@ -61,8 +71,13 @@ export function NotificationCenterPage({
         limit: pageSize,
         signal,
       }),
-    enabled: Boolean(workspace && accessQuery.data),
+    enabled: canRead,
   });
+  useEffect(() => {
+    if (!query.isSuccess || query.isFetching) return;
+    const lastPage = Math.max(0, Math.ceil(query.data.total / pageSize) - 1);
+    if (page > lastPage) setPage(lastPage);
+  }, [page, query.isFetching, query.isSuccess, query.data]);
   const refresh = async () => {
     await queryClient.invalidateQueries({
       queryKey: ["notifications", workspaceId],
@@ -85,16 +100,19 @@ export function NotificationCenterPage({
         return api.markNotificationUnread(workspaceId, item.id);
       return api.archiveNotification(workspaceId, item.id);
     },
-    onSuccess: () => {
-      void refresh();
-    },
+    onSuccess: refresh,
     onError: () => notify.error("Notification could not be updated."),
   });
   const readAll = useMutation({
     mutationFn: () => api.markAllNotificationsRead(workspaceId),
-    onSuccess: () => {
-      notify.success("Notifications marked as read.");
-      void refresh();
+    onSuccess: async ({ updated }) => {
+      setConfirmReadAll(false);
+      notify.success(
+        updated === 0
+          ? "No unread inbox items remained."
+          : `${updated} ${updated === 1 ? "notification" : "notifications"} marked as read.`,
+      );
+      await refresh();
     },
     onError: () => notify.error("Notifications could not be updated."),
   });
@@ -119,31 +137,75 @@ export function NotificationCenterPage({
     );
   if (!permissions.has("workspace.read")) return <AccessDenied />;
   const result = query.data;
+  const visibleItems =
+    result?.items.filter((item) => item.workspace_id === workspaceId) ?? [];
+  const lastPage = result
+    ? Math.max(0, Math.ceil(result.total / pageSize) - 1)
+    : 0;
   return (
     <Page className="notifications-page">
       <PageHeader
         title="Notifications"
-        description="Updates from your workspace activity."
+        description="Your personal inbox for this workspace. Read and archive actions affect only your copy."
         actions={
           <div className="notifications-actions">
             <button
               className="secondary-button"
               type="button"
-              onClick={() => void query.refetch()}
+              onClick={() => void refresh()}
             >
               <RotateCw aria-hidden="true" size={16} /> Refresh
             </button>
             <button
               className="secondary-button"
               type="button"
-              disabled={readAll.isPending}
-              onClick={() => readAll.mutate()}
+              disabled={
+                !count.isSuccess ||
+                !count.data.count ||
+                readAll.isPending ||
+                action.isPending
+              }
+              onClick={() => setConfirmReadAll(true)}
             >
               <CheckCheck aria-hidden="true" size={16} /> Mark all read
             </button>
           </div>
         }
       />
+      <p className="notification-inbox-count" role="status">
+        {count.isError
+          ? "Unread count unavailable"
+          : !count.data
+            ? "Loading unread count"
+            : `${count.data.count} unread in the active inbox`}
+      </p>
+      {confirmReadAll && (
+        <section
+          className="notification-bulk-confirm"
+          aria-label="Confirm mark all read"
+        >
+          <p>
+            Mark every unread item in your active inbox as read, including items
+            outside the current filters. Archived items are unchanged.
+          </p>
+          <div className="notifications-actions">
+            <button
+              type="button"
+              disabled={readAll.isPending}
+              onClick={() => readAll.mutate()}
+            >
+              {readAll.isPending ? "Updating…" : "Confirm mark all read"}
+            </button>
+            <button
+              type="button"
+              disabled={readAll.isPending}
+              onClick={() => setConfirmReadAll(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
       <div className="notifications-filters">
         <form
           role="search"
@@ -217,74 +279,78 @@ export function NotificationCenterPage({
           Archived
         </label>
       </div>
-      {query.isPending ? (
+      {query.isPending || (query.isSuccess && page > lastPage) ? (
         <LoadingState label="Loading notifications" />
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-      ) : result?.items.length === 0 ? (
+      ) : visibleItems.length === 0 ? (
         <EmptyState
           title="No notifications"
           description="There are no notifications matching these filters."
         />
       ) : (
         <div className="notifications-list">
-          {result?.items.map((item) => (
-            <article
-              className={`notification-row ${item.read_at ? "" : "notification-unread"}`}
-              key={item.id}
-            >
-              <span
-                className={`notification-severity severity-${item.severity}`}
+          {visibleItems.map((item) => {
+            const path = workspaceNotificationPath(
+              workspaceSlug,
+              item.resource_path,
+            );
+            return (
+              <article
+                className={`notification-row ${item.read_at ? "" : "notification-unread"}`}
+                key={item.id}
               >
-                {item.severity}
-              </span>
-              <div className="notification-content">
-                <h2>{item.title}</h2>
-                <p>{item.body}</p>
-                <small>
-                  {formatRelativeDate(item.created_at)} · {item.category}
-                </small>
-                {item.resource_path?.startsWith(
-                  `/w/${encodeURIComponent(workspaceSlug)}/`,
-                ) && (
-                  <Link
-                    href={item.resource_path}
-                    onClick={() => {
-                      if (!item.read_at)
-                        action.mutate({ item, operation: "read" });
-                    }}
-                  >
-                    View resource
-                  </Link>
-                )}
-              </div>
-              <div className="notification-row-actions">
-                <button
-                  type="button"
-                  disabled={action.isPending}
-                  onClick={() =>
-                    action.mutate({
-                      item,
-                      operation: item.read_at ? "unread" : "read",
-                    })
-                  }
+                <span
+                  className={`notification-severity severity-${item.severity}`}
                 >
-                  {item.read_at ? "Mark unread" : "Mark read"}
-                </button>
-                {!item.archived_at && (
+                  {item.severity}
+                </span>
+                <div className="notification-content">
+                  <h2>{item.title}</h2>
+                  <p>{item.body}</p>
+                  <small>
+                    {formatRelativeDate(item.created_at)} · {item.category}
+                  </small>
+                  {path && (
+                    <Link
+                      href={path}
+                      onClick={() => {
+                        if (!item.read_at)
+                          action.mutate({ item, operation: "read" });
+                      }}
+                    >
+                      View resource
+                    </Link>
+                  )}
+                </div>
+                <div className="notification-row-actions">
                   <button
                     type="button"
                     disabled={action.isPending}
                     onClick={() =>
-                      action.mutate({ item, operation: "archive" })
+                      action.mutate({
+                        item,
+                        operation: item.read_at ? "unread" : "read",
+                      })
                     }
                   >
-                    <Archive aria-hidden="true" size={14} /> Archive
+                    {item.read_at ? "Mark unread" : "Mark read"}
                   </button>
-                )}
-              </div>
-            </article>
-          ))}
+                  {!item.archived_at && (
+                    <button
+                      type="button"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate({ item, operation: "archive" })
+                      }
+                    >
+                      <Archive aria-hidden="true" size={14} /> Archive
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
       {result && result.total > pageSize && (
