@@ -73,17 +73,23 @@ export function RAGWorkspacePage({
   initialTool = "ask",
   heading = "Ask your knowledge base",
   retrievalHref,
+  initialConversationId,
 }: {
   workspaceSlug: string;
   initialTool?: "ask" | "evaluations";
   heading?: string;
   retrievalHref?: string;
+  initialConversationId?: string;
 }) {
   const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
-  >(null);
+  >(
+    initialConversationId && /^[0-9a-f-]{36}$/i.test(initialConversationId)
+      ? initialConversationId
+      : null,
+  );
   const [selectedKnowledgeBaseIds, setSelectedKnowledgeBaseIds] = useState<
     string[]
   >([]);
@@ -129,7 +135,13 @@ export function RAGWorkspacePage({
     queryKey: ["rag-conversation", workspace?.id, selectedConversationId],
     queryFn: ({ signal }) =>
       api.ragConversation(workspace!.id, selectedConversationId!, signal),
-    enabled: canRead && Boolean(selectedConversationId),
+    enabled:
+      canRead &&
+      Boolean(
+        conversations.data?.items.some(
+          (item) => item.id === selectedConversationId,
+        ),
+      ),
   });
   const promptTemplates = useQuery({
     queryKey: ["rag-prompt-templates", workspace?.id],
@@ -1116,7 +1128,9 @@ export function RAGWorkspacePage({
                         <p className="rag-answer-text">
                           {run.answer ??
                             (run.error_type
-                              ? `Answer unavailable (${run.error_type}).`
+                              ? run.error_type === "history_sources_unavailable"
+                                ? "The original sources are no longer available."
+                                : `Answer unavailable (${run.error_type}).`
                               : "Answer unavailable.")}
                         </p>
                         {run.citations.length > 0 && (
