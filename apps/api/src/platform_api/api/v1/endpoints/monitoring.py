@@ -615,12 +615,70 @@ async def workspace_traces(
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
+    summaries: list[dict[str, object]] = []
+    seen: set[str] = set()
+    discarded = 0
+    for trace in traces:
+        trace_id = trace.get("traceID")
+        if (
+            not isinstance(trace_id, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{32}", trace_id)
+            or int(trace_id, 16) == 0
+        ):
+            discarded += 1
+            continue
+        trace_id = trace_id.lower()
+        if trace_id in seen:
+            continue
+        seen.add(trace_id)
+        timestamp = trace.get("startTimeUnixNano")
+        valid_timestamp = (
+            isinstance(timestamp, str)
+            and bool(re.fullmatch(r"[0-9]{1,19}", timestamp))
+            and int(timestamp) > 0
+        )
+        duration = trace.get("durationMs")
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, (int, float))
+            or not (0 <= duration <= 1_000_000_000_000)
+        ):
+            duration = None
+        summaries.append(
+            {
+                "traceID": trace_id,
+                "rootTraceName": (
+                    operation[:240]
+                    if isinstance(operation := trace.get("rootTraceName"), str)
+                    and operation.strip()
+                    else None
+                ),
+                "rootServiceName": (
+                    service[:120]
+                    if isinstance(service := trace.get("rootServiceName"), str) and service.strip()
+                    else None
+                ),
+                "startTimeUnixNano": timestamp if valid_timestamp else None,
+                "durationMs": duration,
+            }
+        )
+    summaries.sort(key=lambda item: int(str(item["startTimeUnixNano"] or 0)), reverse=True)
+    state = (
+        "partial"
+        if discarded and summaries
+        else "unverified_entries"
+        if discarded
+        else "available"
+        if summaries
+        else "no_recent_entries"
+    )
     return {
-        "data": traces,
+        "data": summaries[:limit],
         "meta": {
             "period": period,
             "request_id": getattr(request.state, "correlation_id", "unknown"),
-            "telemetry_state": "available" if traces else "no_recent_entries",
+            "telemetry_state": state,
+            "limit": limit,
         },
     }
 
