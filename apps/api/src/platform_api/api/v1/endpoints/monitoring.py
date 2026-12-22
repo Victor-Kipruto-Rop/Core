@@ -359,6 +359,15 @@ async def workspace_services(
         )
     ).scalars()
     now = datetime.now(UTC)
+    stale_after = timedelta(hours=1)
+
+    def check_state(at: datetime | None) -> str:
+        if at is None:
+            return "not_checked"
+        if at > now:
+            return "invalid_timestamp"
+        return "stale" if now - at > stale_after else "recent"
+
     services = [
         {
             "id": str(source.id),
@@ -375,11 +384,11 @@ async def workspace_services(
                 if source.last_successful_sync_at
                 else None
             ),
+            "check_state": check_state(source.last_connection_test_at),
             "health": (
-                "unknown"
-                if source.last_connection_test_at is None
-                or now - source.last_connection_test_at > timedelta(hours=1)
-                else "recently_checked"
+                "recently_checked"
+                if check_state(source.last_connection_test_at) == "recent"
+                else "unknown"
             ),
         }
         for source in data_sources
@@ -394,11 +403,11 @@ async def workspace_services(
                 connection.last_tested_at.isoformat() if connection.last_tested_at else None
             ),
             "last_success_at": None,
+            "check_state": check_state(connection.last_tested_at),
             "health": (
-                "unknown"
-                if connection.last_tested_at is None
-                or now - connection.last_tested_at > timedelta(hours=1)
-                else connection.health_status
+                connection.health_status
+                if check_state(connection.last_tested_at) == "recent"
+                else "unknown"
             ),
         }
         for connection in storage_connections
@@ -406,7 +415,7 @@ async def workspace_services(
     return {
         "data": {
             "observed_at": now.isoformat(),
-            "stale_after_seconds": 3600,
+            "stale_after_seconds": int(stale_after.total_seconds()),
             "services": services,
         },
         "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},

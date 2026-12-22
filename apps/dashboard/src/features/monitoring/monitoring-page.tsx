@@ -33,6 +33,7 @@ import { ApiError } from "@/lib/api/errors";
 import { formatDate, formatRelativeDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { WorkspaceServices } from "./workspace-services";
 import "./monitoring.css";
 
 type MonitoringApiResponse<T> = {
@@ -531,58 +532,7 @@ export function MonitoringPage({
               onRetry={() => void servicesQuery.refetch()}
             />
           ) : (
-            <Section title="Connected services">
-              <p className="monitoring-section-note">
-                A connection is marked unknown when it has not been checked in
-                the last hour. Lifecycle state is shown separately from observed
-                health.
-              </p>
-              {servicesQuery.data.data.services.length === 0 ? (
-                <EmptyState
-                  title="No services configured"
-                  description="Connect a data source or storage service to see its recent checks here."
-                />
-              ) : (
-                <div className="monitoring-table-wrap">
-                  <table className="monitoring-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Service</th>
-                        <th scope="col">Kind</th>
-                        <th scope="col">Observed health</th>
-                        <th scope="col">Lifecycle</th>
-                        <th scope="col">Last checked</th>
-                        <th scope="col">Last successful sync</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {servicesQuery.data.data.services.map((service) => (
-                        <tr key={`${service.kind}-${service.id}`}>
-                          <th scope="row">{service.name}</th>
-                          <td>{service.kind.replaceAll("_", " ")}</td>
-                          <td>
-                            <StatusBadge status={service.health} />
-                          </td>
-                          <td>
-                            <StatusBadge status={service.lifecycle_status} />
-                          </td>
-                          <td>
-                            {service.last_checked_at
-                              ? formatRelativeDate(service.last_checked_at)
-                              : "Not checked"}
-                          </td>
-                          <td>
-                            {service.last_success_at
-                              ? formatRelativeDate(service.last_success_at)
-                              : "No successful sync recorded"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Section>
+            <WorkspaceServices snapshot={servicesQuery.data.data} />
           )}
         </>
       )}
