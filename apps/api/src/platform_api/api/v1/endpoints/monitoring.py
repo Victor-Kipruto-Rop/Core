@@ -82,7 +82,7 @@ def _prometheus_service_rows(
     for result in results:
         metric = result.get("metric")
         value = _scalar_value(result)
-        if not is_json_object(metric) or value is None:
+        if not is_json_object(metric) or value not in (0, 1):
             continue
         job = metric.get("job")
         instance = metric.get("instance")
@@ -966,16 +966,34 @@ async def platform_infrastructure(
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
-    metrics = {
-        name: (_scalar_value(values[0]) if values else None)
-        for name, values in zip(queries, results, strict=True)
-    }
+    metrics: dict[str, float | None] = {}
+    metric_states: dict[str, str] = {}
+    for name, values in zip(queries, results, strict=True):
+        value = _scalar_value(values[0]) if len(values) == 1 else None
+        if value is not None and (
+            value < 0
+            or (name.endswith("_up") and value not in (0, 1))
+            or (name == "cpu_busy_percent" and value > 100)
+        ):
+            value = None
+        metrics[name] = value
+        metric_states[name] = (
+            "multiple_series"
+            if len(values) > 1
+            else "no_series"
+            if not values
+            else "invalid_sample"
+            if value is None
+            else "measured"
+        )
+    measured = sum(value is not None for value in metrics.values())
     return {
         "data": {
             "observed_at": datetime.now(UTC).isoformat(),
             "metrics": metrics,
+            "metric_states": metric_states,
             "telemetry_state": (
-                "available" if any(value is not None for value in metrics.values()) else "unknown"
+                "available" if measured == len(metrics) else "partial" if measured else "unknown"
             ),
         },
         "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
@@ -1007,21 +1025,39 @@ async def platform_slo(
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
-    availability = _scalar_value(availability_results[0]) if availability_results else None
-    p95_seconds = _scalar_value(latency_results[0]) if latency_results else None
-    total_requests = _scalar_value(total_results[0]) if total_results else None
+    availability = (
+        _scalar_value(availability_results[0]) if len(availability_results) == 1 else None
+    )
+    p95_seconds = _scalar_value(latency_results[0]) if len(latency_results) == 1 else None
+    total_requests = _scalar_value(total_results[0]) if len(total_results) == 1 else None
+    if availability is not None and not 0 <= availability <= 1:
+        availability = None
+    if p95_seconds is not None and p95_seconds < 0:
+        p95_seconds = None
+    if total_requests is not None and total_requests < 0:
+        total_requests = None
     error_budget_consumed = (
         max(0.0, (1.0 - availability) / (1.0 - _PLATFORM_SLO_AVAILABILITY)) * 100
         if availability is not None
         else None
     )
     enough_samples = total_requests is not None and total_requests >= 100
+    if total_requests is None:
+        telemetry_state = "no_request_series"
+    elif not enough_samples:
+        telemetry_state = "insufficient_samples"
+    elif availability is None and p95_seconds is None:
+        telemetry_state = "no_objective_series"
+    elif availability is None or p95_seconds is None:
+        telemetry_state = "partial"
+    else:
+        telemetry_state = "measured"
     return {
         "data": {
             "period": period,
             "window_hours": hours,
             "observed_at": datetime.now(UTC).isoformat(),
-            "telemetry_state": "measured" if enough_samples else "insufficient_samples",
+            "telemetry_state": telemetry_state,
             "availability": {
                 "target": _PLATFORM_SLO_AVAILABILITY,
                 "measured": availability if enough_samples else None,

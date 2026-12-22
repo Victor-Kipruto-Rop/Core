@@ -1975,6 +1975,7 @@ export type PlatformMonitoringInfrastructure = {
   observed_at: string;
   telemetry_state: string;
   metrics: Record<string, number | null>;
+  metric_states?: Record<string, "measured" | "no_series" | "multiple_series" | "invalid_sample">;
 };
 
 export type PlatformMonitoringSlo = {
