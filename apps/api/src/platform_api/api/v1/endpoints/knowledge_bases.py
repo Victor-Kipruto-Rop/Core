@@ -1181,7 +1181,11 @@ async def start_indexing(
     await session.commit()
     try:
         celery_app.send_task(  # pyright: ignore[reportUnknownMemberType] -- Celery stubs use Unknown
-            "platform_api.tasks.vector_indexing.index_document", args=[str(job.id)]
+            "platform_api.tasks.vector_indexing.index_document",
+            args=[str(job.id)],
+            # Job results are persisted in PostgreSQL; don't block the API on Celery results.
+            ignore_result=True,
+            retry=False,
         )
     except Exception as exc:
         await _record_queue_unavailable(session, workspace_id, kb_id, job.id)
@@ -1221,7 +1225,11 @@ async def retry_job(
     await session.commit()
     try:
         celery_app.send_task(  # pyright: ignore[reportUnknownMemberType] -- Celery stubs use Unknown
-            "platform_api.tasks.vector_indexing.index_document", args=[str(job.id)]
+            "platform_api.tasks.vector_indexing.index_document",
+            args=[str(job.id)],
+            # Job results are persisted in PostgreSQL; don't block the API on Celery results.
+            ignore_result=True,
+            retry=False,
         )
     except Exception as exc:
         await _record_queue_unavailable(session, workspace_id, kb_id, job.id)
