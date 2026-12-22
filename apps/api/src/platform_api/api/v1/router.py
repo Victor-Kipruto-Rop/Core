@@ -8,6 +8,7 @@ from .endpoints import (
     connectors,
     data_sources,
     datasets,
+    embedding_usage,
     knowledge_bases,
     memberships,
     monitoring,
@@ -37,6 +38,7 @@ router.include_router(pipeline_triggers.router)
 router.include_router(datasets.router)
 router.include_router(catalog.router)
 router.include_router(knowledge_bases.router)
+router.include_router(embedding_usage.router)
 router.include_router(rag.router)
 router.include_router(rag_playground.router)
 router.include_router(audit_logs.router)
