@@ -2083,7 +2083,10 @@ export type PlatformMonitoringAlert = {
   labels: Record<string, unknown>;
   annotations: Record<string, unknown>;
   acknowledged: boolean;
-  silenced: boolean;
+  silenced: boolean | null;
+  inhibited?: boolean | null;
+  muted?: boolean | null;
+  acknowledged_at?: string | null;
   action_at: string | null;
   action_note: string | null;
 };
