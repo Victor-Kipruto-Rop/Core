@@ -3,7 +3,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  ArrowUpRight,
+  Database,
+  Plug2,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +25,7 @@ import {
   LoadingState,
 } from "@/components/ui/feedback";
 import { errorMessage } from "@/lib/api/errors";
-import { Page, PageHeader } from "@/components/ui/page";
+import { Page } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
   api,
@@ -32,6 +39,7 @@ import { notify } from "@/lib/notifications";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
 import { SourceOperationsDrawer } from "./source-operations-drawer";
+import "./source-registry.css";
 
 const sourceSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters.").max(255),
@@ -565,16 +573,24 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
         accessorKey: "name",
         header: "Source",
         cell: ({ row }) => (
-          <div className="table-primary-cell">
-            <strong>{row.original.name}</strong>
-            <span>{row.original.description || "No description"}</span>
+          <div className="source-registry-cell">
+            <span className="source-registry-icon">
+              <Database aria-hidden="true" size={16} />
+            </span>
+            <div className="table-primary-cell">
+              <strong>{row.original.name}</strong>
+              {row.original.description && (
+                <span>{row.original.description}</span>
+              )}
+            </div>
           </div>
         ),
       },
       {
         id: "connector",
         accessorFn: (row) =>
-          connectorNames.get(row.connector_id) ?? "Unregistered connector",
+          connectorNames.get(row.connector_id) ??
+          "Connector details unavailable",
         header: "Connector",
       },
       {
@@ -648,35 +664,50 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
       </Page>
     );
   return (
-    <Page>
-      <PageHeader
-        title="Data sources"
-        description="Configure workspace connectors, run supported ingestion operations and inspect their results."
-        actions={
-          <>
-            <button
-              className="button button-secondary"
-              disabled={sourcesQuery.isFetching}
-              onClick={() => void sourcesQuery.refetch()}
-              type="button"
-            >
-              <RefreshCw aria-hidden="true" size={15} /> Refresh
-            </button>
-            {permissions.has("data_sources.create") && (
+    <Page className="source-registry-page">
+      <header className="source-registry-hero">
+        <div>
+          <p className="source-registry-kicker">
+            <Plug2 aria-hidden="true" size={14} /> Data engineering
+          </p>
+          <h1>Data sources</h1>
+          <p className="source-registry-intro">
+            Register what Core can ingest. Open a source’s operations to test a
+            connection, import supported data, or check prior runs.
+          </p>
+          <div className="source-hero-actions">
+            {canCreateSources && (
               <button
-                className="button button-primary"
+                className="source-registry-primary"
                 onClick={() => {
                   setEditing(undefined);
                   setFormDrawerOpen(true);
                 }}
                 type="button"
               >
-                <Plus aria-hidden="true" size={16} /> New data source
+                <Plus aria-hidden="true" size={17} /> New data source
               </button>
             )}
-          </>
-        }
-      />
+            {permissions.has("connectors.read") && (
+              <Link
+                className="source-registry-secondary"
+                href={`/w/${encodeURIComponent(workspaceSlug)}/connectors`}
+              >
+                Browse connectors <ArrowUpRight aria-hidden="true" size={14} />
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="source-registry-scope">
+          <span>Workspace</span>
+          <strong>{workspace.name}</strong>
+          <p>
+            {canCreateSources
+              ? "You can register new sources here."
+              : "Source registration requires create permission."}
+          </p>
+        </div>
+      </header>
       {onboardingMode && (
         <section className="inline-alert" aria-label="Workspace setup">
           <p>
@@ -708,45 +739,62 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           onRetry={() => void connectorsQuery.refetch()}
         />
       )}
-      {sourcesQuery.isPending ? (
-        <LoadingState label="Loading data sources" />
-      ) : sourcesQuery.isError ? (
-        <ErrorState
-          error={sourcesQuery.error}
-          onRetry={() => void sourcesQuery.refetch()}
-        />
-      ) : sourcesQuery.data.data.length === 0 && !debouncedSearch ? (
-        <EmptyState
-          title="No data sources yet"
-          description="Create a source with an executable connector. Planned connectors cannot be used for ingestion."
-          action={
-            permissions.has("data_sources.create") ? (
-              <button
-                className="button button-primary"
-                onClick={() => setFormDrawerOpen(true)}
-                type="button"
-              >
-                <Plus aria-hidden="true" size={16} /> Create data source
-              </button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <DataTable
-          columns={columns}
-          data={sourcesQuery.data.data}
-          emptyDescription="No data sources match the current search."
-          searchPlaceholder="Search source names"
-          serverPagination={{
-            page,
-            pageSize: sourcesQuery.data.pagination.page_size,
-            totalItems: sourcesQuery.data.pagination.total_items,
-            totalPages: sourcesQuery.data.pagination.total_pages,
-            onPageChange: setPage,
-          }}
-          serverSearch={{ value: search, onChange: setSearch }}
-        />
-      )}
+      <section
+        className="source-registry-panel"
+        aria-labelledby="source-registry-list"
+      >
+        <div className="source-registry-panel-title">
+          <div>
+            <p className="source-registry-panel-kicker">Inventory</p>
+            <h2 id="source-registry-list">Source registry</h2>
+            {!sourcesQuery.isPending && !sourcesQuery.isError && (
+              <p role="status">
+                {sourcesQuery.data.pagination.total_items.toLocaleString()}{" "}
+                {debouncedSearch ? "matching sources" : "registered sources"}
+              </p>
+            )}
+          </div>
+          <button
+            className="button button-secondary"
+            disabled={sourcesQuery.isFetching}
+            onClick={() => {
+              void sourcesQuery.refetch();
+              void connectorsQuery.refetch();
+            }}
+            type="button"
+          >
+            <RefreshCw aria-hidden="true" size={15} /> Refresh
+          </button>
+        </div>
+        {sourcesQuery.isPending ? (
+          <LoadingState label="Loading data sources" />
+        ) : sourcesQuery.isError ? (
+          <ErrorState
+            error={sourcesQuery.error}
+            onRetry={() => void sourcesQuery.refetch()}
+          />
+        ) : sourcesQuery.data.data.length === 0 && !debouncedSearch ? (
+          <EmptyState
+            title="No data sources yet"
+            description="Create a source with an executable connector. Planned connectors cannot be used for ingestion."
+          />
+        ) : (
+          <DataTable
+            columns={columns}
+            data={sourcesQuery.data.data}
+            emptyDescription="No data sources match the current search."
+            searchPlaceholder="Search source names"
+            serverPagination={{
+              page,
+              pageSize: sourcesQuery.data.pagination.page_size,
+              totalItems: sourcesQuery.data.pagination.total_items,
+              totalPages: sourcesQuery.data.pagination.total_pages,
+              onPageChange: setPage,
+            }}
+            serverSearch={{ value: search, onChange: setSearch }}
+          />
+        )}
+      </section>
       <Drawer
         description="Set connector options and keep credentials in workspace credential storage."
         onOpenChange={(open) => {
