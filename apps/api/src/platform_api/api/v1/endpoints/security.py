@@ -20,6 +20,7 @@ from ....models.auth import (
     CredentialVersion,
     Permission,
     Role,
+    RolePermission,
     ServiceAccount,
     ServiceAccountPermission,
 )
@@ -34,9 +35,21 @@ async def list_roles(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     result = await session.execute(
-        select(Role).where(Role.workspace_id.is_(None)).order_by(Role.key)
+        select(Role)
+        .where(Role.workspace_id.is_(None), Role.is_system_role.is_(True))
+        .order_by(Role.key)
     )
     rows = list(result.scalars())
+    grants: dict[UUID, list[str]] = {role.id: [] for role in rows}
+    if grants:
+        result = await session.execute(
+            select(RolePermission.role_id, Permission.key)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(RolePermission.role_id.in_(grants))
+            .order_by(Permission.key)
+        )
+        for role_id, permission_key in result.all():
+            grants[role_id].append(permission_key)
     return {
         "data": [
             {
@@ -45,6 +58,7 @@ async def list_roles(
                 "name": row.name,
                 "description": row.description,
                 "is_system_role": row.is_system_role,
+                "permission_keys": grants[row.id],
             }
             for row in rows
         ],
