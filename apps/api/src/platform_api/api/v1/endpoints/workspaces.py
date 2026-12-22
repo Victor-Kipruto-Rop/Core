@@ -598,13 +598,29 @@ async def update_workspace(
     workspace_id: UUID,
     payload: WorkspaceUpdate,
     request: Request,
-    _context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    workspace = await WorkspaceRepository(session).get(workspace_id)
+    if {"name", "description"} & payload.model_fields_set:
+        workspace = await session.scalar(
+            select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+        )
+    else:
+        workspace = await WorkspaceRepository(session).get(workspace_id)
     if workspace is None:
         raise ResourceNotFound("The requested workspace was not found.")
     updates = payload.model_dump(exclude_unset=True)
+    if "name" in updates:
+        if payload.name is None or len(payload.name.strip()) < 2:
+            raise HTTPException(
+                status_code=422, detail="Enter a workspace name with at least two characters."
+            )
+        updates["name"] = payload.name.strip()
+    changed_profile_fields = [
+        field
+        for field in ("name", "description")
+        if field in updates and getattr(workspace, field) != updates[field]
+    ]
     if "settings" in updates:
         incoming_settings = payload.settings
         if incoming_settings is None:
@@ -617,6 +633,22 @@ async def update_workspace(
         updates["settings"] = settings
     for field, value in updates.items():
         setattr(workspace, field, value)
+    if changed_profile_fields:
+        session.add(
+            AuditLog(
+                workspace_id=workspace_id,
+                actor_id=context.membership.user_id if context.membership else None,
+                actor_type=context.principal.principal_type,
+                action="workspace.profile.updated",
+                resource_type="workspace",
+                resource_id=workspace_id,
+                outcome="success",
+                request_id=getattr(request.state, "correlation_id", None),
+                change_summary="Workspace profile updated.",
+                metadata_={"changed_fields": changed_profile_fields},
+                created_at=datetime.now(UTC),
+            )
+        )
     await session.commit()
     await session.refresh(workspace)
     return {
