@@ -90,7 +90,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm --filter @platform/dashboard exec playwright install --with-deps chromium
+      - run: pnpm --filter @platform/dashboard exec playwright install --with-deps chromium firefox
       - run: pnpm --filter @platform/dashboard brand:assets
       - run: make brand-check
       - run: pnpm build
