@@ -36,7 +36,14 @@ async def test_drive_option_downloads_binary_content_without_exporting_native_do
                     "nextPageToken": "second-page",
                 },
             )
-        return httpx.Response(200, json={"files": [{"id": "file-1", "mimeType": "text/csv"}]})
+        return httpx.Response(
+            200,
+            json={
+                "files": [
+                    {"id": "file-1", "mimeType": "text/csv", "capabilities": {"canDownload": True}}
+                ]
+            },
+        )
 
     connector = GoogleDriveConnector(
         {
@@ -102,3 +109,25 @@ async def test_source_can_recover_failed_connection_without_reviving_disabled_so
     assert source.status == after_success
     assert source.last_connection_test_at is not None
     assert session.commit.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_google_metadata_is_retained_when_download_is_disallowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connector = GoogleDriveConnector({"include_file_content": True}, {"access_token": "fixture"})
+    download = AsyncMock()
+    monkeypatch.setattr(connector, "_download_file", download)
+    result = await connector._include_file_contents(
+        "fixture",
+        [
+            {
+                "id": "file-no-download",
+                "mimeType": "text/csv",
+                "capabilities": {"canDownload": False},
+            },
+        ],
+    )
+    assert result[0]["content_state"] == "download_not_allowed"
+    assert "content_base64" not in result[0]
+    download.assert_not_awaited()

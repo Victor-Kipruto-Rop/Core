@@ -212,6 +212,10 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
             if mime_type.startswith(GOOGLE_NATIVE_MIME_PREFIX):
                 records.append({**file, "content_state": "metadata_only"})
                 continue
+            capabilities = file.get("capabilities")
+            if not isinstance(capabilities, dict) or capabilities.get("canDownload") is not True:
+                records.append({**file, "content_state": "download_not_allowed"})
+                continue
             body = await self._download_file(token, file_id)
             records.append(
                 {
@@ -283,10 +287,13 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
                 page_size = 1
             if context.limit is not None:
                 page_size = min(page_size, context.limit - emitted)
+            fields = "id,name,mimeType,size,modifiedTime"
+            if self.config.include_file_content:
+                fields += ",capabilities(canDownload)"
             params: dict[str, Any] = {
                 "q": self._query(),
                 "pageSize": page_size,
-                "fields": "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+                "fields": f"nextPageToken,files({fields})",
             }
             if isinstance(page_token, str):
                 params["pageToken"] = page_token
