@@ -674,10 +674,11 @@ export const api = {
   createCredential: async (
     workspaceId: string,
     payload: { name: string; credential_type: string; plaintext_value: string },
+    signal?: AbortSignal,
   ) =>
     request<CredentialMetadata>(
       `workspaces/${encodeURIComponent(workspaceId)}/credentials`,
-      { method: "POST", body: JSON.stringify(payload) },
+      { method: "POST", body: JSON.stringify(payload), signal },
     ).then((response) => response.data),
   workspaceApiKeys: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceApiKey[]>(
