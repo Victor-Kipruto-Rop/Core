@@ -69,7 +69,12 @@ async def test_postgres_connection() -> None:
     url = os.getenv("DATABASE_URL")
     try:
         if url:
-            connection = await asyncio.wait_for(asyncpg.connect(url), timeout=3)
+            dsn = (
+                "postgresql://" + url.removeprefix("postgresql+asyncpg://")
+                if url.startswith("postgresql+asyncpg://")
+                else url
+            )
+            connection = await asyncio.wait_for(asyncpg.connect(dsn), timeout=3)
         else:
             connection = await asyncio.wait_for(
                 asyncpg.connect(
