@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import math
 import re
@@ -527,23 +528,70 @@ async def workspace_logs(
     if severity:
         query += f' | level="{severity}"'
     if correlation_id:
-        query += f' |= "{correlation_id}"'
+        query += f' | correlation_id="{correlation_id}"'
+    start_ns = int(start.timestamp() * 1_000_000_000)
+    end_ns = int(end.timestamp() * 1_000_000_000)
     backends = MonitoringBackends(get_settings(), timeout_seconds=10.0)
     try:
         entries = await backends.loki_query(
             query,
-            int(start.timestamp() * 1_000_000_000),
-            int(end.timestamp() * 1_000_000_000),
+            start_ns,
+            end_ns,
             limit,
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
+    verified: list[dict[str, object]] = []
+    discarded = 0
+    for timestamp, line in entries:
+        if not re.fullmatch(r"[0-9]{1,19}", timestamp) or not start_ns <= int(timestamp) <= end_ns:
+            discarded += 1
+            continue
+        try:
+            body: object = json.loads(line)
+        except (ValueError, RecursionError):
+            discarded += 1
+            continue
+        if not is_json_object(body) or body.get("workspace_id") != str(workspace_id):
+            discarded += 1
+            continue
+        level = body.get("level")
+        level = (
+            {"WARNING": "WARN", "CRITICAL": "FATAL"}.get(level, level)
+            if isinstance(level, str)
+            else None
+        )
+        request_id = body.get("correlation_id")
+        if (severity and level != severity) or (correlation_id and request_id != correlation_id):
+            discarded += 1
+            continue
+        verified.append(
+            {
+                "timestamp": timestamp,
+                "line": line,
+                "level": level,
+                "service": body.get("service") if isinstance(body.get("service"), str) else None,
+                "message": body.get("message") if isinstance(body.get("message"), str) else None,
+                "correlation_id": request_id if isinstance(request_id, str) else None,
+            }
+        )
+    verified.sort(key=lambda entry: int(str(entry["timestamp"])), reverse=True)
+    state = (
+        "partial"
+        if discarded and verified
+        else "unverified_entries"
+        if discarded
+        else "available"
+        if verified
+        else "no_recent_entries"
+    )
     return {
-        "data": [{"timestamp": timestamp, "line": line} for timestamp, line in entries],
+        "data": verified[:limit],
         "meta": {
             "period": period,
             "request_id": getattr(request.state, "correlation_id", "unknown"),
-            "telemetry_state": "available" if entries else "no_recent_entries",
+            "telemetry_state": state,
+            "limit": limit,
         },
     }
 
