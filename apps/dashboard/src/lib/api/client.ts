@@ -704,6 +704,19 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
       { signal },
     ).then((response) => response.data),
+  createWorkspaceServiceAccount: async (
+    workspaceId: string,
+    input: { name: string; description?: string; permission_keys: string[] },
+  ) =>
+    (await request<{ id: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
+      { method: "POST", body: JSON.stringify(input) },
+    )).data,
+  disableWorkspaceServiceAccount: async (workspaceId: string, id: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   roles: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceRole[]>(
       `workspaces/${encodeURIComponent(workspaceId)}/roles`,
