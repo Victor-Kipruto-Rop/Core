@@ -165,7 +165,8 @@ async def list_notifications(
     if category is not None:
         filters.append(Notification.category == category)
     if search is not None:
-        term = f"%{search.replace('%', r'\%').replace('_', r'\_')}%"
+        escaped = search.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+        term = f"%{escaped}%"
         filters.append(
             or_(
                 Notification.title.ilike(term, escape="\\"),
