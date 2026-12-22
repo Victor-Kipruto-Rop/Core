@@ -126,8 +126,8 @@ function ScheduleConsole({
         ),
       );
       setNotice(change.enable ? "Schedule enabled." : "Schedule paused.");
-      setPending(null);
       await cache.invalidateQueries({ queryKey: key });
+      setPending(null);
     },
   });
   const searching = search.trim() !== committedSearch;
@@ -137,7 +137,13 @@ function ScheduleConsole({
     pipeline.data?.data.status === "published" &&
     Boolean(pipeline.data.data.published_version_id);
   const toggle = (schedule: PipelineSchedule, button: HTMLButtonElement) => {
-    if (!selected || !canUpdate || (!schedule.enabled && !published)) return;
+    if (
+      !selected ||
+      !canUpdate ||
+      mutation.isPending ||
+      (!schedule.enabled && !published)
+    )
+      return;
     trigger.current = button;
     setNotice("");
     mutation.reset();
@@ -394,9 +400,7 @@ function ScheduleConsole({
                     <button
                       className="button button-secondary button-small"
                       type="button"
-                      disabled={
-                        mutation.isPending || (!schedule.enabled && !published)
-                      }
+                      disabled={!schedule.enabled && !published}
                       onClick={(event) => toggle(schedule, event.currentTarget)}
                     >
                       {schedule.enabled ? "Pause schedule" : "Enable schedule"}
