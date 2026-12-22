@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 from collections.abc import AsyncIterator, Mapping
 from typing import Any, cast
+from urllib.parse import quote
 
 import httpx
 from pydantic import Field
@@ -22,12 +24,19 @@ from .security import validate_remote_url
 
 GOOGLE_DRIVE_API = "https://www.googleapis.com/drive/v3"
 GOOGLE_OAUTH_ENDPOINT = "https://oauth2.googleapis.com/token"
+MAX_DRIVE_FILE_BYTES = 16 * 1024 * 1024
+GOOGLE_NATIVE_MIME_PREFIX = "application/vnd.google-apps."
+
+
+def _drive_query_literal(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 class GoogleDriveConfig(ConnectorConfig):
     folder_id: str | None = Field(default=None, max_length=1024)
     mime_types: list[str] = Field(default_factory=list, max_length=100)
     page_size: int = Field(default=100, ge=1, le=1000)
+    include_file_content: bool = False
 
 
 class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
@@ -110,9 +119,13 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
     def _query(self) -> str:
         clauses = ["trashed = false"]
         if self.config.folder_id:
-            clauses.append(f"'{self.config.folder_id}' in parents")
-        for mime_type in self.config.mime_types:
-            clauses.append(f"mimeType = '{mime_type.replace(chr(39), chr(92) + chr(39))}'")
+            clauses.append(f"{_drive_query_literal(self.config.folder_id)} in parents")
+        if self.config.mime_types:
+            selected = [
+                f"mimeType = {_drive_query_literal(mime_type)}"
+                for mime_type in self.config.mime_types
+            ]
+            clauses.append(f"({' or '.join(selected)})")
         return " and ".join(clauses)
 
     async def _request(
@@ -150,6 +163,64 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
             return response
 
         return await self.retry_policy.run(request_once)
+
+    async def _download_file(self, token: str, file_id: str) -> bytes:
+        url = f"{GOOGLE_DRIVE_API}/files/{quote(file_id, safe='')}"
+        await validate_remote_url(url, allow_private=httpx_allow_private())
+
+        async def download_once() -> bytes:
+            async with httpx.AsyncClient(
+                timeout=30, follow_redirects=False, trust_env=False, transport=self.transport
+            ) as client:
+                async with client.stream(
+                    "GET",
+                    url,
+                    params={"alt": "media"},
+                    headers={"Authorization": f"Bearer {token}"},
+                ) as response:
+                    if response.status_code == 429 or response.status_code >= 500:
+                        raise ConnectorError(
+                            "GOOGLE_DRIVE_ERROR",
+                            "File download is temporarily unavailable.",
+                            retryable=True,
+                        )
+                    if response.status_code != 200:
+                        raise ConnectorError(
+                            "GOOGLE_DRIVE_ERROR", "Google Drive did not allow the file download."
+                        )
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes(65536):
+                        if len(body) + len(chunk) > MAX_DRIVE_FILE_BYTES:
+                            raise ConnectorError(
+                                "DRIVE_FILE_TOO_LARGE", "File exceeds the 16 MiB ingestion limit."
+                            )
+                        body.extend(chunk)
+                    return bytes(body)
+
+        return await self.retry_policy.run(download_once)
+
+    async def _include_file_contents(
+        self, token: str, files: list[Mapping[str, object]]
+    ) -> list[Mapping[str, object]]:
+        if not self.config.include_file_content:
+            return files
+        records: list[Mapping[str, object]] = []
+        for file in files:
+            mime_type, file_id = file.get("mimeType"), file.get("id")
+            if not isinstance(mime_type, str) or not isinstance(file_id, str) or not file_id:
+                raise ConnectorError("GOOGLE_DRIVE_ERROR", "File metadata was incomplete.")
+            if mime_type.startswith(GOOGLE_NATIVE_MIME_PREFIX):
+                records.append({**file, "content_state": "metadata_only"})
+                continue
+            body = await self._download_file(token, file_id)
+            records.append(
+                {
+                    **file,
+                    "content_state": "downloaded",
+                    "content_base64": base64.b64encode(body).decode("ascii"),
+                }
+            )
+        return records
 
     async def test_connection(self) -> ConnectorResult:
         token = await self._access_token()
@@ -208,6 +279,8 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
             if context.cancellation_requested:
                 raise ConnectorError("CANCELLED", "The ingestion run was cancelled.")
             page_size = self.config.page_size
+            if self.config.include_file_content:
+                page_size = 1
             if context.limit is not None:
                 page_size = min(page_size, context.limit - emitted)
             params: dict[str, Any] = {
@@ -225,8 +298,9 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
             emitted += len(files)
             next_token = payload.get("nextPageToken")
             checkpoint = {"page_token": next_token} if isinstance(next_token, str) else {}
+            materialized = await self._include_file_contents(token, files)
             yield ConnectorResult(
-                tuple(files),
+                tuple(materialized),
                 checkpoint,
                 bool(checkpoint) and (context.limit is None or emitted < context.limit),
             )

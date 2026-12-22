@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -39,6 +39,13 @@ import { notify } from "@/lib/notifications";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
 import { SourceOperationsDrawer } from "./source-operations-drawer";
+import {
+  isStorageConnector,
+  StorageCredentialCreator,
+  StorageSourceFields,
+  validateStorageConfiguration,
+  type CredentialDraft,
+} from "./storage-source-fields";
 import "./source-registry.css";
 
 const sourceSchema = z.object({
@@ -74,6 +81,7 @@ export function SourceFormFields({
   defaultSyncMode = "full_refresh",
   requireConnectionTest = false,
   canUseCredentials = true,
+  onCreateCredential,
   onCancel,
   onSubmit,
 }: {
@@ -84,9 +92,11 @@ export function SourceFormFields({
   defaultSyncMode?: SourceForm["sync_mode"];
   requireConnectionTest?: boolean;
   canUseCredentials?: boolean;
+  onCreateCredential?: (draft: CredentialDraft) => Promise<string>;
   onCancel: () => void;
   onSubmit: (values: SourceForm) => void;
 }) {
+  const credentialHelp = useId();
   const form = useForm<SourceForm>({
     resolver: zodResolver(sourceSchema),
     defaultValues: {
@@ -126,14 +136,36 @@ export function SourceFormFields({
     selectedConnector?.capabilities.files === true &&
     (selectedConnector.category === "file" ||
       selectedConnector.category === "document");
-  const isObjectStorageConnector =
-    selectedConnector?.capabilities.files === true &&
-    selectedConnector.category === "cloud_storage";
+  const connectorKey = selectedConnector?.key;
+  const storageConnector = isStorageConnector(connectorKey)
+    ? connectorKey
+    : undefined;
+  const configuration = form.watch("configuration");
+  const [addedCredentialId, setAddedCredentialId] = useState("");
+  const submitForm = (values: SourceForm) => {
+    if (storageConnector) {
+      const issue = validateStorageConfiguration(storageConnector, values);
+      if (issue) {
+        form.setError("configuration", { type: "manual", message: issue });
+        return;
+      }
+      if (storageConnector === "google-drive") {
+        const config = JSON.parse(values.configuration) as {
+          mime_types?: string[];
+        };
+        if (Array.isArray(config.mime_types))
+          config.mime_types = config.mime_types.filter(Boolean);
+        onSubmit({ ...values, configuration: JSON.stringify(config) });
+        return;
+      }
+    }
+    onSubmit(values);
+  };
 
   return (
     <form
       className="form-stack"
-      onSubmit={form.handleSubmit(onSubmit)}
+      onSubmit={form.handleSubmit(submitForm)}
       noValidate
     >
       <label className="form-field">
@@ -158,6 +190,13 @@ export function SourceFormFields({
             const nextConnector = connectors.find(
               (connector) => connector.id === event.target.value,
             );
+            if (
+              nextConnector?.key !== selectedConnector?.key &&
+              (isStorageConnector(nextConnector?.key) || storageConnector)
+            ) {
+              form.setValue("configuration", "{}");
+              form.clearErrors("configuration");
+            }
             const nextModes = connectorSyncModes(nextConnector);
             const selectedMode = form.getValues("sync_mode");
             if (!nextModes.some((mode) => mode === selectedMode)) {
@@ -205,10 +244,21 @@ export function SourceFormFields({
       <label className="form-field">
         <span>Workspace credential</span>
         <select
+          aria-label="Workspace credential"
+          aria-describedby={credentialHelp}
           disabled={Boolean(source) || !canUseCredentials}
           {...form.register("credential_id")}
+          value={form.watch("credential_id") ?? ""}
         >
           <option value="">No credential</option>
+          {addedCredentialId &&
+            !credentials.some(
+              (credential) => credential.id === addedCredentialId,
+            ) && (
+              <option value={addedCredentialId}>
+                Newly saved workspace credential
+              </option>
+            )}
           {canUseCredentials &&
             credentials
               .filter((credential) => credential.status === "active")
@@ -218,12 +268,26 @@ export function SourceFormFields({
                 </option>
               ))}
         </select>
-        <small>
+        <small id={credentialHelp}>
           {canUseCredentials
             ? "Credentials are encrypted by the API and are never shown again after creation."
             : "Your workspace role cannot attach stored credentials to a source."}
         </small>
       </label>
+      {storageConnector &&
+        !source &&
+        canUseCredentials &&
+        onCreateCredential && (
+          <StorageCredentialCreator
+            key={`credential:${storageConnector}`}
+            connector={storageConnector}
+            onCreate={onCreateCredential}
+            onSelect={(id) => {
+              setAddedCredentialId(id);
+              form.setValue("credential_id", id, { shouldDirty: true });
+            }}
+          />
+        )}
       <label className="form-field">
         <span>Description</span>
         <textarea rows={3} {...form.register("description")} />
@@ -261,38 +325,44 @@ export function SourceFormFields({
           </small>
         )}
       </label>
-      <label className="form-field">
-        <span>Connector configuration (JSON)</span>
-        <textarea
-          className="code-input"
-          spellCheck={false}
-          rows={7}
-          {...form.register("configuration")}
+      {storageConnector ? (
+        <StorageSourceFields
+          key={`configuration:${storageConnector}`}
+          connector={storageConnector}
+          value={configuration}
+          onChange={(value) => {
+            form.setValue("configuration", value, { shouldDirty: true });
+            form.clearErrors("configuration");
+          }}
+          error={form.formState.errors.configuration?.message}
         />
-        <small>
-          Connector-specific settings are sent to the backend. Never include a
-          password, token, API key or webhook secret; secrets belong in a
-          workspace credential.
-        </small>
-        {isFileConnector && (
+      ) : (
+        <label className="form-field">
+          <span>Connector configuration (JSON)</span>
+          <textarea
+            className="code-input"
+            spellCheck={false}
+            rows={7}
+            {...form.register("configuration")}
+          />
           <small>
-            File connectors read a path relative to the API configured file
-            root. The dashboard has no file upload endpoint.
-          </small>
-        )}
-        {isObjectStorageConnector && (
-          <small>
-            S3-compatible connectors read from a configured bucket and prefix;
-            the dashboard does not upload objects. Keep access keys in a
+            Connector-specific settings are sent to the backend. Never include a
+            password, token, API key or webhook secret; secrets belong in a
             workspace credential.
           </small>
-        )}
-        {form.formState.errors.configuration && (
-          <small role="alert">
-            {form.formState.errors.configuration.message}
-          </small>
-        )}
-      </label>
+          {isFileConnector && (
+            <small>
+              File connectors read a path relative to the API configured file
+              root. The dashboard has no file upload endpoint.
+            </small>
+          )}
+          {form.formState.errors.configuration && (
+            <small role="alert">
+              {form.formState.errors.configuration.message}
+            </small>
+          )}
+        </label>
+      )}
       <div className="form-actions">
         <button
           className="button button-secondary"
@@ -834,6 +904,21 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           <SourceFormFields
             connectors={connectorsQuery.data}
             credentials={credentialsQuery.data ?? []}
+            onCreateCredential={
+              permissions.has("credentials.create") && canUseCredentials
+                ? async (draft) => {
+                    const stored = await api.createCredential(
+                      workspace.id,
+                      draft,
+                    );
+                    queryClient.setQueryData<CredentialMetadata[]>(
+                      queryKeys.credentialMetadata(workspace.id),
+                      (current) => [...(current ?? []), stored],
+                    );
+                    return stored.id;
+                  }
+                : undefined
+            }
             defaultSyncMode={
               setupQuery.data?.preferences.default_sync_mode ?? "full_refresh"
             }
