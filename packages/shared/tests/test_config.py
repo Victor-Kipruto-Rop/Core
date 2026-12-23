@@ -1,6 +1,17 @@
+import os
+
 import pytest
 from platform_shared import Settings
 from pydantic import ValidationError
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production policy tests must not inherit the disposable CI services."""
+    fields = set(Settings.model_fields)
+    for name in tuple(os.environ):
+        if name.lower() in fields:
+            monkeypatch.delenv(name)
 
 
 def test_development_defaults_are_safe(monkeypatch: pytest.MonkeyPatch) -> None:
