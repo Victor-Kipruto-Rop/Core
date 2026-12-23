@@ -13,3 +13,29 @@ This checklist does not authorize a deployment, destructive action, provider cal
 | Release authorization | Obtain approval for the artifact, environment, change window, monitoring owner, and [recovery plan](DISASTER_RECOVERY.md). Verify user-visible health and authorization boundaries before calling the release complete. |
 
 For failed or unavailable checks, capture the blocker and owner without changing required checks, weakening access controls, or treating an absence of evidence as success.
+
+## Local infrastructure verification while hosted runners are unavailable
+
+The optional `scripts/verify-release-fixtures.sh` runner uses a dedicated Linux
+Docker VM, never the normal developer or production daemon. It checks the
+reviewed commit, refuses a dirty checkout or an existing `.env`, requires the
+local engine label `core.environment=release-fixtures`, and refuses an engine
+with any pre-existing containers or volumes. Set the label only when creating
+a **new dedicated VM**, not by relabeling a running environment. It starts only
+six synthetic fixture services (PostgreSQL, Redis, MySQL, MongoDB, MinIO and
+Qdrant) with generated loopback ports and credentials; it runs migrations,
+schema consistency and the entire backend test suite. It stops only its
+uniquely named project and preserves fixture volumes for review. Use a fresh
+guest for repeated runs until the operator has explicitly approved cleanup.
+
+From the fresh checkout of the approved candidate, run:
+
+```bash
+bash scripts/verify-release-fixtures.sh --isolated-vm "$(git rev-parse HEAD)"
+```
+
+Record the exact commit and results. Do not use the development or production
+VPS. This helper does not replace the required hosted CI, image scans, staging
+identity and provider tests, or the release approval gate. It has not yet been
+run against Docker in the cloud sandbox; the daemon and required OS features
+are unavailable there.
