@@ -23,6 +23,7 @@ from platform_api.rag.analytical import (
     AnalyticalQuery,
     AnalyticalTable,
 )
+from platform_api.rag.connection import WorkspaceModel
 from platform_api.rag.providers import ChatCompletion, ChatMessage, LLMProviderError
 from platform_api.rag.results import RankedChunk, SourceChunk
 from platform_api.vector.engine import point_id
@@ -213,7 +214,10 @@ async def test_conversation_turns_persist_grounded_evidence_and_reject_bad_citat
                     messages: Sequence[ChatMessage],
                     *,
                     external_content_authorized: bool = False,
+                    workspace_model: WorkspaceModel | None = None,
                 ) -> ChatCompletion:
+                    # This legacy synthetic workspace has no connected BYOK model.
+                    assert workspace_model is None
                     completion_calls.append(external_content_authorized)
                     if not external_content_authorized:
                         raise LLMProviderError("external_provider_not_authorized")
