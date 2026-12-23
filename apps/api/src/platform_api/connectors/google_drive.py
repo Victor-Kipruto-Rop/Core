@@ -213,7 +213,10 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
                 records.append({**file, "content_state": "metadata_only"})
                 continue
             capabilities = file.get("capabilities")
-            if not isinstance(capabilities, dict) or capabilities.get("canDownload") is not True:
+            if (
+                not isinstance(capabilities, dict)
+                or cast(dict[object, object], capabilities).get("canDownload") is not True
+            ):
                 records.append({**file, "content_state": "download_not_allowed"})
                 continue
             body = await self._download_file(token, file_id)

@@ -1232,11 +1232,12 @@ def _platform_alert_suppression(
 
     def observed(key: str) -> bool | None:
         value = status.get(key)
-        if not isinstance(value, list) or not all(
-            isinstance(entry, str) and bool(entry.strip()) for entry in value
-        ):
+        if not isinstance(value, list):
             return None
-        return bool(value)
+        entries = cast(list[object], value)
+        if not all(isinstance(entry, str) and bool(entry.strip()) for entry in entries):
+            return None
+        return bool(entries)
 
     silenced, inhibited, muted = (
         observed("silencedBy"),
