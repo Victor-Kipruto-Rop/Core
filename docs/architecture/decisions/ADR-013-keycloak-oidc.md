@@ -84,3 +84,16 @@
   management. Older sessions must sign in again for inventory; revocation of
   all tracked sessions is not provider-wide logout or API credential revocation.
   No provider-side metadata or device claims are inferred.
+
+- Password recovery / MFA boundary: the copied `core-reset-credentials` flow
+  must not replace an already-enrolled authenticator on the basis of an email
+  password-reset link. The configuration script identifies the dedicated stock
+  conditional OTP-reset branch by its exact child providers and disables that
+  branch and its reset action. Unexpected authentication checks stop configuration
+  rather than being disabled. Password reset retains enrolled TOTP and recovery
+  factors; lost-all-factor recovery remains an approved operator procedure.
+  Refresh and sign-in after recovery are separately verified; provider session
+  revocation does not imply an immediately revoked independently issued JWT.
+  The Core login-method selector uses a single native form with named submit
+  buttons, keyboard activation and accessible help text instead of inherited
+  click-only controls.
