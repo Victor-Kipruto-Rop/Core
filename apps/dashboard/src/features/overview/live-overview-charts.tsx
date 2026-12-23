@@ -36,6 +36,7 @@ export function LiveOverviewCharts({
     const key = day.toISOString().slice(0, 10);
     return {
       day: day.toLocaleDateString(undefined, {
+        timeZone: "UTC",
         month: "short",
         day: "numeric",
       }),
@@ -43,11 +44,15 @@ export function LiveOverviewCharts({
         .length,
     };
   });
-  const outcomes = ["completed", "running", "failed", "pending"].map(
-    (status) => ({
-      status,
-      count: runs.filter((run) => run.status === status).length,
-    }),
+  const counts = new Map<string, number>();
+  for (const run of runs)
+    counts.set(run.status, (counts.get(run.status) ?? 0) + 1);
+  const outcomes = Array.from(counts, ([status, count]) => ({
+    status: status.replaceAll("_", " "),
+    count,
+  })).sort(
+    (left, right) =>
+      right.count - left.count || left.status.localeCompare(right.status),
   );
   const tooltipStyle = {
     background: "var(--color-surface)",
@@ -60,7 +65,7 @@ export function LiveOverviewCharts({
       <section className="live-chart-panel" aria-label="Workspace activity">
         <div className="live-chart-heading">
           <h2>Workspace activity</h2>
-          <small>7 days · latest audit page</small>
+          <small>7 UTC days · latest audit page</small>
         </div>
         {!canViewActivity ? (
           <p className="live-chart-message">
@@ -89,7 +94,8 @@ export function LiveOverviewCharts({
                 <Line
                   type="monotone"
                   dataKey="count"
-                  stroke="var(--color-foreground)"
+                  stroke="var(--overview-chart-accent, var(--color-foreground))"
+                  isAnimationActive={false}
                   strokeWidth={2}
                   dot={{ r: 3 }}
                 />
@@ -107,11 +113,13 @@ export function LiveOverviewCharts({
           <p className="live-chart-message">
             {runsMessage ?? "Pipeline run access is restricted."}
           </p>
+        ) : runs.length === 0 ? (
+          <p className="live-chart-message">No recorded runs to chart yet.</p>
         ) : (
           <div
             className="live-chart-canvas"
             role="img"
-            aria-label="Pipeline run outcomes from the latest run page"
+            aria-label={`Pipeline run outcomes from the latest run page: ${outcomes.map(({ status, count }) => `${status} ${count}`).join(", ")}`}
           >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={outcomes}>
@@ -129,7 +137,8 @@ export function LiveOverviewCharts({
                 <Tooltip contentStyle={tooltipStyle} />
                 <Bar
                   dataKey="count"
-                  fill="var(--color-foreground)"
+                  fill="var(--overview-chart-accent, var(--color-foreground))"
+                  isAnimationActive={false}
                   radius={[4, 4, 0, 0]}
                 />
               </BarChart>

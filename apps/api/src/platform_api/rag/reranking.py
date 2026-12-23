@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 
-from llama_index.core.schema import TextNode
+from .results import SourceChunk
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
 _K1 = 1.2
@@ -13,8 +13,8 @@ _B = 0.75
 
 
 def rerank_hybrid_candidates(
-    query: str, candidates: Sequence[tuple[float, TextNode]]
-) -> list[tuple[float, TextNode]]:
+    query: str, candidates: Sequence[tuple[float, SourceChunk]]
+) -> list[tuple[float, SourceChunk]]:
     """Blend fused rank with BM25 over only the already authorized candidates."""
     if not candidates:
         return []

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import math
 import re
@@ -39,6 +40,7 @@ _RANGE_HOURS = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
 _CORRELATION_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _PLATFORM_SLO_AVAILABILITY = 0.999
 _PLATFORM_SLO_P95_SECONDS = 1.0
+_WORKSPACE_ALERT_HISTORY_DAYS = 30
 
 
 class AlertActionRequest(BaseModel):
@@ -82,7 +84,7 @@ def _prometheus_service_rows(
     for result in results:
         metric = result.get("metric")
         value = _scalar_value(result)
-        if not is_json_object(metric) or value is None:
+        if not is_json_object(metric) or value not in (0, 1):
             continue
         job = metric.get("job")
         instance = metric.get("instance")
@@ -164,12 +166,13 @@ async def workspace_summary(
 ) -> dict[str, object]:
     del context
     since = _range_start(period)
+    observed_at = datetime.now(UTC)
     pipeline_status_rows = (
         await session.execute(
             select(PipelineRun.status, func.count())
             .where(
                 PipelineRun.workspace_id == workspace_id,
-                PipelineRun.created_at >= since,
+                PipelineRun.created_at.between(since, observed_at),
             )
             .group_by(PipelineRun.status)
         )
@@ -179,7 +182,7 @@ async def workspace_summary(
             select(IngestionRun.status, func.count())
             .where(
                 IngestionRun.workspace_id == workspace_id,
-                IngestionRun.created_at >= since,
+                IngestionRun.created_at.between(since, observed_at),
             )
             .group_by(IngestionRun.status)
         )
@@ -189,7 +192,7 @@ async def workspace_summary(
             select(ProcessingRun.status, func.count())
             .where(
                 ProcessingRun.workspace_id == workspace_id,
-                ProcessingRun.created_at >= since,
+                ProcessingRun.created_at.between(since, observed_at),
             )
             .group_by(ProcessingRun.status)
         )
@@ -201,11 +204,13 @@ async def workspace_summary(
                 func.coalesce(func.sum(PipelineRunMetric.records_processed), 0),
                 func.coalesce(func.sum(PipelineRunMetric.records_failed), 0),
                 func.avg(PipelineRunMetric.execution_ms),
+                func.count(PipelineRunMetric.id),
             )
             .join(PipelineRun, PipelineRun.id == PipelineRunMetric.pipeline_run_id)
             .where(
                 PipelineRunMetric.workspace_id == workspace_id,
-                PipelineRun.created_at >= since,
+                PipelineRun.workspace_id == workspace_id,
+                PipelineRun.created_at.between(since, observed_at),
             )
         )
     ).one()
@@ -214,9 +219,14 @@ async def workspace_summary(
             select(
                 func.coalesce(func.sum(IngestionRun.records_extracted), 0),
                 func.coalesce(func.sum(IngestionRun.batches_written), 0),
+                func.count().filter(
+                    (IngestionRun.status == "succeeded")
+                    | (IngestionRun.batches_written > 0)
+                    | (IngestionRun.records_extracted > 0)
+                ),
             ).where(
                 IngestionRun.workspace_id == workspace_id,
-                IngestionRun.created_at >= since,
+                IngestionRun.created_at.between(since, observed_at),
             )
         )
     ).one()
@@ -226,9 +236,22 @@ async def workspace_summary(
                 func.coalesce(func.sum(ProcessingRun.input_record_count), 0),
                 func.coalesce(func.sum(ProcessingRun.valid_record_count), 0),
                 func.coalesce(func.sum(ProcessingRun.quarantine_record_count), 0),
+                func.count().filter(ProcessingRun.status == "completed"),
+                func.coalesce(
+                    func.sum(ProcessingRun.valid_record_count).filter(
+                        ProcessingRun.status == "completed"
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(ProcessingRun.quarantine_record_count).filter(
+                        ProcessingRun.status == "completed"
+                    ),
+                    0,
+                ),
             ).where(
                 ProcessingRun.workspace_id == workspace_id,
-                ProcessingRun.created_at >= since,
+                ProcessingRun.created_at.between(since, observed_at),
             )
         )
     ).one()
@@ -268,7 +291,7 @@ async def workspace_summary(
                 .select_from(SchemaChangeEvent)
                 .where(
                     SchemaChangeEvent.workspace_id == workspace_id,
-                    SchemaChangeEvent.created_at >= since,
+                    SchemaChangeEvent.created_at.between(since, observed_at),
                 )
             )
         ).scalar_one()
@@ -288,12 +311,15 @@ async def workspace_summary(
     return {
         "data": {
             "period": period,
-            "observed_at": datetime.now(UTC).isoformat(),
+            "observed_at": observed_at.isoformat(),
+            "window_start": since.isoformat(),
             "source": "workspace_database_records",
             "pipeline": {
                 "run_count": pipeline_total,
                 "by_status": pipeline_counts,
                 "success_rate": success_rate,
+                "terminal_run_count": completed_pipelines,
+                "runs_with_metrics": int(pipeline_metrics[4]),
                 "records_extracted": int(pipeline_metrics[0]),
                 "records_processed": int(pipeline_metrics[1]),
                 "records_failed": int(pipeline_metrics[2]),
@@ -306,6 +332,7 @@ async def workspace_summary(
                 "by_status": ingestion_counts,
                 "records_extracted": int(ingestion_metrics[0]),
                 "batches_written": int(ingestion_metrics[1]),
+                "runs_with_output_evidence": int(ingestion_metrics[2]),
             },
             "processing": {
                 "run_count": sum(processing_counts.values()),
@@ -313,6 +340,9 @@ async def workspace_summary(
                 "input_records": int(processing_metrics[0]),
                 "valid_records": int(processing_metrics[1]),
                 "quarantined_records": int(processing_metrics[2]),
+                "completed_output_runs": int(processing_metrics[3]),
+                "completed_valid_records": int(processing_metrics[4]),
+                "completed_quarantined_records": int(processing_metrics[5]),
             },
             "storage": {
                 "catalogued_objects": int(storage_metrics[0]),
@@ -353,6 +383,15 @@ async def workspace_services(
         )
     ).scalars()
     now = datetime.now(UTC)
+    stale_after = timedelta(hours=1)
+
+    def check_state(at: datetime | None) -> str:
+        if at is None:
+            return "not_checked"
+        if at > now:
+            return "invalid_timestamp"
+        return "stale" if now - at > stale_after else "recent"
+
     services = [
         {
             "id": str(source.id),
@@ -369,11 +408,11 @@ async def workspace_services(
                 if source.last_successful_sync_at
                 else None
             ),
+            "check_state": check_state(source.last_connection_test_at),
             "health": (
-                "unknown"
-                if source.last_connection_test_at is None
-                or now - source.last_connection_test_at > timedelta(hours=1)
-                else "recently_checked"
+                "recently_checked"
+                if check_state(source.last_connection_test_at) == "recent"
+                else "unknown"
             ),
         }
         for source in data_sources
@@ -388,11 +427,11 @@ async def workspace_services(
                 connection.last_tested_at.isoformat() if connection.last_tested_at else None
             ),
             "last_success_at": None,
+            "check_state": check_state(connection.last_tested_at),
             "health": (
-                "unknown"
-                if connection.last_tested_at is None
-                or now - connection.last_tested_at > timedelta(hours=1)
-                else connection.health_status
+                connection.health_status
+                if check_state(connection.last_tested_at) == "recent"
+                else "unknown"
             ),
         }
         for connection in storage_connections
@@ -400,7 +439,7 @@ async def workspace_services(
     return {
         "data": {
             "observed_at": now.isoformat(),
-            "stale_after_seconds": 3600,
+            "stale_after_seconds": int(stale_after.total_seconds()),
             "services": services,
         },
         "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
@@ -416,15 +455,23 @@ async def workspace_pipeline_monitoring(
     _context: WorkspaceContext = Depends(require_workspace_permission("monitoring.read")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    observed_at = datetime.now(UTC)
+    since = observed_at - timedelta(hours=_RANGE_HOURS[period])
     rows = (
         await session.execute(
-            select(PipelineRun, Pipeline.name)
+            select(PipelineRun, Pipeline.name, PipelineRunMetric)
             .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
+            .outerjoin(
+                PipelineRunMetric,
+                (PipelineRunMetric.pipeline_run_id == PipelineRun.id)
+                & (PipelineRunMetric.workspace_id == workspace_id),
+            )
             .where(
                 PipelineRun.workspace_id == workspace_id,
-                PipelineRun.created_at >= _range_start(period),
+                Pipeline.workspace_id == workspace_id,
+                PipelineRun.created_at.between(since, observed_at),
             )
-            .order_by(PipelineRun.created_at.desc())
+            .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
             .limit(limit)
         )
     ).all()
@@ -443,8 +490,17 @@ async def workspace_pipeline_monitoring(
                 "records_extracted": run.records_extracted,
                 "records_processed": run.records_processed,
                 "records_failed": run.records_failed,
+                "measured_records": (
+                    {
+                        "extracted": metric.records_extracted,
+                        "processed": metric.records_processed,
+                        "failed": metric.records_failed,
+                    }
+                    if metric is not None
+                    else None
+                ),
             }
-            for run, pipeline_name in rows
+            for run, pipeline_name, metric in rows
         ],
         "meta": {
             "period": period,
@@ -472,23 +528,70 @@ async def workspace_logs(
     if severity:
         query += f' | level="{severity}"'
     if correlation_id:
-        query += f' |= "{correlation_id}"'
+        query += f' | correlation_id="{correlation_id}"'
+    start_ns = int(start.timestamp() * 1_000_000_000)
+    end_ns = int(end.timestamp() * 1_000_000_000)
     backends = MonitoringBackends(get_settings(), timeout_seconds=10.0)
     try:
         entries = await backends.loki_query(
             query,
-            int(start.timestamp() * 1_000_000_000),
-            int(end.timestamp() * 1_000_000_000),
+            start_ns,
+            end_ns,
             limit,
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
+    verified: list[dict[str, object]] = []
+    discarded = 0
+    for timestamp, line in entries:
+        if not re.fullmatch(r"[0-9]{1,19}", timestamp) or not start_ns <= int(timestamp) <= end_ns:
+            discarded += 1
+            continue
+        try:
+            body: object = json.loads(line)
+        except (ValueError, RecursionError):
+            discarded += 1
+            continue
+        if not is_json_object(body) or body.get("workspace_id") != str(workspace_id):
+            discarded += 1
+            continue
+        level = body.get("level")
+        level = (
+            {"WARNING": "WARN", "CRITICAL": "FATAL"}.get(level, level)
+            if isinstance(level, str)
+            else None
+        )
+        request_id = body.get("correlation_id")
+        if (severity and level != severity) or (correlation_id and request_id != correlation_id):
+            discarded += 1
+            continue
+        verified.append(
+            {
+                "timestamp": timestamp,
+                "line": line,
+                "level": level,
+                "service": body.get("service") if isinstance(body.get("service"), str) else None,
+                "message": body.get("message") if isinstance(body.get("message"), str) else None,
+                "correlation_id": request_id if isinstance(request_id, str) else None,
+            }
+        )
+    verified.sort(key=lambda entry: int(str(entry["timestamp"])), reverse=True)
+    state = (
+        "partial"
+        if discarded and verified
+        else "unverified_entries"
+        if discarded
+        else "available"
+        if verified
+        else "no_recent_entries"
+    )
     return {
-        "data": [{"timestamp": timestamp, "line": line} for timestamp, line in entries],
+        "data": verified[:limit],
         "meta": {
             "period": period,
             "request_id": getattr(request.state, "correlation_id", "unknown"),
-            "telemetry_state": "available" if entries else "no_recent_entries",
+            "telemetry_state": state,
+            "limit": limit,
         },
     }
 
@@ -512,12 +615,70 @@ async def workspace_traces(
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
+    summaries: list[dict[str, object]] = []
+    seen: set[str] = set()
+    discarded = 0
+    for trace in traces:
+        trace_id = trace.get("traceID")
+        if (
+            not isinstance(trace_id, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{32}", trace_id)
+            or int(trace_id, 16) == 0
+        ):
+            discarded += 1
+            continue
+        trace_id = trace_id.lower()
+        if trace_id in seen:
+            continue
+        seen.add(trace_id)
+        timestamp = trace.get("startTimeUnixNano")
+        valid_timestamp = (
+            isinstance(timestamp, str)
+            and bool(re.fullmatch(r"[0-9]{1,19}", timestamp))
+            and int(timestamp) > 0
+        )
+        duration = trace.get("durationMs")
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, (int, float))
+            or not (0 <= duration <= 1_000_000_000_000)
+        ):
+            duration = None
+        summaries.append(
+            {
+                "traceID": trace_id,
+                "rootTraceName": (
+                    operation[:240]
+                    if isinstance(operation := trace.get("rootTraceName"), str)
+                    and operation.strip()
+                    else None
+                ),
+                "rootServiceName": (
+                    service[:120]
+                    if isinstance(service := trace.get("rootServiceName"), str) and service.strip()
+                    else None
+                ),
+                "startTimeUnixNano": timestamp if valid_timestamp else None,
+                "durationMs": duration,
+            }
+        )
+    summaries.sort(key=lambda item: int(str(item["startTimeUnixNano"] or 0)), reverse=True)
+    state = (
+        "partial"
+        if discarded and summaries
+        else "unverified_entries"
+        if discarded
+        else "available"
+        if summaries
+        else "no_recent_entries"
+    )
     return {
-        "data": traces,
+        "data": summaries[:limit],
         "meta": {
             "period": period,
             "request_id": getattr(request.state, "correlation_id", "unknown"),
-            "telemetry_state": "available" if traces else "no_recent_entries",
+            "telemetry_state": state,
+            "limit": limit,
         },
     }
 
@@ -526,15 +687,17 @@ async def _workspace_failure_alerts(
     workspace_id: UUID,
     session: AsyncSession,
 ) -> list[dict[str, object]]:
-    since = datetime.now(UTC) - timedelta(days=30)
+    now = datetime.now(UTC)
+    since = now - timedelta(days=_WORKSPACE_ALERT_HISTORY_DAYS)
     pipeline_failures = (
         await session.execute(
             select(PipelineRun, Pipeline.name)
             .join(Pipeline, Pipeline.id == PipelineRun.pipeline_id)
             .where(
                 PipelineRun.workspace_id == workspace_id,
+                Pipeline.workspace_id == workspace_id,
                 PipelineRun.status.in_(("failed", "error")),
-                PipelineRun.created_at >= since,
+                PipelineRun.created_at.between(since, now),
             )
             .order_by(PipelineRun.created_at.desc())
             .limit(100)
@@ -546,7 +709,7 @@ async def _workspace_failure_alerts(
             .where(
                 IngestionRun.workspace_id == workspace_id,
                 IngestionRun.status.in_(("failed", "error")),
-                IngestionRun.created_at >= since,
+                IngestionRun.created_at.between(since, now),
             )
             .order_by(IngestionRun.created_at.desc())
             .limit(100)
@@ -558,7 +721,7 @@ async def _workspace_failure_alerts(
             .where(
                 ProcessingRun.workspace_id == workspace_id,
                 ProcessingRun.status.in_(("failed", "error")),
-                ProcessingRun.created_at >= since,
+                ProcessingRun.created_at.between(since, now),
             )
             .order_by(ProcessingRun.created_at.desc())
             .limit(100)
@@ -621,7 +784,9 @@ async def _workspace_failure_alerts(
         alert["acknowledged"] = action is not None and action.action == "acknowledged"
         alert["acknowledged_at"] = action.created_at.isoformat() if action else None
         alert["acknowledgement_note"] = action.note if action else None
-    return alerts
+    return sorted(
+        alerts, key=lambda row: (str(row["created_at"]), str(row["fingerprint"])), reverse=True
+    )
 
 
 @router.get("/workspaces/{workspace_id}/monitoring/alerts")
@@ -637,7 +802,8 @@ async def workspace_alerts(
         "meta": {
             "request_id": getattr(request.state, "correlation_id", "unknown"),
             "source": "workspace_run_records",
-            "history_days": 30,
+            "history_days": _WORKSPACE_ALERT_HISTORY_DAYS,
+            "limit_per_resource_type": 100,
         },
     }
 
@@ -657,22 +823,47 @@ async def acknowledge_workspace_alert(
         "ingestion_run": IngestionRun,
         "processing_run": ProcessingRun,
     }[alert_type]
+    now = datetime.now(UTC)
     row = await session.scalar(
-        select(model).where(
+        select(model)
+        .where(
             model.id == resource_id,
             model.workspace_id == workspace_id,
             model.status.in_(("failed", "error")),
+            model.created_at.between(now - timedelta(days=_WORKSPACE_ALERT_HISTORY_DAYS), now),
         )
+        .with_for_update()
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Failed workspace alert not found")
     fingerprint = f"{alert_type}:{resource_id}"
+    # Serialize acknowledgments for the same source run and keep the first audit record.
+    existing = await session.scalar(
+        select(MonitoringAction)
+        .where(
+            MonitoringAction.workspace_id == workspace_id,
+            MonitoringAction.alert_fingerprint == fingerprint,
+            MonitoringAction.action == "acknowledged",
+        )
+        .order_by(MonitoringAction.created_at, MonitoringAction.id)
+        .limit(1)
+    )
+    if existing is not None:
+        return {
+            "data": {
+                "fingerprint": fingerprint,
+                "action": existing.action,
+                "acknowledged_at": existing.created_at.isoformat(),
+                "note": existing.note,
+            },
+            "meta": {"request_id": context.correlation_id},
+        }
+
     alert_name = {
         "pipeline_run": "PipelineRunFailed",
         "ingestion_run": "IngestionRunFailed",
         "processing_run": "ProcessingRunFailed",
     }[alert_type]
-    now = datetime.now(UTC)
     action_id = uuid4()
     action = MonitoringAction(
         id=action_id,
@@ -912,16 +1103,34 @@ async def platform_infrastructure(
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
-    metrics = {
-        name: (_scalar_value(values[0]) if values else None)
-        for name, values in zip(queries, results, strict=True)
-    }
+    metrics: dict[str, float | None] = {}
+    metric_states: dict[str, str] = {}
+    for name, values in zip(queries, results, strict=True):
+        value = _scalar_value(values[0]) if len(values) == 1 else None
+        if value is not None and (
+            value < 0
+            or (name.endswith("_up") and value not in (0, 1))
+            or (name == "cpu_busy_percent" and value > 100)
+        ):
+            value = None
+        metrics[name] = value
+        metric_states[name] = (
+            "multiple_series"
+            if len(values) > 1
+            else "no_series"
+            if not values
+            else "invalid_sample"
+            if value is None
+            else "measured"
+        )
+    measured = sum(value is not None for value in metrics.values())
     return {
         "data": {
             "observed_at": datetime.now(UTC).isoformat(),
             "metrics": metrics,
+            "metric_states": metric_states,
             "telemetry_state": (
-                "available" if any(value is not None for value in metrics.values()) else "unknown"
+                "available" if measured == len(metrics) else "partial" if measured else "unknown"
             ),
         },
         "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
@@ -953,21 +1162,39 @@ async def platform_slo(
         )
     except MonitoringBackendUnavailable as exc:
         raise _http_backend_error(exc) from exc
-    availability = _scalar_value(availability_results[0]) if availability_results else None
-    p95_seconds = _scalar_value(latency_results[0]) if latency_results else None
-    total_requests = _scalar_value(total_results[0]) if total_results else None
+    availability = (
+        _scalar_value(availability_results[0]) if len(availability_results) == 1 else None
+    )
+    p95_seconds = _scalar_value(latency_results[0]) if len(latency_results) == 1 else None
+    total_requests = _scalar_value(total_results[0]) if len(total_results) == 1 else None
+    if availability is not None and not 0 <= availability <= 1:
+        availability = None
+    if p95_seconds is not None and p95_seconds < 0:
+        p95_seconds = None
+    if total_requests is not None and total_requests < 0:
+        total_requests = None
     error_budget_consumed = (
         max(0.0, (1.0 - availability) / (1.0 - _PLATFORM_SLO_AVAILABILITY)) * 100
         if availability is not None
         else None
     )
     enough_samples = total_requests is not None and total_requests >= 100
+    if total_requests is None:
+        telemetry_state = "no_request_series"
+    elif not enough_samples:
+        telemetry_state = "insufficient_samples"
+    elif availability is None and p95_seconds is None:
+        telemetry_state = "no_objective_series"
+    elif availability is None or p95_seconds is None:
+        telemetry_state = "partial"
+    else:
+        telemetry_state = "measured"
     return {
         "data": {
             "period": period,
             "window_hours": hours,
             "observed_at": datetime.now(UTC).isoformat(),
-            "telemetry_state": "measured" if enough_samples else "insufficient_samples",
+            "telemetry_state": telemetry_state,
             "availability": {
                 "target": _PLATFORM_SLO_AVAILABILITY,
                 "measured": availability if enough_samples else None,
@@ -995,6 +1222,36 @@ async def platform_slo(
     }
 
 
+def _platform_alert_suppression(
+    alert: dict[str, object],
+) -> tuple[bool | None, bool | None, bool | None]:
+    """Return provider-observed silence, inhibition and mute; None means unknown."""
+    status = alert.get("status")
+    if not is_json_object(status):
+        return None, None, None
+
+    def observed(key: str) -> bool | None:
+        value = status.get(key)
+        if not isinstance(value, list) or not all(
+            isinstance(entry, str) and bool(entry.strip()) for entry in value
+        ):
+            return None
+        return bool(value)
+
+    silenced, inhibited, muted = (
+        observed("silencedBy"),
+        observed("inhibitedBy"),
+        observed("mutedBy"),
+    )
+    state = status.get("state")
+    flags = (silenced, inhibited, muted)
+    if any(flag is None for flag in flags):
+        return None, None, None
+    if (state == "active" and not any(flags)) or (state == "suppressed" and any(flags)):
+        return flags
+    return None, None, None
+
+
 @router.get("/monitoring/platform/alerts")
 async def platform_alerts(
     request: Request,
@@ -1018,13 +1275,16 @@ async def platform_alerts(
                         MonitoringAction.workspace_id.is_(None),
                         MonitoringAction.alert_fingerprint.in_(active_fingerprints),
                     )
-                    .order_by(MonitoringAction.created_at.desc())
+                    .order_by(MonitoringAction.created_at.desc(), MonitoringAction.id.desc())
                 )
             ).all()
         )
     latest_actions: dict[str, MonitoringAction] = {}
+    latest_acknowledgments: dict[str, MonitoringAction] = {}
     for action in actions:
         latest_actions.setdefault(action.alert_fingerprint, action)
+        if action.action == "acknowledged":
+            latest_acknowledgments.setdefault(action.alert_fingerprint, action)
     data: list[dict[str, object]] = []
     for alert in alerts:
         fingerprint = alert.get("fingerprint")
@@ -1035,6 +1295,19 @@ async def platform_alerts(
         labels = labels if is_json_object(labels) else {}
         annotations = annotations if is_json_object(annotations) else {}
         action = latest_actions.get(fingerprint)
+        acknowledgment = latest_acknowledgments.get(fingerprint)
+        started = alert.get("startsAt")
+        try:
+            started_at = datetime.fromisoformat(started) if isinstance(started, str) else None
+        except ValueError:
+            started_at = None
+        if acknowledgment is not None and (
+            started_at is None
+            or started_at.tzinfo is None
+            or acknowledgment.created_at < started_at
+        ):
+            acknowledgment = None
+        silenced, inhibited, muted = _platform_alert_suppression(alert)
         data.append(
             {
                 "fingerprint": fingerprint,
@@ -1044,8 +1317,13 @@ async def platform_alerts(
                 "description": annotations.get("description"),
                 "labels": labels,
                 "annotations": annotations,
-                "acknowledged": action is not None and action.action == "acknowledged",
-                "silenced": action is not None and action.action == "silenced",
+                "acknowledged": acknowledgment is not None,
+                "acknowledged_at": acknowledgment.created_at.isoformat()
+                if acknowledgment
+                else None,
+                "silenced": silenced,
+                "inhibited": inhibited,
+                "muted": muted,
                 "action_at": action.created_at.isoformat() if action else None,
                 "action_note": action.note if action else None,
             }

@@ -160,7 +160,7 @@ async def test_workspace_log_query_is_scoped_and_rejects_unsafe_correlation_ids(
     assert captured["timeout_seconds"] == 10.0
     assert "| json" not in captured["query"]
     assert 'level="ERROR"' in captured["query"]
-    assert ' |= "request:123"' in captured["query"]
+    assert ' | correlation_id="request:123"' in captured["query"]
     assert response["data"] == []
 
     with pytest.raises(HTTPException) as error:

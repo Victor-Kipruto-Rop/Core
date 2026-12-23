@@ -30,6 +30,8 @@ import {
   type RAGRun,
 } from "@/lib/api/client";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { ApiError } from "@/lib/api/errors";
+import { workspaceAISetupPath } from "../workspaces/workspace-entry-paths";
 import "./rag-workspace.css";
 
 function sourceLabel(run: RAGRun, citationId: string): string {
@@ -68,12 +70,28 @@ function runMetadata(run: RAGRun): string {
   return details.join(" · ");
 }
 
-export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+export function RAGWorkspacePage({
+  workspaceSlug,
+  initialTool = "ask",
+  heading = "Ask your knowledge base",
+  retrievalHref,
+  initialConversationId,
+}: {
+  workspaceSlug: string;
+  initialTool?: "ask" | "evaluations";
+  heading?: string;
+  retrievalHref?: string;
+  initialConversationId?: string;
+}) {
+  const { workspace, permissions, accessQuery } = useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
-  >(null);
+  >(
+    initialConversationId && /^[0-9a-f-]{36}$/i.test(initialConversationId)
+      ? initialConversationId
+      : null,
+  );
   const [selectedKnowledgeBaseIds, setSelectedKnowledgeBaseIds] = useState<
     string[]
   >([]);
@@ -86,7 +104,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   const answerAbortController = useRef<AbortController | null>(null);
   const [activeTool, setActiveTool] = useState<
     "ask" | "prompts" | "evaluations" | "comparison"
-  >("ask");
+  >(initialTool);
   const [promptTemplateId, setPromptTemplateId] = useState("");
   const [editingPromptId, setEditingPromptId] = useState("");
   const [promptName, setPromptName] = useState("");
@@ -119,7 +137,13 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
     queryKey: ["rag-conversation", workspace?.id, selectedConversationId],
     queryFn: ({ signal }) =>
       api.ragConversation(workspace!.id, selectedConversationId!, signal),
-    enabled: canRead && Boolean(selectedConversationId),
+    enabled:
+      canRead &&
+      Boolean(
+        conversations.data?.items.some(
+          (item) => item.id === selectedConversationId,
+        ),
+      ),
   });
   const promptTemplates = useQuery({
     queryKey: ["rag-prompt-templates", workspace?.id],
@@ -441,7 +465,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   return (
     <Page>
       <PageHeader
-        title="Ask your knowledge base"
+        title={heading}
         description="Get evidence-backed answers from documents you can access."
         breadcrumbs={[
           {
@@ -453,9 +477,14 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
         actions={
           <Link
             className="button button-secondary"
-            href={`/w/${encodeURIComponent(workspaceSlug)}/knowledge-bases`}
+            href={
+              retrievalHref ??
+              `/w/${encodeURIComponent(workspaceSlug)}/knowledge-bases`
+            }
           >
-            Manage knowledge bases
+            {retrievalHref
+              ? "Back to evidence search"
+              : "Manage knowledge bases"}
           </Link>
         }
       />
@@ -1101,7 +1130,9 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                         <p className="rag-answer-text">
                           {run.answer ??
                             (run.error_type
-                              ? `Answer unavailable (${run.error_type}).`
+                              ? run.error_type === "history_sources_unavailable"
+                                ? "The original sources are no longer available."
+                                : `Answer unavailable (${run.error_type}).`
                               : "Answer unavailable.")}
                         </p>
                         {run.citations.length > 0 && (
@@ -1189,7 +1220,29 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                   </p>
                 </article>
               )}
-              {answer.isError && <ErrorState error={answer.error} />}
+              {answer.isError &&
+                (answer.error instanceof ApiError &&
+                answer.error.code === "WORKSPACE_AI_CONNECTION_REQUIRED" ? (
+                  <div className="inline-alert" role="alert">
+                    <p>
+                      Generating an answer requires a connected workspace model.
+                      Other Core tools are still available.
+                    </p>
+                    {accessQuery?.data?.role === "owner" &&
+                    permissions.has("workspace.update") ? (
+                      <Link
+                        className="button button-secondary"
+                        href={workspaceAISetupPath(workspaceSlug)}
+                      >
+                        Connect a model
+                      </Link>
+                    ) : (
+                      <p>Ask your workspace owner to connect a model.</p>
+                    )}
+                  </div>
+                ) : (
+                  <ErrorState error={answer.error} />
+                ))}
               <form className="rag-composer" onSubmit={submitQuestion}>
                 <label htmlFor="rag-question">Your question</label>
                 <textarea

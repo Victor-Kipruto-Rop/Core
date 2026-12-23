@@ -148,6 +148,8 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
       username: name,
       email: `${name}@example.test`,
       emailVerified: true,
+      firstName: "Core",
+      lastName: "MFA Fixture",
       enabled: true,
       requiredActions: ["CONFIGURE_TOTP", "CONFIGURE_RECOVERY_AUTHN_CODES"],
       credentials: [{ type: "password", value: password, temporary: false }],
@@ -166,6 +168,8 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
         username: noMfaName,
         email: `${noMfaName}@example.test`,
         emailVerified: true,
+        firstName: "Core",
+        lastName: "Login Fixture",
         enabled: true,
         credentials: [
           { type: "password", value: noMfaPassword, temporary: false },

@@ -15,10 +15,27 @@ const refreshMock = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({ cookies: mockCookies }));
 vi.mock("@/lib/auth/session-store", () => sessionStoreMocks);
 vi.mock("@/lib/auth/token-refresh", () => ({
-  refreshOidcSession: refreshMock,
+  refreshStoredOidcSession: refreshMock,
 }));
 
 import { GET, POST, PUT } from "./route";
+
+it("does not use a public development label to skip production API authentication", async () => {
+  vi.stubEnv("APP_ENV", undefined);
+  vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
+  vi.stubEnv("NODE_ENV", "production");
+  mockCookies.mockResolvedValue({ get: () => undefined });
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const response = await GET(
+    new NextRequest("https://core.example.test/api/backend/workspaces"),
+    {
+      params: Promise.resolve({ path: ["workspaces"] }),
+    },
+  );
+  expect(response.status).toBe(401);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -293,13 +310,7 @@ describe("backend invitation proxy", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(sessionStoreMocks.updateAuthSession).toHaveBeenCalledWith(
-      sessionId,
-      {
-        accessToken: "new-access",
-        refreshToken: "new-refresh",
-      },
-    );
+
     expect(authorizations).toEqual([
       "Bearer expired-access",
       "Bearer new-access",
@@ -510,5 +521,94 @@ describe("authenticated notification stream proxy", () => {
     expect(
       new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("authorization"),
     ).toBe("Bearer test-token");
+  });
+});
+
+describe("platform monitoring proxy", () => {
+  beforeEach(() => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("API_BASE_URL", "http://api.example.test");
+  });
+
+  function proxyGet(parts: string[], query = "") {
+    return GET(
+      new NextRequest(
+        `http://localhost:3001/api/backend/${parts.join("/")}${query}`,
+      ),
+      {
+        params: Promise.resolve({ path: parts }),
+      },
+    );
+  }
+
+  function withSession() {
+    mockCookies.mockResolvedValue({
+      get: vi.fn(() => ({ value: "A".repeat(43) })),
+    });
+    sessionStoreMocks.readAuthSession.mockResolvedValue({
+      accessToken: "test-session-token",
+    });
+  }
+
+  it("forwards the exact platform telemetry path and preserves upstream authorization", async () => {
+    withSession();
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: { code: "ACCESS_DENIED", message: "Denied" },
+            }),
+            { status: 403, headers: { "content-type": "application/json" } },
+          ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await proxyGet(
+      ["monitoring", "platform", "slo"],
+      "?period=24h",
+    );
+    expect(response.status).toBe(403);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "http://api.example.test/api/v1/monitoring/platform/slo?period=24h",
+    );
+    expect(
+      new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("authorization"),
+    ).toBe("Bearer test-session-token");
+  });
+
+  it("requires a production session and rejects undefined monitoring routes", async () => {
+    mockCookies.mockResolvedValue({ get: vi.fn(() => undefined) });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(
+      (await proxyGet(["monitoring", "platform", "infrastructure"])).status,
+    ).toBe(401);
+    expect(
+      (await proxyGet(["monitoring", "platform", "not-a-dashboard-route"]))
+        .status,
+    ).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not forward platform monitoring mutations from a different origin", async () => {
+    withSession();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const path = ["monitoring", "platform", "alerts", "fixture", "silence"];
+    const request = new NextRequest(
+      "http://localhost:3001/api/backend/" + path.join("/"),
+      {
+        method: "POST",
+        headers: { origin: "https://unrelated.example" },
+      },
+    );
+    expect(
+      (await POST(request, { params: Promise.resolve({ path }) })).status,
+    ).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

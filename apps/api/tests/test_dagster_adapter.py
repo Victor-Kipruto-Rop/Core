@@ -26,6 +26,7 @@ def test_dagster_execution_persists_core_run_id_and_terminal_status(
 ) -> None:
     dagster_home = tmp_path / "dagster"
     dagster_home.mkdir()
+    (dagster_home / "dagster.yaml").write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
     monkeypatch.setenv("DAGSTER_HOME", str(dagster_home))
     run_id = "12345678-1234-5678-1234-567812345678"
     definition = _single_node_definition("start", "control.start")
@@ -54,6 +55,7 @@ def test_dagster_failure_status_remains_available_for_reconciliation(
 ) -> None:
     dagster_home = tmp_path / "dagster"
     dagster_home.mkdir()
+    (dagster_home / "dagster.yaml").write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
     monkeypatch.setenv("DAGSTER_HOME", str(dagster_home))
     run_id = "12345678-1234-5678-1234-567812345679"
     definition = _single_node_definition("fail", "control.fail")
@@ -81,6 +83,7 @@ def test_dagster_cancellation_is_persisted_as_canceled(
 ) -> None:
     dagster_home = tmp_path / "dagster"
     dagster_home.mkdir()
+    (dagster_home / "dagster.yaml").write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
     monkeypatch.setenv("DAGSTER_HOME", str(dagster_home))
     run_id = "12345678-1234-5678-1234-567812345681"
     definition = _single_node_definition("start", "control.start")
@@ -209,6 +212,7 @@ def test_reconstructable_multiprocess_job_respects_parallelism_limit(
 ) -> None:
     dagster_home = tmp_path / "dagster"
     dagster_home.mkdir()
+    (dagster_home / "dagster.yaml").write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
     monkeypatch.setenv("DAGSTER_HOME", str(dagster_home))
     output_directory = tmp_path / "timings"
     output_directory.mkdir()

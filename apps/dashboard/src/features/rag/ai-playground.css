@@ -1,0 +1,84 @@
+.playground-generation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 15px;
+  margin-bottom: 15px;
+  background: var(--color-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.playground-generation h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.playground-generation p,
+.playground-form p {
+  color: var(--color-muted-foreground);
+  margin: 5px 0 0;
+  font-size: 13px;
+}
+.playground-workbench {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+  gap: 15px;
+}
+.playground-form {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+}
+.playground-form button {
+  justify-self: start;
+}
+.playground-form textarea {
+  resize: vertical;
+}
+.playground-evidence {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.playground-evidence li {
+  padding: 15px;
+  border-top: 1px solid var(--color-border);
+}
+.playground-evidence h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.playground-evidence p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.playground-result-summary {
+  padding: 0 15px;
+  overflow-wrap: anywhere;
+}
+.playground-evidence dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 0;
+}
+.playground-evidence dl > div {
+  min-width: 0;
+}
+.playground-evidence dt {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+}
+.playground-evidence dd {
+  overflow-wrap: anywhere;
+  margin: 3px 0 0;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .playground-workbench {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

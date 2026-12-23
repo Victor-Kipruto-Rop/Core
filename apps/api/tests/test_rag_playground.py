@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from llama_index.core.schema import NodeWithScore, TextNode
 from platform_api.api.v1 import router as api_router
 from platform_api.api.v1.endpoints import rag as rag_endpoints
 from platform_api.api.v1.endpoints import rag_playground
 from platform_api.api.v1.endpoints.rag import AnswerRequest
 from platform_api.models.rag import RAGRun
 from platform_api.rag.providers import ChatCompletion, ChatStreamEvent
+from platform_api.rag.results import RankedChunk, SourceChunk
 from platform_api.schemas.playground import EvaluationCase, PromptTemplateCreate
 from platform_shared import Settings
 from pydantic import ValidationError
@@ -75,7 +75,9 @@ async def test_comparison_model_catalog_exposes_only_configured_models(
     )
     monkeypatch.setattr(rag_playground, "get_settings", lambda: settings)
 
-    response = await rag_playground.list_comparison_models(uuid4())
+    response = await rag_playground.list_comparison_models(
+        SimpleNamespace(workspace=SimpleNamespace(settings={}))
+    )
 
     assert response == {
         "provider": "ollama",
@@ -97,7 +99,9 @@ async def test_comparison_is_disabled_without_a_configured_provider(
     )
     monkeypatch.setattr(rag_playground, "get_settings", lambda: settings)
 
-    response = await rag_playground.list_comparison_models(uuid4())
+    response = await rag_playground.list_comparison_models(
+        SimpleNamespace(workspace=SimpleNamespace(settings={}))
+    )
 
     assert response["configured"] is False
     assert response["comparison_enabled"] is False
@@ -116,12 +120,13 @@ async def test_cancelling_a_stream_persists_the_run_as_cancelled(
         updated_at=datetime.now(UTC),
     )
     context = SimpleNamespace(
+        workspace=SimpleNamespace(settings={}),
         membership=SimpleNamespace(user_id=user_id),
         principal=SimpleNamespace(principal_type="user"),
         correlation_id="stream-cancellation-test",
     )
-    node = NodeWithScore(
-        node=TextNode(id_="chunk-1", text="Evidence text", metadata={}),
+    node = RankedChunk(
+        node=SourceChunk(node_id="chunk-1", text="Evidence text", metadata={}),
         score=0.9,
     )
 
@@ -142,7 +147,7 @@ async def test_cancelling_a_stream_persists_the_run_as_cancelled(
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-        async def aretrieve(self, _query: str) -> list[NodeWithScore]:
+        async def aretrieve(self, _query: str) -> list[RankedChunk]:
             return [node]
 
     async def stream_forever(*_args: object, **_kwargs: object) -> AsyncIterator[ChatStreamEvent]:
@@ -226,12 +231,13 @@ async def test_successful_stream_persists_only_the_citation_validated_answer(
         updated_at=datetime.now(UTC),
     )
     context = SimpleNamespace(
+        workspace=SimpleNamespace(settings={}),
         membership=SimpleNamespace(user_id=user_id),
         principal=SimpleNamespace(principal_type="user"),
         correlation_id="stream-completion-test",
     )
-    node = NodeWithScore(
-        node=TextNode(id_="chunk-1", text="Evidence text", metadata={}),
+    node = RankedChunk(
+        node=SourceChunk(node_id="chunk-1", text="Evidence text", metadata={}),
         score=0.9,
     )
     completion = ChatCompletion(
@@ -263,7 +269,7 @@ async def test_successful_stream_persists_only_the_citation_validated_answer(
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-        async def aretrieve(self, _query: str) -> list[NodeWithScore]:
+        async def aretrieve(self, _query: str) -> list[RankedChunk]:
             return [node]
 
     async def stream_answer(*_args: object, **_kwargs: object) -> AsyncIterator[ChatStreamEvent]:

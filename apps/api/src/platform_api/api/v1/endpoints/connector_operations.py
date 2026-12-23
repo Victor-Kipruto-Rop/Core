@@ -117,11 +117,12 @@ async def test_connection(
         result = await instance.test_connection()
     except ConnectorError as exc:
         source.last_connection_test_at = datetime.now(UTC)
-        source.status = "error"
+        if source.status in {"draft", "active", "error"}:
+            source.status = "error"
         await session.commit()
         raise _connector_error(exc) from exc
     source.last_connection_test_at = datetime.now(UTC)
-    if source.status == "draft":
+    if source.status in {"draft", "error"}:
         source.status = "active"
     await session.commit()
     return {

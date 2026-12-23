@@ -1,0 +1,50 @@
+.storage-source-panel {
+  min-width: 0;
+  margin: 0;
+  padding: 11px 13px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 11px;
+  background: var(--color-surface);
+}
+.storage-source-panel legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.storage-source-panel p {
+  margin: 2px 0 10px;
+  color: var(--color-muted-foreground);
+  line-height: 1.5;
+  font-size: 12px;
+}
+.storage-source-panel .form-field {
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.storage-source-panel .form-field input,
+.storage-source-panel .form-field select {
+  min-width: 0;
+}
+.storage-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.storage-source-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 12px;
+}
+.storage-credential {
+  min-width: 0;
+}
+@media (max-width: 510px) {
+  .storage-source-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceOnboardingPath } from "./workspace-entry-paths";
+
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Building2, LoaderCircle } from "lucide-react";
@@ -41,7 +43,7 @@ export function WorkspaceCreateForm({ onCancel }: { onCancel?: () => void }) {
         operationId: response.data.id,
       });
       await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces });
-      router.replace(`/w/${encodeURIComponent(response.data.slug)}/onboarding`);
+      router.replace(workspaceOnboardingPath(response.data.slug));
     },
     onError: (error) => {
       const message = errorMessage(error);

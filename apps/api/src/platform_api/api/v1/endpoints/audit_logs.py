@@ -21,24 +21,32 @@ async def list_audit_logs(
     _context: WorkspaceContext = Depends(require_workspace_permission("audit_logs.read")),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    action: str | None = Query(None, min_length=1, max_length=100),
+    outcome: str | None = Query(None, min_length=1, max_length=32),
+    request_id: str | None = Query(None, min_length=1, max_length=64),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    filters = [AuditLog.workspace_id == workspace_id]
+    for column, value in (
+        (AuditLog.action, action),
+        (AuditLog.outcome, outcome),
+        (AuditLog.request_id, request_id),
+    ):
+        if value is not None:
+            filters.append(column == value)
     rows = list(
         (
             await session.execute(
                 select(AuditLog)
-                .where(AuditLog.workspace_id == workspace_id)
-                .order_by(AuditLog.created_at.desc())
+                .where(*filters)
+                .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
         ).scalars()
     )
     total = int(
-        await session.scalar(
-            select(func.count()).select_from(AuditLog).where(AuditLog.workspace_id == workspace_id)
-        )
-        or 0
+        await session.scalar(select(func.count()).select_from(AuditLog).where(*filters)) or 0
     )
     data = [
         {

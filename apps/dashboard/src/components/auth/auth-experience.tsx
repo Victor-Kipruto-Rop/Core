@@ -201,10 +201,7 @@ export function AuthExperience({
               <p className="auth-description">
                 Sign in to your Core workspace.
               </p>
-              <a
-                className="auth-primary-button auth-submit"
-                href="/api/auth/login?returnTo=%2F"
-              >
+              <a className="auth-primary-button auth-submit" href={loginHref}>
                 <span>Sign in</span>
                 <ArrowRight
                   aria-hidden="true"

@@ -56,7 +56,17 @@ def test_rag_comparison_models_are_parsed_and_unique() -> None:
         )
 
 
-def test_distributed_execution_requires_shared_s3_output_storage() -> None:
+def test_distributed_execution_requires_shared_s3_output_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "DATABASE_URL",
+        "POSTGRES_DB",
+        "RAW_STORAGE_BACKEND",
+        "DAGSTER_S3_BUCKET",
+        "DAGSTER_POSTGRES_DB",
+    ):
+        monkeypatch.delenv(name, raising=False)
     with pytest.raises(ValidationError, match="RAW_STORAGE_BACKEND=s3"):
         Settings(orchestration_execution_mode="distributed", _env_file=None)
     with pytest.raises(ValidationError, match="DAGSTER_S3_BUCKET"):

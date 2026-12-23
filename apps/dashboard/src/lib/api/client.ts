@@ -270,6 +270,13 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/members`,
       { signal },
     ).then((response) => response.data),
+  updateWorkspaceMember: async (workspaceId: string, memberId: string, payload: { role_key?: string; status?: "active" | "suspended" }) =>
+    request<Pick<WorkspaceMember, "id" | "role_key" | "status" | "authorization_version">>(
+      `workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  removeWorkspaceMember: async (workspaceId: string, memberId: string) =>
+    request<void>(`workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`, { method: "DELETE" }),
   createInvitation: async (
     workspaceId: string,
     payload: InvitationCreatePayload,
@@ -296,6 +303,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateWorkspaceProfile: async (workspaceId: string, payload: { name: string; description: string | null }) =>
+    request<Workspace>(`workspaces/${encodeURIComponent(workspaceId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   workspaceContext: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceAccess>(
       `workspaces/${encodeURIComponent(workspaceId)}/context`,
@@ -308,6 +320,27 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/onboarding`,
       { signal },
     ),
+  discoverWorkspaceAIModels: async (
+    workspaceId: string,
+    payload: { provider: WorkspaceAIProvider; api_key: string },
+  ) =>
+    request<string[]>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai/models`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  connectWorkspaceAI: async (
+    workspaceId: string,
+    payload: {
+      provider: WorkspaceAIProvider;
+      api_key: string;
+      model: string;
+      authorize_test_inference: true;
+    },
+  ) =>
+    request<WorkspaceAIConnection>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   updateWorkspaceOnboardingPreferences: async (
     workspaceId: string,
     preferences: WorkspaceOnboardingPreferences,
@@ -492,7 +525,7 @@ export const api = {
     if (options.severity) query.set("severity", options.severity);
     if (options.correlationId)
       query.set("correlation_id", options.correlationId);
-    return request<MonitoringLog[]>(
+    return request<MonitoringLog[], MonitoringLogsResponse>(
       `workspaces/${encodeURIComponent(workspaceId)}/monitoring/logs?${query}`,
       { signal: options.signal },
     );
@@ -502,7 +535,7 @@ export const api = {
     period: MonitoringPeriod,
     signal?: AbortSignal,
   ) =>
-    request<MonitoringTrace[]>(
+    request<MonitoringTrace[], MonitoringTracesResponse>(
       `workspaces/${encodeURIComponent(workspaceId)}/monitoring/traces?period=${period}`,
       { signal },
     ),
@@ -662,11 +695,49 @@ export const api = {
   createCredential: async (
     workspaceId: string,
     payload: { name: string; credential_type: string; plaintext_value: string },
+    signal?: AbortSignal,
   ) =>
     request<CredentialMetadata>(
       `workspaces/${encodeURIComponent(workspaceId)}/credentials`,
-      { method: "POST", body: JSON.stringify(payload) },
+      { method: "POST", body: JSON.stringify(payload), signal },
     ).then((response) => response.data),
+  workspaceApiKeys: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceApiKey[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
+      { signal },
+    ).then((response) => response.data),
+  createWorkspaceApiKey: async (
+    workspaceId: string,
+    input: { name: string; permission_keys: string[]; expires_at?: string; service_account_id?: string },
+    signal: AbortSignal,
+  ) =>
+    (await request<{ id: string; key: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
+      { method: "POST", body: JSON.stringify(input), signal },
+    )).data,
+  revokeWorkspaceApiKey: async (workspaceId: string, id: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+  workspaceServiceAccounts: async (workspaceId: string, signal?: AbortSignal) =>
+    request<WorkspaceServiceAccount[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
+      { signal },
+    ).then((response) => response.data),
+  createWorkspaceServiceAccount: async (
+    workspaceId: string,
+    input: { name: string; description?: string; permission_keys: string[] },
+  ) =>
+    (await request<{ id: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
+      { method: "POST", body: JSON.stringify(input) },
+    )).data,
+  disableWorkspaceServiceAccount: async (workspaceId: string, id: string) =>
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   roles: async (workspaceId: string, signal?: AbortSignal) =>
     request<WorkspaceRole[]>(
       `workspaces/${encodeURIComponent(workspaceId)}/roles`,
@@ -1252,6 +1323,9 @@ export const api = {
       page?: number;
       pageSize?: number;
       search?: string;
+      status?: string;
+      classification?: string;
+      businessDomain?: string;
       signal?: AbortSignal;
     } = {},
   ) => {
@@ -1260,6 +1334,9 @@ export const api = {
       page_size: String(options.pageSize ?? 25),
     });
     if (options.search) query.set("search", options.search);
+    if (options.status) query.set("status", options.status);
+    if (options.classification) query.set("classification", options.classification);
+    if (options.businessDomain) query.set("business_domain", options.businessDomain);
     return request<Dataset[], DatasetPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/datasets?${query}`,
       { signal: options.signal },
@@ -1398,9 +1475,9 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms/${encodeURIComponent(termId)}`,
       { method: "DELETE" },
     ),
-  knowledgeBases: async (workspaceId: string, signal?: AbortSignal) =>
+  knowledgeBases: async (workspaceId: string, signal?: AbortSignal, offset = 0) =>
     request<KnowledgeBasePage, KnowledgeBasePage>(
-      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases`,
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases${offset ? `?limit=25&offset=${offset}` : ""}`,
       { signal },
     ),
   knowledgeBase: async (
@@ -1457,6 +1534,16 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs`,
       { signal },
     ),
+  retryKnowledgeBaseJob: async (workspaceId: string, kbId: string, jobId: string) =>
+    request<{ job_id: string; status: string }, { job_id: string; status: string }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs/${encodeURIComponent(jobId)}/retry`,
+      { method: "POST" },
+    ),
+  workspaceEmbeddingUsage: async (workspaceId: string, signal?: AbortSignal) =>
+    (await request<WorkspaceEmbeddingUsage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/embedding-usage`,
+      { signal },
+    )).data,
   knowledgeBaseUsage: async (
     workspaceId: string,
     kbId: string,
@@ -1550,6 +1637,15 @@ export const api = {
     request<{ items: VectorSearchHit[] }, { items: VectorSearchHit[] }>(
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/search`,
       { method: "POST", body: JSON.stringify({ query }) },
+    ),
+  retrieveRagEvidence: async (
+    workspaceId: string,
+    payload: Omit<AnswerRagTurnPayload, "prompt_template_id">,
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: RAGEvidence[] }, { items: RAGEvidence[] }>(
+      `workspaces/${encodeURIComponent(workspaceId)}/rag/retrieve`,
+      { method: "POST", body: JSON.stringify(payload), signal },
     ),
   ragConversations: async (workspaceId: string, signal?: AbortSignal) =>
     request<{ items: RAGConversation[] }, { items: RAGConversation[] }>(
@@ -1671,11 +1767,16 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
       180_000,
     ),
-  auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal) =>
-    request<AuditLog[], AuditLogPage>(
-      `workspaces/${encodeURIComponent(workspaceId)}/audit-logs?page=${page}&page_size=25`,
+  auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal, filters: AuditLogFilters = {}) => {
+    const query = new URLSearchParams({ page: String(page), page_size: "25" });
+    if (filters.action) query.set("action", filters.action);
+    if (filters.outcome) query.set("outcome", filters.outcome);
+    if (filters.requestId) query.set("request_id", filters.requestId);
+    return request<AuditLog[], AuditLogPage>(
+      `workspaces/${encodeURIComponent(workspaceId)}/audit-logs?${query}`,
       { signal },
-    ),
+    );
+  },
 };
 
 export type Workspace = {
@@ -1707,7 +1808,17 @@ export type WorkspaceOnboardingPreferences = {
   default_sync_mode: "full_refresh" | "incremental" | "streaming";
 };
 
+export type WorkspaceAIProvider = "anthropic" | "gemini" | "openai";
+
+export type WorkspaceAIConnection = {
+  provider: WorkspaceAIProvider;
+  model: string;
+  verified_at: string;
+};
+
 export type WorkspaceOnboardingState = {
+  ai_connection_enabled?: boolean;
+  ai_connection?: WorkspaceAIConnection | null;
   is_owner: boolean;
   preferences: WorkspaceOnboardingPreferences;
   preferences_completed: boolean;
@@ -1842,11 +1953,14 @@ export type MonitoringPeriod = "1h" | "6h" | "24h" | "7d";
 export type MonitoringSummary = {
   period: MonitoringPeriod;
   observed_at: string;
+  window_start?: string;
   source: string;
   pipeline: {
     run_count: number;
     by_status: Record<string, number>;
     success_rate: number | null;
+    terminal_run_count?: number;
+    runs_with_metrics?: number;
     records_extracted: number;
     records_processed: number;
     records_failed: number;
@@ -1857,6 +1971,7 @@ export type MonitoringSummary = {
     by_status: Record<string, number>;
     records_extracted: number;
     batches_written: number;
+    runs_with_output_evidence?: number;
   };
   processing: {
     run_count: number;
@@ -1864,6 +1979,9 @@ export type MonitoringSummary = {
     input_records: number;
     valid_records: number;
     quarantined_records: number;
+    completed_output_runs?: number;
+    completed_valid_records?: number;
+    completed_quarantined_records?: number;
   };
   storage: { catalogued_objects: number; catalogued_bytes: number };
   catalog: {
@@ -1884,6 +2002,7 @@ export type MonitoringServices = {
     last_checked_at: string | null;
     last_success_at: string | null;
     health: string;
+    check_state?: "not_checked" | "invalid_timestamp" | "stale" | "recent";
   }[];
 };
 
@@ -1900,10 +2019,38 @@ export type MonitoringRun = {
   records_extracted: number;
   records_processed: number;
   records_failed: number;
+  measured_records?: { extracted: number; processed: number; failed: number } | null;
 };
 
-export type MonitoringLog = { timestamp: string; line: string };
-export type MonitoringTrace = Record<string, unknown>;
+export type MonitoringLog = {
+  timestamp: string;
+  line: string;
+  level?: string | null;
+  service?: string | null;
+  message?: string | null;
+  correlation_id?: string | null;
+};
+export type MonitoringLogsResponse = Envelope<MonitoringLog[]> & {
+  meta?: {
+    request_id?: string;
+    telemetry_state?: "available" | "partial" | "unverified_entries" | "no_recent_entries";
+    limit?: number;
+  };
+};
+export type MonitoringTrace = {
+  traceID: string;
+  rootTraceName?: string | null;
+  rootServiceName?: string | null;
+  startTimeUnixNano?: string | null;
+  durationMs?: number | null;
+};
+export type MonitoringTracesResponse = Envelope<MonitoringTrace[]> & {
+  meta?: {
+    request_id?: string;
+    telemetry_state?: "available" | "partial" | "unverified_entries" | "no_recent_entries";
+    limit?: number;
+  };
+};
 
 export type MonitoringAlert = {
   fingerprint: string;
@@ -1936,6 +2083,7 @@ export type PlatformMonitoringInfrastructure = {
   observed_at: string;
   telemetry_state: string;
   metrics: Record<string, number | null>;
+  metric_states?: Record<string, "measured" | "no_series" | "multiple_series" | "invalid_sample">;
 };
 
 export type PlatformMonitoringSlo = {
@@ -1966,7 +2114,10 @@ export type PlatformMonitoringAlert = {
   labels: Record<string, unknown>;
   annotations: Record<string, unknown>;
   acknowledged: boolean;
-  silenced: boolean;
+  silenced: boolean | null;
+  inhibited?: boolean | null;
+  muted?: boolean | null;
+  acknowledged_at?: string | null;
   action_at: string | null;
   action_note: string | null;
 };
@@ -1995,12 +2146,32 @@ export type PlatformMonitoringSilence = {
   matchers: unknown;
 };
 
+export type WorkspaceApiKey = {
+  id: string;
+  name: string;
+  key_prefix: string;
+  status: string;
+  permission_keys: string[];
+  expires_at: string | null;
+  last_used_at: string | null;
+};
+
+export type WorkspaceServiceAccount = {
+  id: string;
+  name: string;
+  description: string | null;
+  external_client_id: string | null;
+  status: string;
+  permission_keys: string[];
+};
+
 export type WorkspaceRole = {
   id: string;
   key: string;
   name: string;
   description: string | null;
   is_system_role: boolean;
+  permission_keys?: string[];
 };
 
 export type WorkspaceMember = {
@@ -2714,6 +2885,8 @@ export type QuarantineRecord = {
   created_at: string;
 };
 
+export type AuditLogFilters = { action?: string; outcome?: string; requestId?: string };
+
 export type AuditLog = {
   id: string;
   actor_type: string;
@@ -2721,7 +2894,7 @@ export type AuditLog = {
   resource_type: string;
   resource_id: string;
   outcome: string;
-  request_id: string;
+  request_id: string | null;
   created_at: string;
 };
 
@@ -3002,4 +3175,27 @@ export type RAGModelComparison = {
   error_type: string | null;
   created_at: string;
   completed_at: string | null;
+};
+
+export type WorkspaceEmbeddingUsage = {
+  period_start: string;
+  as_of: string;
+  quota: { tokens_limit: number; budget_micros: number };
+  totals: {
+    records: number;
+    completed: number;
+    reserved: number;
+    unknown: number;
+    estimated_tokens: number | null;
+    estimated_cost_micros: number | null;
+  };
+  items: Array<{
+    id: string;
+    provider: string;
+    model: string;
+    status: "completed" | "reserved" | "unknown";
+    estimated_tokens: number;
+    estimated_cost_micros: number;
+    recorded_at: string;
+  }>;
 };

@@ -1,0 +1,46 @@
+.role-filter {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 25rem);
+  font-size: 0.875rem;
+}
+.role-note,
+.role-list small {
+  color: var(--color-muted-foreground);
+  font-size: 0.875rem;
+}
+.role-list {
+  display: grid;
+  gap: 10px;
+}
+.role-list details {
+  padding: 12px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  min-width: 0;
+}
+.role-list summary {
+  cursor: pointer;
+  line-height: 1.6;
+}
+.role-list summary span {
+  font-weight: 600;
+}
+.role-list small {
+  margin-inline-start: 10px;
+}
+.role-list ul {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+}
+.role-list li {
+  padding: 3px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

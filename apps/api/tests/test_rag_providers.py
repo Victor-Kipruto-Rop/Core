@@ -1,5 +1,6 @@
 """Provider boundary tests; these never contact external model services."""
 
+import litellm
 import pytest
 from litellm.types.utils import Choices, Message, ModelResponse, Usage
 from platform_api.rag.providers import (
@@ -10,6 +11,10 @@ from platform_api.rag.providers import (
     stream_chat,
 )
 from platform_shared import Settings
+
+
+def test_provider_disables_sdk_message_logging() -> None:
+    assert litellm.turn_off_message_logging is True
 
 
 def _response() -> ModelResponse:

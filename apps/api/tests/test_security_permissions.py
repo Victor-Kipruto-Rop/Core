@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 from platform_api.api.v1.endpoints.security import (
     ApiKeyCreate,
     ServiceAccountCreate,
@@ -18,7 +18,13 @@ from platform_api.core.workspace_context import (
     WorkspaceContext,
     require_workspace_permission,
 )
-from platform_api.models.auth import ApiKey, ApiKeyPermission, ServiceAccountPermission
+from platform_api.models.audit import AuditLog
+from platform_api.models.auth import (
+    ApiKey,
+    ApiKeyPermission,
+    ServiceAccount,
+    ServiceAccountPermission,
+)
 from platform_shared.config import get_settings
 
 
@@ -163,16 +169,19 @@ async def test_api_key_creation_persists_only_requested_scopes(
         commit=AsyncMock(),
         refresh=AsyncMock(side_effect=refresh),
     )
+    headers = Response()
     response = await create_api_key(
         ApiKeyCreate(name="read-only automation", permission_keys=["datasets.read"]),
         context,
         session,
+        response=headers,
     )
 
     added = [call.args[0] for call in session.add.call_args_list]
     key = next(row for row in added if isinstance(row, ApiKey))
     grants = [row for row in added if isinstance(row, ApiKeyPermission)]
     assert response["data"]["key"] == "dp_live_one-time-secret"
+    assert headers.headers["Cache-Control"] == "no-store"
     assert key.workspace_id == context.workspace.id
     assert key.created_by == context.membership.user_id
     assert [grant.permission_id for grant in grants] == [permission.id]
@@ -188,6 +197,7 @@ async def test_api_key_creation_rejects_privilege_escalation() -> None:
             ApiKeyCreate(name="escalated", permission_keys=["datasets.read"]),
             context,
             session,
+            response=Response(),
         )
 
     assert error.value.status_code == 403
@@ -208,7 +218,7 @@ async def test_service_account_creation_persists_delegated_scopes() -> None:
 
     def add(row: object) -> None:
         nonlocal account_row
-        if not isinstance(row, ServiceAccountPermission):
+        if isinstance(row, ServiceAccount):
             account_row = row
 
     session = SimpleNamespace(
@@ -234,6 +244,11 @@ async def test_service_account_creation_persists_delegated_scopes() -> None:
     assert grants[0].service_account_id == account_row.id
     assert grants[0].permission_id == permission.id
     assert account_row.created_by == context.membership.user_id
+    audit = next(
+        row.args[0] for row in session.add.call_args_list if isinstance(row.args[0], AuditLog)
+    )
+    assert audit.action == "service_account.created"
+    assert audit.metadata_ == {}
 
 
 async def test_service_account_api_key_cannot_exceed_identity_scopes() -> None:
@@ -263,6 +278,7 @@ async def test_service_account_api_key_cannot_exceed_identity_scopes() -> None:
             ),
             context,
             session,
+            response=Response(),
         )
 
     assert error.value.status_code == 403

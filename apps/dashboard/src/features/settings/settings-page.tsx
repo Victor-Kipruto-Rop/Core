@@ -3,6 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { KeyRound, UserRound } from "lucide-react";
+import Link from "next/link";
+import { workspaceAISetupPath } from "../workspaces/workspace-entry-paths";
 import {
   AccessDenied,
   EmptyState,
@@ -10,14 +12,16 @@ import {
   LoadingState,
 } from "@/components/ui/feedback";
 import { Page, PageHeader, Section } from "@/components/ui/page";
-import { api } from "@/lib/api/client";
+import { api, type Workspace } from "@/lib/api/client";
 import { queryKeys } from "@/lib/query-keys";
 import { authNotify } from "@/lib/notifications/auth-events";
 import { useWorkspaceScope } from "../workspaces/hooks";
 import { NotificationSettings } from "../notifications/notification-settings";
+import { WorkspaceProfileEditor } from "./workspace-profile-editor";
+import { SessionManagement } from "./session-management";
 
 export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
-  const { workspace, permissions, accessQuery } =
+  const { workspace, permissions, accessQuery, workspaceQuery } =
     useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [inviteEmail, setInviteEmail] = useState("");
@@ -85,76 +89,101 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
     onError: () => authNotify.emit("WORKSPACE_INVITATION_REVOKE_FAILED"),
   });
 
-  if (!workspace)
+  if (workspaceQuery.isError || accessQuery.isError)
     return (
-      <div className="page-content">
-        <LoadingState label="Loading workspace settings" />
-      </div>
+      <Page>
+        <ErrorState
+          error={workspaceQuery.error ?? accessQuery.error}
+          onRetry={() => {
+            if (workspaceQuery.isError) void workspaceQuery.refetch();
+            if (accessQuery.isError) void accessQuery.refetch();
+          }}
+        />
+      </Page>
     );
-  if (!permissions.has("workspace.read"))
+  if (workspaceQuery.isPending || (workspace && accessQuery.isPending))
+    return (
+      <Page>
+        <LoadingState label="Checking workspace settings access" />
+      </Page>
+    );
+  if (!workspace || !permissions.has("workspace.read"))
     return (
       <Page>
         <AccessDenied href="/" />
       </Page>
     );
-  if (profileQuery.isPending || rolesQuery.isPending || accessQuery.isPending) {
-    return (
-      <Page>
-        <LoadingState label="Loading account and workspace settings" />
-      </Page>
-    );
-  }
-  if (profileQuery.isError)
-    return (
-      <Page>
-        <ErrorState
-          error={profileQuery.error}
-          onRetry={() => void profileQuery.refetch()}
-        />
-      </Page>
-    );
-  if (rolesQuery.isError)
-    return (
-      <Page>
-        <ErrorState
-          error={rolesQuery.error}
-          onRetry={() => void rolesQuery.refetch()}
-        />
-      </Page>
-    );
-  const currentRole = rolesQuery.data.find(
+  const currentRole = rolesQuery.data?.find(
     (role) => role.key === accessQuery.data?.role,
   );
   return (
     <Page>
       <PageHeader
         title="Settings"
-        description="Account and workspace access information."
+        description="Personal account and preferences are separate from settings shared by this workspace."
       />
       <Section
         title="Personal account"
         description="Identity is managed by your configured OpenID Connect provider."
       >
-        <div className="settings-card">
-          <span className="settings-icon">
-            <UserRound size={18} />
-          </span>
-          <div className="settings-content">
-            <strong>{profileQuery.data.display_name}</strong>
-            <span>{profileQuery.data.email}</span>
-            <small>
-              {profileQuery.data.email_verified
-                ? "Verified email"
-                : "Email verification status unavailable"}
-            </small>
+        {profileQuery.isPending ? (
+          <LoadingState label="Loading your account" />
+        ) : profileQuery.isError ? (
+          <ErrorState
+            error={profileQuery.error}
+            onRetry={() => void profileQuery.refetch()}
+          />
+        ) : (
+          <div className="settings-card">
+            <span className="settings-icon">
+              <UserRound size={18} />
+            </span>
+            <div className="settings-content">
+              <strong>{profileQuery.data.display_name}</strong>
+              <span>{profileQuery.data.email}</span>
+              <small>
+                {profileQuery.data.email_verified
+                  ? "Verified email"
+                  : "Email verification status unavailable"}
+              </small>
+            </div>
+            <form action="/api/auth/logout" method="post">
+              <button className="button button-secondary" type="submit">
+                Sign out
+              </button>
+            </form>
           </div>
-          <form action="/api/auth/logout" method="post">
-            <button className="button button-secondary" type="submit">
-              Sign out
-            </button>
-          </form>
-        </div>
+        )}
       </Section>
+      <WorkspaceProfileEditor
+        key={`${workspace.id}:${workspace.updated_at}`}
+        workspace={workspace}
+        canEdit={permissions.has("workspace.update")}
+        onSaved={(saved: Workspace) => {
+          queryClient.setQueryData<Workspace[]>(queryKeys.workspaces, (old) =>
+            old?.map((item) =>
+              item.id === saved.id ? { ...item, ...saved } : item,
+            ),
+          );
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.workspaces,
+          });
+        }}
+      />
+      {accessQuery.data?.role === "owner" &&
+        permissions.has("workspace.update") && (
+          <Section
+            title="AI model"
+            description="Connect or replace the model used by this workspace’s AI features."
+          >
+            <Link
+              className="button button-secondary"
+              href={workspaceAISetupPath(workspaceSlug)}
+            >
+              Manage AI provider
+            </Link>
+          </Section>
+        )}
       <Section
         title="Workspace access"
         description={`Your active membership in ${workspace.name}.`}
@@ -224,7 +253,7 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
                   onChange={(event) => setInviteRole(event.target.value)}
                   value={inviteRole}
                 >
-                  {rolesQuery.data
+                  {(rolesQuery.data ?? [])
                     .filter((role) => role.key !== "owner")
                     .map((role) => (
                       <option key={role.key} value={role.key}>
@@ -235,7 +264,12 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
               </label>
               <button
                 className="button button-primary"
-                disabled={createInvitationMutation.isPending}
+                disabled={
+                  createInvitationMutation.isPending ||
+                  !rolesQuery.data?.some(
+                    (role) => role.key === inviteRole && role.key !== "owner",
+                  )
+                }
                 type="submit"
               >
                 {createInvitationMutation.isPending
@@ -243,6 +277,12 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
                   : "Send invitation"}
               </button>
             </form>
+          )}
+          {rolesQuery.isError && (
+            <ErrorState
+              error={rolesQuery.error}
+              onRetry={() => void rolesQuery.refetch()}
+            />
           )}
           {permissions.has("members.read") && (
             <div className="permission-list" style={{ marginTop: 16 }}>
@@ -306,6 +346,7 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
           </a>
         )}
       </Section>
+      <SessionManagement />
       <Section title="Preferences">
         <div className="inline-alert info-alert">
           Theme preference is stored in this browser and can be changed from the

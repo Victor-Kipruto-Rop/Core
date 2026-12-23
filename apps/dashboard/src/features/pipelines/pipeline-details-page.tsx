@@ -725,6 +725,7 @@ export function PipelineDetailsPage({
         </Section>
       )}
       <Section
+        id="schedules"
         title="Schedules"
         description="Schedules use IANA timezones and durable occurrence records."
       >
