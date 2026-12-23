@@ -16,6 +16,7 @@ import { authNotify } from "@/lib/notifications/auth-events";
 import { useWorkspaceScope } from "../workspaces/hooks";
 import { NotificationSettings } from "../notifications/notification-settings";
 import { WorkspaceProfileEditor } from "./workspace-profile-editor";
+import { SessionManagement } from "./session-management";
 
 export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
   const { workspace, permissions, accessQuery, workspaceQuery } =
@@ -329,6 +330,7 @@ export function SettingsPage({ workspaceSlug }: { workspaceSlug: string }) {
           </a>
         )}
       </Section>
+      <SessionManagement />
       <Section title="Preferences">
         <div className="inline-alert info-alert">
           Theme preference is stored in this browser and can be changed from the
