@@ -65,3 +65,18 @@
   Next.js to Redis only through the isolated `auth_sessions` network; production
   deployments must configure `REDIS_URL` with the required authentication and
   TLS. See [flow 26](../../flowcharts/26-phase03-oidc-session-provisioning.md).
+
+- Dashboard session inventory follow-up: track new verified issuer/subject
+  sessions in a generation-scoped Redis sorted set. Inventory returns only
+  hashed opaque handles, current-session status, creation time and remaining
+  expiry, not browser tokens, browser/device guesses, or location. Creation
+  enforces a limit of 100 live tracked sessions per identity generation.
+  Expired or deleted records are pruned. A refresh preserves creation time
+  and renews the inventory entry under the existing fenced refresh operation.
+  Other-session revocation checks the authenticated caller and target within
+  one Redis operation, refuses the current session, and prevents an in-flight
+  refresh from resurrecting a deleted target. Settings → Dashboard sessions
+  distinguishes this application inventory from identity-provider session
+  management. Older sessions must sign in again for inventory; revocation of
+  all tracked sessions is not provider-wide logout or API credential revocation.
+  No provider-side metadata or device claims are inferred.
