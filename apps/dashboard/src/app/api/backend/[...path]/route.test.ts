@@ -20,6 +20,10 @@ vi.mock("@/lib/auth/token-refresh", () => ({
 
 import { GET, POST, PUT } from "./route";
 
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://core.example.test");
+});
+
 it("does not use a public development label to skip production API authentication", async () => {
   vi.stubEnv("APP_ENV", undefined);
   vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
@@ -37,6 +41,22 @@ it("does not use a public development label to skip production API authenticatio
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it("fails closed on state-changing requests if the production origin is missing", async () => {
+  vi.stubEnv("APP_ENV", "production");
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const response = await POST(
+    new NextRequest("https://untrusted.example.test/api/backend/workspaces", {
+      method: "POST",
+      headers: { origin: "https://untrusted.example.test" },
+    }),
+    { params: Promise.resolve({ path: ["workspaces"] }) },
+  );
+  expect(response.status).toBe(503);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -46,11 +66,11 @@ afterEach(() => {
 
 function request(path: string[]) {
   return new NextRequest(
-    "http://localhost:3001/api/backend/" + path.join("/"),
+    "https://core.example.test/api/backend/" + path.join("/"),
     {
       method: "POST",
       headers: {
-        origin: "http://localhost:3001",
+        origin: "https://core.example.test",
         "content-type": "application/json",
       },
       body: JSON.stringify({ token: "invite-token" }),
@@ -104,7 +124,7 @@ describe("backend invitation proxy", () => {
   it("rejects state-changing requests from a foreign origin", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const foreignRequest = new NextRequest(
-      "http://localhost:3001/api/backend/invitations/accept",
+      "https://core.example.test/api/backend/invitations/accept",
       {
         method: "POST",
         headers: {
@@ -123,7 +143,7 @@ describe("backend invitation proxy", () => {
   });
 
   it("accepts the configured public origin behind a container host", async () => {
-    vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dashboard.public.test");
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("API_BASE_URL", "http://api.example.test");
     sessionStoreMocks.readAuthSession.mockResolvedValue({
@@ -149,7 +169,7 @@ describe("backend invitation proxy", () => {
       {
         method: "POST",
         headers: {
-          origin: "http://localhost:3000",
+          origin: "https://dashboard.public.test",
           "content-type": "application/json",
         },
         body: JSON.stringify({
@@ -189,11 +209,11 @@ describe("backend invitation proxy", () => {
       );
     vi.stubGlobal("fetch", fetchMock);
     const updateRequest = new NextRequest(
-      "http://localhost:3001/api/backend/workspaces/workspace-1/onboarding/preferences",
+      "https://core.example.test/api/backend/workspaces/workspace-1/onboarding/preferences",
       {
         method: "PUT",
         headers: {
-          origin: "http://localhost:3001",
+          origin: "https://core.example.test",
           "content-type": "application/json",
         },
         body: JSON.stringify({ default_sync_mode: "full_refresh" }),
@@ -215,7 +235,7 @@ describe("backend invitation proxy", () => {
   });
 
   it("preserves an upstream 403 error instead of replacing it with a generic message", async () => {
-    vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dashboard.public.test");
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("API_BASE_URL", "http://api.example.test");
     sessionStoreMocks.readAuthSession.mockResolvedValue({
@@ -248,7 +268,7 @@ describe("backend invitation proxy", () => {
       {
         method: "POST",
         headers: {
-          origin: "http://localhost:3000",
+          origin: "https://dashboard.public.test",
           "content-type": "application/json",
         },
         body: JSON.stringify({ name: "Test", slug: "test" }),
@@ -473,7 +493,9 @@ describe("private storage stream proxy", () => {
       "stream",
     ];
     const response = await GET(
-      new NextRequest(`http://localhost:3001/api/backend/${path.join("/")}`),
+      new NextRequest(
+        `https://core.example.test/api/backend/${path.join("/")}`,
+      ),
       { params: Promise.resolve({ path }) },
     );
 
@@ -510,7 +532,9 @@ describe("authenticated notification stream proxy", () => {
     const path = ["workspaces", "workspace-id", "notifications", "stream"];
 
     const response = await GET(
-      new NextRequest(`http://localhost:3001/api/backend/${path.join("/")}`),
+      new NextRequest(
+        `https://core.example.test/api/backend/${path.join("/")}`,
+      ),
       { params: Promise.resolve({ path }) },
     );
 
@@ -533,7 +557,7 @@ describe("platform monitoring proxy", () => {
   function proxyGet(parts: string[], query = "") {
     return GET(
       new NextRequest(
-        `http://localhost:3001/api/backend/${parts.join("/")}${query}`,
+        `https://core.example.test/api/backend/${parts.join("/")}${query}`,
       ),
       {
         params: Promise.resolve({ path: parts }),
@@ -552,17 +576,15 @@ describe("platform monitoring proxy", () => {
 
   it("forwards the exact platform telemetry path and preserves upstream authorization", async () => {
     withSession();
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(
-        async () =>
-          new Response(
-            JSON.stringify({
-              error: { code: "ACCESS_DENIED", message: "Denied" },
-            }),
-            { status: 403, headers: { "content-type": "application/json" } },
-          ),
-      );
+    const fetchMock = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "ACCESS_DENIED", message: "Denied" },
+          }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        ),
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await proxyGet(
@@ -600,7 +622,7 @@ describe("platform monitoring proxy", () => {
     vi.stubGlobal("fetch", fetchMock);
     const path = ["monitoring", "platform", "alerts", "fixture", "silence"];
     const request = new NextRequest(
-      "http://localhost:3001/api/backend/" + path.join("/"),
+      "https://core.example.test/api/backend/" + path.join("/"),
       {
         method: "POST",
         headers: { origin: "https://unrelated.example" },

@@ -42,6 +42,25 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it("rejects callbacks without a configured production origin before consuming state", async () => {
+  vi.stubEnv("APP_ENV", "production");
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+  vi.stubEnv(
+    "NEXT_PUBLIC_KEYCLOAK_ISSUER",
+    "https://identity.example.test/realms/core",
+  );
+  const response = await GET(
+    new NextRequest(
+      "https://foreign.example.test/api/auth/callback?state=" +
+        state +
+        "&code=fixture",
+    ),
+  );
+  expect(response.status).toBe(503);
+  expect(response.headers.get("location")).toBeNull();
+  expect(sessionStoreMocks.consumeOidcTransaction).not.toHaveBeenCalled();
+});
+
 async function mockKeycloak(
   idTokenNonce: string,
   tokenStatus = 200,

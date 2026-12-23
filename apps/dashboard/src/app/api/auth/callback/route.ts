@@ -223,12 +223,18 @@ export async function GET(request: NextRequest) {
   const providerError = request.nextUrl.searchParams.get("error");
   const legacyTransactionCookie =
     state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `dp_oidc_tx_${state}` : null;
-  if (!issuer || !serverIssuer || !appOrigin) {
+  if (!appOrigin) {
+    return NextResponse.json(
+      { error: "AUTHENTICATION_CONFIGURATION_ERROR" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  if (!issuer || !serverIssuer) {
     return authFailure(
       request,
       "configuration_error",
       legacyTransactionCookie,
-      appOrigin ?? request.nextUrl.origin,
+      appOrigin,
     );
   }
   let transaction: OidcTransaction | null = null;

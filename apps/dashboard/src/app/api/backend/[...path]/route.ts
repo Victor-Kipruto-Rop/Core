@@ -138,7 +138,13 @@ async function forward(
     );
   }
 
-  const appOrigin = getPublicAppOrigin(request) ?? request.nextUrl.origin;
+  const appOrigin = getPublicAppOrigin(request);
+  if (!appOrigin) {
+    return NextResponse.json(
+      { message: "The public application origin is not configured." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   if (method !== "GET" && request.headers.get("origin") !== appOrigin) {
     return NextResponse.json(
       { message: "Request origin is not allowed." },

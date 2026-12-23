@@ -53,6 +53,13 @@ afterEach(() => {
 });
 
 describe("OIDC refresh", () => {
+  it("does not refresh under a missing production public origin", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+    expect((await POST(request())).status).toBe(403);
+    expect(sessionStoreMocks.readAuthSession).not.toHaveBeenCalled();
+  });
+
   it("requires an opaque session cookie", async () => {
     const response = await POST(
       new NextRequest("https://dashboard.example.test/api/auth/refresh", {

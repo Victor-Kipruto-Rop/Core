@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { storeOidcTransaction } from "./session-store";
+import { getServerEnvironment } from "./server-environment";
 
 export const OIDC_COOKIE_NAMES = {
   session: "dp_session",
@@ -17,13 +18,17 @@ export const LEGACY_OIDC_COOKIE_NAMES = {
 
 export const OIDC_CALLBACK_PATH = "/api/auth/callback";
 
+function localHttpAllowed(url: URL): boolean {
+  const environment = getServerEnvironment();
+  return (
+    (environment === "development" || environment === "testing") &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  );
+}
+
 export function secureAuthCookie(origin: string): boolean {
   const url = new URL(origin);
-  return !(
-    url.protocol === "http:" &&
-    process.env.NEXT_PUBLIC_APP_ENV === "development" &&
-    ["localhost", "127.0.0.1", "::1"].includes(url.hostname)
-  );
+  return !(url.protocol === "http:" && localHttpAllowed(url));
 }
 
 export type OidcTransaction = {
@@ -39,18 +44,13 @@ export function getKeycloakIssuer(): string | null {
 
   try {
     const issuer = new URL(configuredIssuer);
-    const localDevelopmentIssuer =
-      process.env.NEXT_PUBLIC_APP_ENV === "development" &&
-      ["localhost", "127.0.0.1", "::1"].includes(issuer.hostname);
     if (
       !["http:", "https:"].includes(issuer.protocol) ||
       issuer.username ||
       issuer.password ||
       issuer.search ||
       issuer.hash ||
-      (process.env.NODE_ENV === "production" &&
-        issuer.protocol !== "https:" &&
-        !localDevelopmentIssuer)
+      (issuer.protocol !== "https:" && !localHttpAllowed(issuer))
     ) {
       return null;
     }
@@ -83,14 +83,21 @@ export function getKeycloakServerIssuer(): string | null {
 }
 
 export function getPublicAppOrigin(request: NextRequest): string | null {
-  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL;
-  if (!configuredOrigin) return request.nextUrl.origin;
-
   try {
+    const environment = getServerEnvironment();
+    const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL;
+    if (!configuredOrigin) {
+      if (environment === "staging" || environment === "production")
+        return null;
+      const requestOrigin = new URL(request.nextUrl.origin);
+      if (
+        requestOrigin.protocol !== "https:" &&
+        !localHttpAllowed(requestOrigin)
+      )
+        return null;
+      return requestOrigin.origin;
+    }
     const origin = new URL(configuredOrigin);
-    const localDevelopmentOrigin =
-      process.env.NEXT_PUBLIC_APP_ENV === "development" &&
-      ["localhost", "127.0.0.1", "::1"].includes(origin.hostname);
     if (
       !["http:", "https:"].includes(origin.protocol) ||
       origin.username ||
@@ -98,9 +105,7 @@ export function getPublicAppOrigin(request: NextRequest): string | null {
       origin.pathname !== "/" ||
       origin.search ||
       origin.hash ||
-      (process.env.NODE_ENV === "production" &&
-        origin.protocol !== "https:" &&
-        !localDevelopmentOrigin)
+      (origin.protocol !== "https:" && !localHttpAllowed(origin))
     ) {
       return null;
     }
@@ -138,12 +143,18 @@ export async function createOidcAuthorizationRedirect(
 ): Promise<NextResponse> {
   const issuer = getKeycloakIssuer();
   const appOrigin = getPublicAppOrigin(request);
-  if (!issuer || !appOrigin) {
+  if (!appOrigin) {
+    return NextResponse.json(
+      { error: "AUTHENTICATION_CONFIGURATION_ERROR" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  if (!issuer) {
     console.error(
       "OIDC authorization could not start: issuer or public app origin is invalid",
     );
     return NextResponse.redirect(
-      new URL("/auth/error?reason=configuration_error", request.url),
+      new URL("/auth/error?reason=configuration_error", appOrigin),
     );
   }
 

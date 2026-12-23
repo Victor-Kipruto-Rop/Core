@@ -837,12 +837,23 @@ export function DashboardShell({
                   <DropdownMenu.Item
                     className="dropdown-item"
                     onSelect={() => {
-                      queryClient.clear();
-                      void fetch("/api/auth/logout", { method: "POST" })
-                        .then((response) => {
+                      void fetch("/api/auth/logout", {
+                        method: "POST",
+                        headers: { Accept: "application/json" },
+                      })
+                        .then(async (response) => {
                           if (!response.ok)
                             throw new Error("Logout request failed.");
-                          window.location.assign("/");
+                          const data: unknown = await response.json();
+                          if (
+                            !data ||
+                            typeof data !== "object" ||
+                            !("logout_url" in data) ||
+                            typeof data.logout_url !== "string"
+                          )
+                            throw new Error("Logout response was invalid.");
+                          queryClient.clear();
+                          window.location.assign(data.logout_url);
                         })
                         .catch(() => authNotify.emit("AUTH_LOGOUT_FAILED"));
                     }}
