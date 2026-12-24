@@ -127,6 +127,44 @@ async function mockWorkspaceApi(page: Page) {
     if (path.endsWith("/datasets/dataset-example/versions")) {
       return respond([]);
     }
+    if (path === `workspaces/${workspaces[0].id}/task-types`) {
+      return respond([
+        {
+          key: "control.start",
+          label: "Start",
+          category: "control",
+          description: "Mark the beginning of a pipeline branch.",
+          available: true,
+          required_config: [],
+        },
+        {
+          key: "control.end",
+          label: "End",
+          category: "control",
+          description: "Mark the end of a pipeline branch.",
+          available: true,
+          required_config: [],
+        },
+        {
+          key: "event.emit",
+          label: "Emit event",
+          category: "event",
+          description: "Write a workspace event to the durable outbox.",
+          available: true,
+          required_config: ["event_type"],
+        },
+      ]);
+    }
+    if (path === `workspaces/${workspaces[0].id}/onboarding`) {
+      return respond({
+        is_owner: false,
+        preferences: { default_sync_mode: "full_refresh" },
+        preferences_completed: true,
+        team_status: "skipped",
+        source_status: "skipped",
+        source_id: null,
+      });
+    }
     if (path.endsWith("/datasets/dataset-example")) {
       return respond(dataset);
     }
@@ -255,6 +293,11 @@ test("visual pipeline builder saves a real pipeline version through the API", as
       }),
   );
   let savedDefinition: unknown;
+  let draft = {
+    definition: { schema_version: 1, nodes: [], edges: [] } as Record<string, unknown>,
+    revision: 0,
+    updated_at: null as string | null,
+  };
   await page.route(
     "**/api/backend/workspaces/workspace-analytics/pipelines/pipeline-001**",
     async (route) => {
@@ -265,6 +308,23 @@ test("visual pipeline builder saves a real pipeline version through the API", as
           contentType: "application/json",
           body: JSON.stringify({ data }),
         });
+      if (path.endsWith("/draft")) {
+        if (route.request().method() === "PUT") {
+          const update = route.request().postDataJSON() as {
+            definition: Record<string, unknown>;
+            expected_revision: number;
+          };
+          if (update.expected_revision !== draft.revision) {
+            return route.fulfill({ status: 409, json: { error: { code: "RESOURCE_CONFLICT" } } });
+          }
+          draft = {
+            definition: update.definition,
+            revision: draft.revision + 1,
+            updated_at: new Date().toISOString(),
+          };
+        }
+        return reply(draft);
+      }
       if (path.endsWith("/versions") && route.request().method() === "POST") {
         const payload = route.request().postDataJSON() as {
           definition: unknown;
@@ -290,14 +350,14 @@ test("visual pipeline builder saves a real pipeline version through the API", as
   await page.goto("/w/analytics/pipelines/pipeline-001");
   await page.getByRole("button", { name: "Visual builder" }).click();
   await expect(page.getByLabel("Interactive pipeline canvas")).toBeVisible();
-  await page.getByRole("button", { name: "Emit event +" }).click();
+  await page.getByRole("button", { name: /^Emit event\b/ }).click();
   await page
     .locator(".react-flow__node")
     .filter({ hasText: "Emit event" })
     .click();
   await page
-    .getByRole("textbox", { name: "Task event type" })
-    .fill("pipeline.completed");
+    .getByRole("textbox", { name: "Task configuration JSON" })
+    .fill(JSON.stringify({ event_type: "pipeline.completed" }));
   await page.getByRole("button", { name: "Save version" }).click();
   await expect
     .poll(() => savedDefinition)
@@ -305,13 +365,14 @@ test("visual pipeline builder saves a real pipeline version through the API", as
       expect.objectContaining({
         schema_version: 1,
         nodes: expect.arrayContaining([
-          { id: "start", type: "control.start", config: {} },
-          { id: "end", type: "control.end", config: {} },
-          {
+          expect.objectContaining({ id: "start", type: "control.start", config: {} }),
+          expect.objectContaining({ id: "end", type: "control.end", config: {} }),
+          expect.objectContaining({
             id: expect.any(String),
             type: "event.emit",
             config: { event_type: "pipeline.completed" },
-          },
+            position: { x: expect.any(Number), y: expect.any(Number) },
+          }),
         ]),
         edges: [{ source: "start", target: "end" }],
       }),
@@ -571,6 +632,24 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
         onboarding_completed: onboardingCompleted,
       });
     }
+    if (path === `workspaces/${invitedWorkspace.id}/notifications`) {
+      return respond({
+        items: [],
+        total: 0,
+        limit: Number(url.searchParams.get("limit") ?? "25"),
+        offset: Number(url.searchParams.get("offset") ?? "0"),
+      });
+    }
+    if (path === `workspaces/${invitedWorkspace.id}/notifications/unread-count`) {
+      return respond({ count: 0 });
+    }
+    if (path === `workspaces/${invitedWorkspace.id}/notifications/stream`) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: ": ready\n\n",
+      });
+    }
     if (path === `workspaces/${invitedWorkspace.id}/onboarding/complete`) {
       onboardingCompleted = true;
       return respond({
@@ -596,7 +675,7 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Review and accept" }).click();
 
-  await expect(page).toHaveURL(/\/w\/research\/onboarding$/, {
+  await expect(page).toHaveURL(/\/onboarding\/research$/, {
     timeout: 20_000,
   });
   await expect(

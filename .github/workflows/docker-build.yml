@@ -16,10 +16,23 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Synthetic build configuration; no services or provider calls are started.
+      DAGSTER_S3_BUCKET: core-ci-dagster-fixture
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose config
-      - run: docker compose --profile full build api worker dashboard
+      - run: docker compose --project-name core-ci --profile full config --quiet
+      - run: docker compose --project-name core-ci --profile full build api worker scheduler dashboard keycloak minio
+      - name: Validate and build distributed step worker
+        run: |
+          docker compose --project-name core-ci -f docker-compose.yml -f docker-compose.distributed.yml --profile full --profile distributed config --quiet
+          docker compose --project-name core-ci -f docker-compose.yml -f docker-compose.distributed.yml --profile full --profile distributed build dagster-step-worker
+      - name: Record built image identities
+        run: |
+          docker image inspect --format '{{.RepoTags}} {{.Id}}' \
+            data-platform-api:local data-platform-dashboard:local core-ci-worker:latest \
+            core-ci-scheduler:latest core-keycloak:26.3.5 \
+            data-platform-minio:RELEASE.2025-10-15T17-29-55Z core-ci-dagster-step-worker:latest
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: data-platform-api:local
@@ -29,6 +42,36 @@ jobs:
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: data-platform-dashboard:local
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: core-ci-worker:latest
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: core-ci-scheduler:latest
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: core-keycloak:26.3.5
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: data-platform-minio:RELEASE.2025-10-15T17-29-55Z
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: core-ci-dagster-step-worker:latest
           format: table
           exit-code: "1"
           severity: CRITICAL

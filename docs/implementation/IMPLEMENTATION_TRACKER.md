@@ -64,3 +64,17 @@ Latest local-provider acceptance supersedes the initial failed-provider state be
 A bounded Qdrant-only 100k-vector synthetic benchmark now provides a partial scale datapoint: 1,204 inserts/s, 54 ms p50 / 76 ms p95 search latency and 100% exact-match recall@1. It does not establish semantic quality, end-to-end indexing throughput, representative peak resource use or 1m-vector performance; see the Phase 12/13 test reports.
 
 The next paragraph is a historical pre-provider-availability snapshot: it records an authenticated upload and persisted abstention while Ollama was unavailable. It is superseded by the populated local-provider acceptance above, which verified real Ollama indexing/search, cited answer generation and restart persistence. The earlier order-sensitive config failures and 66% coverage result remain historical; current targeted and repository checks are recorded in the phase test reports.
+
+## Release candidate maintenance — 2026-12-24
+
+The candidate's Google Drive extraction now follows empty listing pages with
+continuation tokens and rejects repeated tokens. The focused connector suite
+passed 45 tests; controlled failures reproduced before the fix. The local
+non-Docker regression executed 596 passing tests, with 12 opt-in infrastructure
+checks skipped and 9 integration-marked tests deselected. Its coverage was
+67.57%, below the unchanged 70% gate, so this run is not a green release check.
+Ruff, formatting, and Pyright passed. Base and distributed Compose configuration
+rendered with the verified Compose binary; the Docker Build workflow now
+targets every custom build service (seven images) and retains the critical
+vulnerability gate. Actual builds/scans, authorized provider access, hosted
+checks, authenticated staging and the remaining release gates are not complete.

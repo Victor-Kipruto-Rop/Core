@@ -146,6 +146,33 @@ describe("OIDC authorization redirects", () => {
     );
   });
 
+  it("requires explicit TLS origin and issuer for staging even with a development public label", async () => {
+    vi.stubEnv("APP_ENV", "staging");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+    vi.stubEnv(
+      "NEXT_PUBLIC_KEYCLOAK_ISSUER",
+      "http://localhost:8080/realms/core",
+    );
+    const request = new NextRequest(
+      "https://attacker.example.test/api/auth/login",
+    );
+    expect(getPublicAppOrigin(request)).toBeNull();
+    expect(getKeycloakIssuer()).toBeNull();
+    expect(secureAuthCookie("http://localhost:3000")).toBe(true);
+    expect(
+      (await createOidcAuthorizationRedirect(request, "auth")).status,
+    ).toBe(503);
+    expect(storeOidcTransaction).not.toHaveBeenCalled();
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://core.example.test");
+    vi.stubEnv(
+      "NEXT_PUBLIC_KEYCLOAK_ISSUER",
+      "https://id.example.test/realms/core",
+    );
+    expect(getPublicAppOrigin(request)).toBe("https://core.example.test");
+    expect(getKeycloakIssuer()).toBe("https://id.example.test/realms/core");
+  });
+
   it("keeps cookies secure for a nonlocal HTTP origin", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     expect(secureAuthCookie("http://dashboard.example.test")).toBe(true);
@@ -153,6 +180,7 @@ describe("OIDC authorization redirects", () => {
 
   it("allows an HTTP loopback issuer only for explicitly configured local development", () => {
     vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("APP_ENV", "development");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",

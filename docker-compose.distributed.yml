@@ -1,7 +1,12 @@
 services:
   api:
     environment:
+      ORCHESTRATION_EXECUTION_MODE: distributed
       RAW_STORAGE_BACKEND: s3
+      DAGSTER_S3_BUCKET: ${DAGSTER_S3_BUCKET:?Set a private shared Dagster output bucket}
+      DAGSTER_POSTGRES_DB: ${DAGSTER_POSTGRES_DB:-data_platform_dagster}
+      DAGSTER_POSTGRES_SSLMODE: ${DAGSTER_POSTGRES_SSLMODE:-prefer}
+      DAGSTER_POSTGRES_URL: ${DAGSTER_POSTGRES_URL:-}
 
   worker:
     entrypoint: ["/bin/sh", "/workspace/dagster-distributed/entrypoint.sh"]
@@ -68,7 +73,7 @@ services:
       DAGSTER_POSTGRES_DB: ${DAGSTER_POSTGRES_DB:-data_platform_dagster}
       DAGSTER_POSTGRES_SSLMODE: ${DAGSTER_POSTGRES_SSLMODE:-prefer}
       DAGSTER_POSTGRES_URL: ${DAGSTER_POSTGRES_URL:-}
-      QDRANT_URL: http://qdrant:6333
+      QDRANT_URL: ${QDRANT_URL_DOCKER:-http://qdrant:6333}
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL_DOCKER:-http://minio:9000}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-data-platform}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-development-only}
@@ -82,6 +87,27 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/data-platform}
       OIDC_SERVER_ISSUER: ${OIDC_SERVER_ISSUER:-http://keycloak:8080/realms/data-platform}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:-data-platform-api}
+      APP_NAME: ${APP_NAME:-Core API}
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      API_BASE_URL: ${API_BASE_URL:-http://localhost:8000}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:3001}
+      SMTP_HOST: ${SMTP_HOST_DOCKER:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@data-platform.local}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+      ORCHESTRATION_MAX_PARALLEL_TASKS: ${ORCHESTRATION_MAX_PARALLEL_TASKS:-8}
+      ORCHESTRATION_MAX_PARALLEL_RUNS: ${ORCHESTRATION_MAX_PARALLEL_RUNS:-16}
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-}
+      REDIS_URL: ${REDIS_URL_DOCKER:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      NOTIFICATION_WEBHOOK_ALLOWED_HOSTS: ${NOTIFICATION_WEBHOOK_ALLOWED_HOSTS:-}
+      NOTIFICATION_DELIVERY_MAX_ATTEMPTS: ${NOTIFICATION_DELIVERY_MAX_ATTEMPTS:-5}
+      NOTIFICATION_DELIVERY_LOCK_SECONDS: ${NOTIFICATION_DELIVERY_LOCK_SECONDS:-120}
     volumes:
       - ./infrastructure/dagster/distributed:/workspace/dagster-distributed:ro
     depends_on:

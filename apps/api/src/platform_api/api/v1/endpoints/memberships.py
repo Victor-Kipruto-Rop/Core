@@ -676,6 +676,11 @@ async def list_members(
     }
 
 
+def _require_owner_management_authority(role: Role, context: WorkspaceContext) -> None:
+    if role.key == "owner" and (context.role is None or context.role.key != "owner"):
+        raise HTTPException(status_code=403, detail="Only a workspace owner may manage an owner")
+
+
 @router.patch("/members/{membership_id}")
 async def update_member(
     membership_id: UUID,
@@ -698,6 +703,7 @@ async def update_member(
         raise HTTPException(status_code=409, detail="Removed members must be invited again")
 
     current_role = await _membership_role(membership, context.workspace.id, session)
+    _require_owner_management_authority(current_role, context)
     next_role = current_role
     if payload.role_key is not None:
         next_role = await session.scalar(
@@ -793,6 +799,7 @@ async def remove_member(
         return
 
     role = await _membership_role(membership, context.workspace.id, session)
+    _require_owner_management_authority(role, context)
     if role.key == "owner" and membership.status == "active" and membership.suspended_at is None:
         remaining_owners = await _active_owner_count(
             context.workspace.id,

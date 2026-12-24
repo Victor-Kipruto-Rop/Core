@@ -42,6 +42,25 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it("rejects callbacks without a configured production origin before consuming state", async () => {
+  vi.stubEnv("APP_ENV", "production");
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+  vi.stubEnv(
+    "NEXT_PUBLIC_KEYCLOAK_ISSUER",
+    "https://identity.example.test/realms/core",
+  );
+  const response = await GET(
+    new NextRequest(
+      "https://foreign.example.test/api/auth/callback?state=" +
+        state +
+        "&code=fixture",
+    ),
+  );
+  expect(response.status).toBe(503);
+  expect(response.headers.get("location")).toBeNull();
+  expect(sessionStoreMocks.consumeOidcTransaction).not.toHaveBeenCalled();
+});
+
 async function mockKeycloak(
   idTokenNonce: string,
   tokenStatus = 200,
@@ -127,7 +146,7 @@ function callbackRequest(returnTo = "/w/acme") {
 
 describe("OIDC callback", () => {
   it("accepts a signed ID token with the expected claims and clears flow cookies", async () => {
-    const { fetchMock } = await mockKeycloak(nonce);
+    const { fetchMock, issuer } = await mockKeycloak(nonce);
 
     const response = await GET(callbackRequest());
 
@@ -155,10 +174,13 @@ describe("OIDC callback", () => {
             cookie.value === "test-refresh-token",
         ),
     ).toBe(false);
-    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith({
-      accessToken: "test-access-token",
-      refreshToken: "test-refresh-token",
-    });
+    expect(sessionStoreMocks.createAuthSession).toHaveBeenCalledWith(
+      {
+        accessToken: "test-access-token",
+        refreshToken: "test-refresh-token",
+      },
+      { issuer, subject: "test-user" },
+    );
     expect(
       fetchMock.mock.calls.some(
         ([url, init]) =>

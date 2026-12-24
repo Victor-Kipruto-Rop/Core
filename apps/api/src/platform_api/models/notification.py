@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -43,6 +44,20 @@ class Notification(Base, UUIDMixin, TimestampMixin):
             "user_id",
             "workspace_id",
             "read_at",
+        ),
+        Index(
+            "ix_notification_workspace_recipient_created",
+            "workspace_id",
+            "user_id",
+            "archived_at",
+            text("created_at DESC"),
+        ),
+        Index(
+            "ix_notification_workspace_recipient_unread",
+            "workspace_id",
+            "user_id",
+            text("created_at DESC"),
+            postgresql_where=text("read_at IS NULL AND archived_at IS NULL"),
         ),
     )
 

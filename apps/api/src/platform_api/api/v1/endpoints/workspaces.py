@@ -1,14 +1,18 @@
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from secrets import token_urlsafe
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from platform_shared import get_settings
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
 from ....core.auth import Principal, get_principal
+from ....core.credential_crypto import CredentialCryptoError, encrypt_credential_value
 from ....core.exceptions import ConflictError, ResourceNotFound
 from ....core.workspace_context import (
     WorkspaceContext,
@@ -16,14 +20,24 @@ from ....core.workspace_context import (
 )
 from ....database.session import get_db_session
 from ....models.audit import AuditLog, OutboxEvent
-from ....models.auth import WorkspaceInvitation
-from ....models.connector import DataSource
+from ....models.auth import CredentialVersion, WorkspaceInvitation
+from ....models.connector import Credential, DataSource
 from ....models.core import User, Workspace, WorkspaceMembership
 from ....models.dataset import Dataset
 from ....models.pipeline import Pipeline, PipelineRun
+from ....rag.connection import (
+    ProviderConnectionError,
+    ProviderCredentialInput,
+    ProviderSelectionInput,
+    WorkspaceAISelection,
+    WorkspaceModel,
+    discover_models,
+)
+from ....rag.providers import ChatMessage, LLMProviderError, stream_chat
 from ....repositories.workspaces import WorkspaceRepository
 from ....schemas.common import PaginatedResponse, Pagination, ResponseMeta
 from ....schemas.workspaces import (
+    WorkspaceAIConnectionStatus,
     WorkspaceCreate,
     WorkspaceOnboardingPreferences,
     WorkspaceOnboardingStateResponse,
@@ -60,6 +74,17 @@ def _workspace_setup_state(workspace: Workspace) -> WorkspaceSetupState:
                 "message": "Workspace setup state is invalid. Contact a workspace administrator.",
             },
         ) from exc
+
+
+def _ai_status(setup: WorkspaceSetupState) -> WorkspaceAIConnectionStatus | None:
+    selection = setup.ai_selection
+    if selection is None:
+        return None
+    return WorkspaceAIConnectionStatus(
+        provider=selection.provider,
+        model=selection.model,
+        verified_at=selection.verified_at,
+    )
 
 
 def _save_workspace_setup(workspace: Workspace, setup: WorkspaceSetupState) -> None:
@@ -234,7 +259,9 @@ async def create_workspace(
     if user.disabled_at is not None or user.status != "active":
         raise HTTPException(status_code=403, detail="Account is disabled")
     settings = dict(payload.settings)
-    settings["workspace_setup"] = WorkspaceSetupState().model_dump(mode="json")
+    settings["workspace_setup"] = WorkspaceSetupState(ai_workspace_only=True).model_dump(
+        mode="json"
+    )
     workspace = Workspace(
         **payload.model_dump(exclude={"settings"}),
         settings=settings,
@@ -326,6 +353,8 @@ async def get_workspace_onboarding(
     setup = _workspace_setup_state(context.workspace)
     state = WorkspaceOnboardingStateResponse(
         is_owner=context.role is not None and context.role.key == "owner",
+        ai_connection_enabled=get_settings().rag_llm_external_authorized,
+        ai_connection=_ai_status(setup),
         preferences=setup.preferences,
         preferences_completed=setup.preferences_completed,
         team_status=setup.team_status,
@@ -463,6 +492,8 @@ async def update_workspace_onboarding_step(
     return {
         "data": WorkspaceOnboardingStateResponse(
             is_owner=True,
+            ai_connection_enabled=get_settings().rag_llm_external_authorized,
+            ai_connection=_ai_status(setup),
             preferences=setup.preferences,
             preferences_completed=setup.preferences_completed,
             team_status=setup.team_status,
@@ -471,6 +502,150 @@ async def update_workspace_onboarding_step(
         ).model_dump(mode="json"),
         "meta": {"request_id": context.correlation_id},
     }
+
+
+def _require_provider_setup(context: WorkspaceContext) -> WorkspaceMembership:
+    membership = _require_workspace_owner(context)
+    if not get_settings().rag_llm_external_authorized:
+        raise HTTPException(
+            503,
+            detail={
+                "code": "WORKSPACE_AI_NOT_ENABLED",
+                "message": "AI provider connections are not enabled on this Core installation.",
+            },
+        )
+    return membership
+
+
+@router.post("/{workspace_id}/onboarding/ai/models")
+async def list_workspace_ai_models(
+    workspace_id: UUID,
+    payload: ProviderCredentialInput,
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
+) -> dict[str, object]:
+    _require_provider_setup(context)
+    try:
+        models = await discover_models(payload.provider, payload.api_key.get_secret_value())
+    except ProviderConnectionError as exc:
+        raise HTTPException(
+            422, detail={"code": "WORKSPACE_AI_CATALOG_UNAVAILABLE", "message": str(exc)}
+        ) from None
+    return {"data": models, "meta": {"request_id": context.correlation_id}}
+
+
+@router.put("/{workspace_id}/onboarding/ai")
+async def connect_workspace_ai(
+    workspace_id: UUID,
+    payload: ProviderSelectionInput,
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    membership = _require_provider_setup(context)
+    key = payload.api_key.get_secret_value()
+    try:
+        models = await discover_models(payload.provider, key)
+        if payload.model not in models:
+            raise ProviderConnectionError("Choose a text model returned for this API key.")
+        config = get_settings().model_copy(
+            update={
+                "rag_llm_timeout_seconds": 8,
+                "rag_llm_max_output_tokens": 128,
+                "rag_llm_max_retries": 0,
+            }
+        )
+        has_text = False
+        completed = False
+        async with asyncio.timeout(9):
+            async for event in stream_chat(
+                [ChatMessage("user", "Respond with the single word Ready.")],
+                settings=config,
+                external_content_authorized=True,
+                workspace_model=WorkspaceModel(payload.provider, payload.model, key),
+            ):
+                has_text = has_text or bool(event.content.strip())
+                completed = completed or event.completion is not None
+        if not has_text or not completed:
+            raise ProviderConnectionError("The provider did not return a complete text response.")
+    except (ProviderConnectionError, LLMProviderError, TimeoutError):
+        raise HTTPException(
+            422,
+            detail={
+                "code": "WORKSPACE_AI_MODEL_NOT_VERIFIED",
+                "message": (
+                    "The selected model did not pass the connection test. "
+                    "Check your key, project permissions and provider usage limits."
+                ),
+            },
+        ) from None
+    workspace = await session.scalar(
+        select(Workspace)
+        .where(Workspace.id == workspace_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if workspace is None:
+        raise ResourceNotFound("The requested workspace was not found.")
+    setup = _workspace_setup_state(workspace)
+    now = datetime.now(UTC)
+    credential = Credential(
+        workspace_id=workspace.id,
+        name=f"Workspace AI ({payload.provider})",
+        credential_type=f"workspace-ai-{payload.provider}",
+        secret_reference=f"encrypted://credential/{token_urlsafe(16)}",
+        status="active",
+    )
+    session.add(credential)
+    await session.flush()
+    try:
+        encrypted, key_version = await encrypt_credential_value(key, workspace.id, credential.id)
+    except CredentialCryptoError:
+        await session.rollback()
+        raise HTTPException(503, "The credential vault is unavailable.") from None
+    credential.encryption_key_version = key_version
+    session.add(
+        CredentialVersion(
+            workspace_id=workspace.id,
+            credential_id=credential.id,
+            version_number=1,
+            encrypted_payload=encrypted,
+            encryption_key_version=key_version,
+            created_by=membership.user_id,
+            created_at=now,
+        )
+    )
+    if setup.ai_selection is not None:
+        await session.execute(
+            update(Credential)
+            .where(
+                Credential.id == setup.ai_selection.credential_id,
+                Credential.workspace_id == workspace.id,
+                Credential.credential_type == f"workspace-ai-{setup.ai_selection.provider}",
+            )
+            .values(status="disabled")
+        )
+    setup.ai_selection = WorkspaceAISelection(
+        provider=payload.provider, model=payload.model, credential_id=credential.id, verified_at=now
+    )
+    _save_workspace_setup(workspace, setup)
+    session.add(
+        AuditLog(
+            workspace_id=workspace.id,
+            actor_id=membership.user_id,
+            actor_type=context.principal.principal_type,
+            action="workspace.ai.model_verified",
+            resource_type="workspace",
+            resource_id=workspace.id,
+            outcome="success",
+            request_id=context.correlation_id,
+            change_summary="Workspace AI provider and model verified",
+            metadata_={"provider": payload.provider, "model": payload.model},
+            created_at=now,
+        )
+    )
+    await session.commit()
+    status = _ai_status(setup)
+    assert status is not None
+    return {"data": status.model_dump(mode="json"), "meta": {"request_id": context.correlation_id}}
 
 
 @router.get("/{workspace_id}/onboarding/readiness")
@@ -598,13 +773,29 @@ async def update_workspace(
     workspace_id: UUID,
     payload: WorkspaceUpdate,
     request: Request,
-    _context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
+    context: WorkspaceContext = Depends(require_workspace_permission("workspace.update")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    workspace = await WorkspaceRepository(session).get(workspace_id)
+    if {"name", "description"} & payload.model_fields_set:
+        workspace = await session.scalar(
+            select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+        )
+    else:
+        workspace = await WorkspaceRepository(session).get(workspace_id)
     if workspace is None:
         raise ResourceNotFound("The requested workspace was not found.")
     updates = payload.model_dump(exclude_unset=True)
+    if "name" in updates:
+        if payload.name is None or len(payload.name.strip()) < 2:
+            raise HTTPException(
+                status_code=422, detail="Enter a workspace name with at least two characters."
+            )
+        updates["name"] = payload.name.strip()
+    changed_profile_fields = [
+        field
+        for field in ("name", "description")
+        if field in updates and getattr(workspace, field) != updates[field]
+    ]
     if "settings" in updates:
         incoming_settings = payload.settings
         if incoming_settings is None:
@@ -617,6 +808,22 @@ async def update_workspace(
         updates["settings"] = settings
     for field, value in updates.items():
         setattr(workspace, field, value)
+    if changed_profile_fields:
+        session.add(
+            AuditLog(
+                workspace_id=workspace_id,
+                actor_id=context.membership.user_id if context.membership else None,
+                actor_type=context.principal.principal_type,
+                action="workspace.profile.updated",
+                resource_type="workspace",
+                resource_id=workspace_id,
+                outcome="success",
+                request_id=getattr(request.state, "correlation_id", None),
+                change_summary="Workspace profile updated.",
+                metadata_={"changed_fields": changed_profile_fields},
+                created_at=datetime.now(UTC),
+            )
+        )
     await session.commit()
     await session.refresh(workspace)
     return {

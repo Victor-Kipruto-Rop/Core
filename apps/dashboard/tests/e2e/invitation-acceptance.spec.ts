@@ -91,6 +91,24 @@ async function mockInvitationApi(
         onboarding_completed: true,
       });
     }
+    if (path === `workspaces/${workspace.id}/notifications`) {
+      return respond({
+        items: [],
+        total: 0,
+        limit: Number(url.searchParams.get("limit") ?? "25"),
+        offset: Number(url.searchParams.get("offset") ?? "0"),
+      });
+    }
+    if (path === `workspaces/${workspace.id}/notifications/unread-count`) {
+      return respond({ count: 0 });
+    }
+    if (path === `workspaces/${workspace.id}/notifications/stream`) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: ": ready\n\n",
+      });
+    }
     if (path === `workspaces/${workspace.id}/summary`) {
       return respond({
         data_sources: 0,

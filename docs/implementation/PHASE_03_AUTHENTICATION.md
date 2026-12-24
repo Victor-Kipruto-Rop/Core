@@ -65,3 +65,12 @@ authorized GitHub callback and production SMTP remain unverified. See the
 - Authentication textbox audit: `docs/frontend/AUTHENTICATION_TEXTBOX_AUDIT.md`.
 - Authentication icon presentation: Error pages use contextual outline icons in centered, transparent 48px slots; the restart-cookie glyph has no background. Theme switching and password visibility retain keyboard-operable controls. The phase remains IN_PROGRESS for the account-dependent flows above.
 - Legal extension: Keycloak and dashboard auth footers link to public legal-status routes. No approved Terms version or authoritative acceptance record exists; see `docs/legal/COMPLETION_REPORT.md`. Registration acceptance remains IN_PROGRESS.
+
+- Dashboard session inventory follow-up: Settings includes a server-backed
+  inventory of newly tracked Core dashboard sessions and confirmed per-session
+  sign-out. Older sessions require fresh sign-in; the inventory does not claim
+  device identity, IP, or provider-wide session coverage. Redis authorization
+  checks and targeted revocation are atomic and bound to verified issuer and
+  subject. The opt-in `session-inventory.integration.test.ts` uses disposable
+  Redis only (`CORE_TEST_SESSION_INVENTORY=1` with an explicitly isolated
+  `REDIS_URL`); live identity-provider acceptance remains a separate gate.

@@ -9,5 +9,7 @@ export default async function NotificationsPage({
   params: Promise<{ workspaceSlug: string }>;
 }) {
   const { workspaceSlug } = await params;
-  return <NotificationCenterPage workspaceSlug={workspaceSlug} />;
+  return (
+    <NotificationCenterPage key={workspaceSlug} workspaceSlug={workspaceSlug} />
+  );
 }

@@ -73,6 +73,73 @@ def integer(value: object, label: str, *, default: int) -> int:
     raise RuntimeError(f"Keycloak returned an invalid {label}")
 
 
+def otp_reset_branch(
+    executions: list[dict[str, object]],
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Identify the stock conditional branch by its providers, not a localized alias."""
+    matches = [
+        (index, step)
+        for index, step in enumerate(executions)
+        if step.get("providerId") == "reset-otp"
+    ]
+    if len(matches) != 1:
+        raise RuntimeError("Expected exactly one stock OTP-reset execution in the copied flow")
+    index, step = matches[0]
+    level = step.get("level")
+    if type(level) is not int or level < 1:
+        raise RuntimeError("OTP-reset execution does not have a conditional parent")
+    parent_index = next(
+        (i for i in range(index - 1, -1, -1) if executions[i].get("level") == level - 1),
+        None,
+    )
+    if parent_index is None:
+        raise RuntimeError("OTP-reset execution does not have a conditional parent")
+    parent = executions[parent_index]
+    if parent.get("authenticationFlow") is not True or parent.get("requirement") not in {
+        "CONDITIONAL",
+        "DISABLED",
+    }:
+        raise RuntimeError("OTP-reset execution does not have a conditional parent")
+    children: list[dict[str, object]] = []
+    for child in executions[parent_index + 1 :]:
+        child_level = child.get("level")
+        if type(child_level) is not int:
+            raise RuntimeError("Invalid OTP-reset execution level")
+        if child_level < level:
+            break
+        children.append(child)
+    if (
+        len(children) != 2
+        or any(child.get("level") != level for child in children)
+        or {child.get("providerId") for child in children}
+        != {"conditional-user-configured", "reset-otp"}
+    ):
+        raise RuntimeError("OTP-reset branch contains unexpected authentication checks")
+    return parent, step
+
+
+def preserve_enrolled_mfa(flow_path: str, token: str) -> None:
+    """Password recovery is not authorization to replace an enrolled authenticator."""
+    executions = objects(request_json(flow_path, access_token=token), "reset-flow executions")
+    parent, step = otp_reset_branch(executions)
+    # Disable the entire dedicated conditional branch. Leaving an enabled conditional
+    # subflow with its sole action disabled prevents the stock reset flow from completing.
+    # Never disable a branch containing another authentication check.
+    for execution in (parent, step):
+        if execution.get("requirement") != "DISABLED":
+            request_json(
+                flow_path,
+                method="PUT",
+                payload={**execution, "requirement": "DISABLED"},
+                access_token=token,
+            )
+    verified = otp_reset_branch(
+        objects(request_json(flow_path, access_token=token), "reset-flow executions")
+    )
+    if any(item.get("requirement") != "DISABLED" for item in verified):
+        raise RuntimeError("Could not verify that password recovery preserves enrolled MFA")
+
+
 def configure(base_url: str, realm: str, token: str) -> None:
     realm_url = f"{base_url}/admin/realms/{quote(realm, safe='')}"
     realm_data = json_object(request_json(realm_url, access_token=token), "realm representation")
@@ -221,6 +288,7 @@ def configure(base_url: str, realm: str, token: str) -> None:
                 payload=payload,
                 access_token=token,
             )
+    preserve_enrolled_mfa(flow_path, token)
     listeners = string_list(realm_data.get("eventsListeners"), "event-listener settings")
     enabled_types = string_list(realm_data.get("enabledEventTypes"), "event-type settings")
     reset_events = [

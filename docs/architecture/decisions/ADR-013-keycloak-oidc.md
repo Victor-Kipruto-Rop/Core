@@ -15,6 +15,10 @@
   their own backup and validation. See the
   [Keycloak recovery-code support announcement](https://www.keycloak.org/2025/10/recovery-codes)
   and [26.3 upgrade guide](https://www.keycloak.org/docs/26.3.5/upgrading/).
+- Fresh realm recovery setup: Discover the copied conditional OTP subflow by
+  its execution hierarchy, not its display name. Keycloak may label the
+  same flow Conditional 2FA. If the required gate and OTP form are absent
+  or ambiguous, leave the active browser flow unchanged.
 - MFA enrollment audit follow-up (2026-12-09): Keep enrollment conditional
   through per-user Keycloak required actions instead of forcing it on every
   account. The recovery-code setup script enables the `UPDATE_TOTP` event and
@@ -65,3 +69,31 @@
   Next.js to Redis only through the isolated `auth_sessions` network; production
   deployments must configure `REDIS_URL` with the required authentication and
   TLS. See [flow 26](../../flowcharts/26-phase03-oidc-session-provisioning.md).
+
+- Dashboard session inventory follow-up: track new verified issuer/subject
+  sessions in a generation-scoped Redis sorted set. Inventory returns only
+  hashed opaque handles, current-session status, creation time and remaining
+  expiry, not browser tokens, browser/device guesses, or location. Creation
+  enforces a limit of 100 live tracked sessions per identity generation.
+  Expired or deleted records are pruned. A refresh preserves creation time
+  and renews the inventory entry under the existing fenced refresh operation.
+  Other-session revocation checks the authenticated caller and target within
+  one Redis operation, refuses the current session, and prevents an in-flight
+  refresh from resurrecting a deleted target. Settings → Dashboard sessions
+  distinguishes this application inventory from identity-provider session
+  management. Older sessions must sign in again for inventory; revocation of
+  all tracked sessions is not provider-wide logout or API credential revocation.
+  No provider-side metadata or device claims are inferred.
+
+- Password recovery / MFA boundary: the copied `core-reset-credentials` flow
+  must not replace an already-enrolled authenticator on the basis of an email
+  password-reset link. The configuration script identifies the dedicated stock
+  conditional OTP-reset branch by its exact child providers and disables that
+  branch and its reset action. Unexpected authentication checks stop configuration
+  rather than being disabled. Password reset retains enrolled TOTP and recovery
+  factors; lost-all-factor recovery remains an approved operator procedure.
+  Refresh and sign-in after recovery are separately verified; provider session
+  revocation does not imply an immediately revoked independently issued JWT.
+  The Core login-method selector uses a single native form with named submit
+  buttons, keyboard activation and accessible help text instead of inherited
+  click-only controls.

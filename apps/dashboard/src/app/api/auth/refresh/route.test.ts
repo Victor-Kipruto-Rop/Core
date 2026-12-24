@@ -13,7 +13,7 @@ const refreshMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/session-store", () => sessionStoreMocks);
 vi.mock("@/lib/auth/token-refresh", () => ({
-  refreshOidcSession: refreshMock,
+  refreshStoredOidcSession: refreshMock,
 }));
 
 import { OIDC_COOKIE_NAMES } from "@/lib/auth/oidc";
@@ -53,6 +53,13 @@ afterEach(() => {
 });
 
 describe("OIDC refresh", () => {
+  it("does not refresh under a missing production public origin", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+    expect((await POST(request())).status).toBe(403);
+    expect(sessionStoreMocks.readAuthSession).not.toHaveBeenCalled();
+  });
+
   it("requires an opaque session cookie", async () => {
     const response = await POST(
       new NextRequest("https://dashboard.example.test/api/auth/refresh", {
@@ -70,14 +77,8 @@ describe("OIDC refresh", () => {
 
     expect(response.status).toBe(200);
     expect(sessionStoreMocks.readAuthSession).toHaveBeenCalledWith(sessionId);
-    expect(refreshMock).toHaveBeenCalledWith(storedSession);
-    expect(sessionStoreMocks.updateAuthSession).toHaveBeenCalledWith(
-      sessionId,
-      {
-        accessToken: "new-access",
-        refreshToken: "new-refresh",
-      },
-    );
+    expect(refreshMock).toHaveBeenCalledWith(sessionId, storedSession);
+
     expect(response.cookies.get(OIDC_COOKIE_NAMES.session)?.value).toBe(
       sessionId,
     );
@@ -91,7 +92,6 @@ describe("OIDC refresh", () => {
     const response = await POST(request());
 
     expect(response.status).toBe(401);
-    expect(sessionStoreMocks.deleteAuthSession).toHaveBeenCalledWith(sessionId);
     expect(response.cookies.get(OIDC_COOKIE_NAMES.session)?.value).toBe("");
   });
 

@@ -42,7 +42,6 @@ import {
   readAuthSession,
   storeOidcTransaction,
   consumeOidcTransaction,
-  updateAuthSession,
 } from "./session-store";
 
 beforeEach(() => {
@@ -90,7 +89,6 @@ describe("Redis authentication session store", () => {
       { EX: 1800 },
     );
     await expect(readAuthSession(sessionId)).resolves.toEqual(session);
-    await expect(updateAuthSession(sessionId, session)).resolves.toBe(true);
 
     await deleteAuthSession(sessionId);
     await expect(readAuthSession(sessionId)).resolves.toBeNull();

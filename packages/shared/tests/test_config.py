@@ -1,6 +1,17 @@
+import os
+
 import pytest
 from platform_shared import Settings
 from pydantic import ValidationError
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production policy tests must not inherit the disposable CI services."""
+    fields = set(Settings.model_fields)
+    for name in tuple(os.environ):
+        if name.lower() in fields:
+            monkeypatch.delenv(name)
 
 
 def test_development_defaults_are_safe(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,7 +67,17 @@ def test_rag_comparison_models_are_parsed_and_unique() -> None:
         )
 
 
-def test_distributed_execution_requires_shared_s3_output_storage() -> None:
+def test_distributed_execution_requires_shared_s3_output_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "DATABASE_URL",
+        "POSTGRES_DB",
+        "RAW_STORAGE_BACKEND",
+        "DAGSTER_S3_BUCKET",
+        "DAGSTER_POSTGRES_DB",
+    ):
+        monkeypatch.delenv(name, raising=False)
     with pytest.raises(ValidationError, match="RAW_STORAGE_BACKEND=s3"):
         Settings(orchestration_execution_mode="distributed", _env_file=None)
     with pytest.raises(ValidationError, match="DAGSTER_S3_BUCKET"):

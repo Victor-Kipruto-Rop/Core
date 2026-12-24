@@ -30,7 +30,9 @@ from ....rag.analytical import (
     query_dataset_table,
 )
 from ....rag.analytical_source import AnalyticalSourceError, load_dataset_table
+from ....rag.connection import ProviderConnectionError, load_workspace_model
 from ....rag.generation import grounded_messages, has_sufficient_evidence, validate_answer_citations
+from ....rag.history import unavailable_run_ids
 from ....rag.prompts import render_prompt_template
 from ....rag.providers import (
     ChatCompletion,
@@ -88,24 +90,24 @@ def _conversation_payload(conversation: RAGConversation) -> dict[str, object]:
     }
 
 
-def _run_payload(run: RAGRun) -> dict[str, object]:
+def _run_payload(run: RAGRun, *, source_access_changed: bool = False) -> dict[str, object]:
     return {
         "id": str(run.id),
         "conversation_id": str(run.conversation_id),
         "query": run.query,
-        "answer": run.answer,
+        "answer": None if source_access_changed else run.answer,
         "status": run.status,
         "strategy": run.strategy,
         "top_k": run.top_k,
         "knowledge_base_ids": run.knowledge_base_ids,
-        "evidence": run.evidence,
-        "citations": run.citations,
+        "evidence": [] if source_access_changed else run.evidence,
+        "citations": [] if source_access_changed else run.citations,
         "provider": run.provider,
         "model": run.model,
         "input_tokens": run.input_tokens,
         "output_tokens": run.output_tokens,
         "latency_ms": run.latency_ms,
-        "error_type": run.error_type,
+        "error_type": "history_sources_unavailable" if source_access_changed else run.error_type,
         "prompt_template_id": str(run.prompt_template_id) if run.prompt_template_id else None,
         "created_at": run.created_at.isoformat(),
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
@@ -200,7 +202,7 @@ async def retrieve(
         "items": [
             {
                 "citation_id": node.node.node_id,
-                "text": node.node.get_content(),
+                "text": node.node.text,
                 "score": node.score,
                 "source": node.node.metadata,
             }
@@ -358,9 +360,10 @@ async def get_conversation(
             )
         ).all()
     )
+    unavailable = await unavailable_run_ids(session, context, runs)
     return {
         "conversation": _conversation_payload(conversation),
-        "turns": [_run_payload(run) for run in runs],
+        "turns": [_run_payload(run, source_access_changed=run.id in unavailable) for run in runs],
     }
 
 
@@ -382,6 +385,16 @@ async def answer_conversation(
     )
     if knowledge_bases is None:
         raise HTTPException(404, "One or more knowledge bases are unavailable")
+    try:
+        workspace_model = await load_workspace_model(
+            session,
+            workspace_id,
+            context.workspace.settings.get("workspace_setup"),
+        )
+    except ProviderConnectionError as exc:
+        raise HTTPException(
+            409, detail={"code": "WORKSPACE_AI_CONNECTION_REQUIRED", "message": str(exc)}
+        ) from None
     settings = get_settings()
     if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
         knowledge_bases,
@@ -448,7 +461,7 @@ async def answer_conversation(
     evidence: list[dict[str, object]] = [
         {
             "citation_id": node.node.node_id,
-            "text": node.node.get_content(),
+            "text": node.node.text,
             "score": node.score,
             "source": node.node.metadata,
         }
@@ -477,6 +490,7 @@ async def answer_conversation(
         completion = await complete_chat(
             grounded_messages(question, evidence, additional_instructions),
             external_content_authorized=external_content_authorized,
+            workspace_model=workspace_model,
         )
         evidence_by_id: dict[str, dict[str, object]] = {}
         for item in evidence:
@@ -557,6 +571,16 @@ async def stream_conversation_answer(
     )
     if knowledge_bases is None:
         raise HTTPException(404, "One or more knowledge bases are unavailable")
+    try:
+        workspace_model = await load_workspace_model(
+            session,
+            workspace_id,
+            context.workspace.settings.get("workspace_setup"),
+        )
+    except ProviderConnectionError as exc:
+        raise HTTPException(
+            409, detail={"code": "WORKSPACE_AI_CONNECTION_REQUIRED", "message": str(exc)}
+        ) from None
     settings = get_settings()
     if body.strategy in {"semantic", "hybrid"} and not query_embedding_is_authorized(
         knowledge_bases,
@@ -623,7 +647,7 @@ async def stream_conversation_answer(
     evidence: list[dict[str, object]] = [
         {
             "citation_id": node.node.node_id,
-            "text": node.node.get_content(),
+            "text": node.node.text,
             "score": node.score,
             "source": node.node.metadata,
         }
@@ -661,6 +685,7 @@ async def stream_conversation_answer(
         provider_stream = stream_chat(
             grounded_messages(question, evidence, additional_instructions),
             external_content_authorized=external_content_authorized,
+            workspace_model=workspace_model,
         )
         try:
             while True:

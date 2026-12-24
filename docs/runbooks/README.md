@@ -8,4 +8,9 @@
 - [Dashboard](dashboard.md)
 - [Frontend testing](../frontend/testing.md)
 
+- [Release gate](RELEASE_GATE.md)
+- [Backup and restore](BACKUP_AND_RESTORE.md)
+- [Disaster recovery](DISASTER_RECOVERY.md)
+- [Incident response](INCIDENT_RESPONSE.md)
+
 Planned: source outage, schema drift, replay, storage failure, indexing lag and incident response.

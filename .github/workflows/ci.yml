@@ -20,6 +20,11 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://phase14_test:phase14_test@127.0.0.1:5432/phase14_test
       PHASE14_TEST_DATABASE_URL: postgresql+asyncpg://phase14_test:phase14_test@127.0.0.1:5432/phase14_test
       QDRANT_URL: http://127.0.0.1:6333
+      S3_ENDPOINT_URL: http://127.0.0.1:9000
+      S3_ACCESS_KEY: data-platform
+      S3_SECRET_KEY: development-only
+      MYSQL_HOST: 127.0.0.1
+      MONGODB_HOST: 127.0.0.1
       PHASE12_REDIS_URL: redis://127.0.0.1:6379/14
       RUN_PHASE12_VECTOR_ACCEPTANCE: "1"
       RUN_PHASE13_RAG_ACCEPTANCE: "1"
@@ -66,15 +71,27 @@ jobs:
           cache: "pnpm"
       - run: uv sync --locked --all-packages
       - run: uv run alembic upgrade head
+      - run: uv run alembic check
       - run: pnpm install --frozen-lockfile
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
-      - run: uv run pytest
+      - name: Start isolated object-store and connector fixtures
+        run: docker compose -p core-ci-fixtures up -d --build --wait --wait-timeout 180 minio mysql mongodb
+      - name: Wait for Qdrant to answer
+        run: curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:6333/healthz
+      - name: Run Python suite with required services
+        run: uv run pytest
+        env:
+          REQUIRE_INFRASTRUCTURE: "1"
+          DATABASE_POOL_SIZE: "0"
+      - name: Stop isolated fixture containers
+        if: ${{ always() }}
+        run: docker compose -p core-ci-fixtures down
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm --filter @platform/dashboard exec playwright install --with-deps chromium
+      - run: pnpm --filter @platform/dashboard exec playwright install --with-deps chromium firefox
       - run: pnpm --filter @platform/dashboard brand:assets
       - run: make brand-check
       - run: pnpm build
