@@ -131,3 +131,65 @@ async def test_google_metadata_is_retained_when_download_is_disallowed(
     assert result[0]["content_state"] == "download_not_allowed"
     assert "content_base64" not in result[0]
     download.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_drive_extract_follows_empty_pages_and_preserves_resume_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from platform_api.connectors import google_drive
+
+    async def validation(url: str, **_: object) -> str:
+        return url
+
+    monkeypatch.setattr(google_drive, "validate_remote_url", validation)
+    tokens: list[str | None] = []
+
+    async def responder(request: httpx.Request) -> httpx.Response:
+        token = request.url.params.get("pageToken")
+        tokens.append(token)
+        pages = {
+            None: {"files": [], "nextPageToken": "first"},
+            "first": {
+                "files": [{"id": "file-1", "mimeType": "text/csv"}],
+                "nextPageToken": "empty",
+            },
+            "empty": {"files": [], "nextPageToken": "last"},
+            "last": {"files": [{"id": "file-2", "mimeType": "text/csv"}]},
+        }
+        return httpx.Response(200, json=pages[token])
+
+    connector = GoogleDriveConnector(
+        {"page_size": 1},
+        {"access_token": "fixture-token"},
+        transport=httpx.MockTransport(responder),
+    )
+    first = [batch async for batch in connector.extract(ExtractContext(checkpoint={}, limit=1))]
+    assert len(first) == 1
+    assert first[0].records == ({"id": "file-1", "mimeType": "text/csv"},)
+    assert first[0].next_checkpoint == {"page_token": "empty"}
+    resumed = [
+        batch
+        async for batch in connector.extract(ExtractContext(checkpoint=first[0].next_checkpoint))
+    ]
+    assert len(resumed) == 1
+    assert resumed[0].records == ({"id": "file-2", "mimeType": "text/csv"},)
+    assert resumed[0].next_checkpoint == {}
+    assert tokens == [None, "first", "empty", "last"]
+
+
+@pytest.mark.asyncio
+async def test_drive_extract_rejects_repeated_continuation_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connector = GoogleDriveConnector({}, {"access_token": "fixture"})
+    request = AsyncMock(
+        side_effect=[
+            httpx.Response(200, json={"files": [], "nextPageToken": "again"}),
+            httpx.Response(200, json={"files": [], "nextPageToken": "again"}),
+        ]
+    )
+    monkeypatch.setattr(connector, "_request", request)
+    with pytest.raises(ConnectorError, match="repeated"):
+        _ = [batch async for batch in connector.extract(ExtractContext(checkpoint={}))]
+    assert request.await_count == 2

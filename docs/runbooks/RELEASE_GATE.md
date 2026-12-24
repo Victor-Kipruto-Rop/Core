@@ -39,3 +39,20 @@ VPS. This helper does not replace the required hosted CI, image scans, staging
 identity and provider tests, or the release approval gate. It has not yet been
 run against Docker in the cloud sandbox; the daemon and required OS features
 are unavailable there.
+
+## Container build and scan coverage
+
+The Docker Build workflow must build and inspect each custom image configured
+by the base and distributed Compose files: API, dashboard, background worker,
+scheduler, Keycloak (including the Maven recovery-provider build), MinIO and
+distributed Dagster step worker. It records local image IDs and applies the
+existing critical-vulnerability failure policy to every named custom image.
+The distributed configuration uses a synthetic bucket name for configuration
+and build only. No services are started by this workflow. Verify the deployed
+third-party image digests and applicable vulnerability scans separately in
+the selected staging topology; a green custom-image workflow is not that
+evidence.
+
+The fixture runner's Dagster shared I/O test checks storage interoperability
+and checksum validation; it does not launch separate Dagster steps. Record
+actual worker and scheduler execution in staging independently.

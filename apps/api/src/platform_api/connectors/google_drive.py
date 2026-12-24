@@ -281,6 +281,7 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
     async def extract(self, context: ExtractContext) -> AsyncIterator[ConnectorResult]:
         token = await self._access_token()
         page_token = context.checkpoint.get("page_token")
+        seen_tokens: set[str] = {page_token} if isinstance(page_token, str) else set()
         emitted = 0
         while context.limit is None or emitted < context.limit:
             if context.cancellation_requested:
@@ -303,11 +304,23 @@ class GoogleDriveConnector(BaseConnector[GoogleDriveConfig]):
             response = await self._request(token, "files", params)
             payload = cast(Mapping[str, Any], response.json())
             files = cast(list[Mapping[str, object]], payload.get("files", []))
-            if not files:
-                return
-            emitted += len(files)
             next_token = payload.get("nextPageToken")
-            checkpoint = {"page_token": next_token} if isinstance(next_token, str) else {}
+            if isinstance(next_token, str) and next_token:
+                if next_token in seen_tokens:
+                    raise ConnectorError(
+                        "PAGINATION_LOOP", "Google Drive repeated a continuation token."
+                    )
+                seen_tokens.add(next_token)
+                checkpoint: dict[str, object] = {"page_token": next_token}
+            else:
+                checkpoint = {}
+            if not files:
+                # Drive can return an empty page before reaching the end of a listing.
+                if not checkpoint:
+                    return
+                page_token = checkpoint["page_token"]
+                continue
+            emitted += len(files)
             materialized = await self._include_file_contents(token, files)
             yield ConnectorResult(
                 tuple(materialized),
