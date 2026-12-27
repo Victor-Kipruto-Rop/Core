@@ -42,10 +42,13 @@ async def _verified_invitation_user(
     if principal.principal_type != "user" or not principal.email_verified:
         raise HTTPException(status_code=403, detail="A verified user identity is required")
     user = await session.scalar(
-        select(User).where(
+        select(User)
+        .where(
             User.external_identity_id == principal.subject,
             User.identity_issuer == principal.issuer,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         user is None
@@ -835,6 +838,7 @@ async def update_member(
             WorkspaceMembership.workspace_id == context.workspace.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Workspace member not found")
@@ -931,6 +935,7 @@ async def remove_member(
             WorkspaceMembership.workspace_id == context.workspace.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Workspace member not found")

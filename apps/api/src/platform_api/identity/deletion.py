@@ -133,6 +133,8 @@ async def revoke_upstream_sessions(subject: str, issuer: str) -> None:
 
 
 async def process_due_identity_deletions(limit: int = 10) -> dict[str, int]:
+    if not get_settings().identity_deletion_enabled:
+        return {"completed": 0, "retried": 0}
     completed = 0
     retried = 0
     async with SessionFactory() as session:

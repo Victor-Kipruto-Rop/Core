@@ -183,6 +183,8 @@ async def test_ownership_transfer_promotes_target_and_retains_previous_owner() -
         role="owner",
         role_id=uuid4(),
         authorization_version=4,
+        status="active",
+        suspended_at=None,
     )
     target = SimpleNamespace(
         id=uuid4(),
@@ -196,6 +198,7 @@ async def test_ownership_transfer_promotes_target_and_retains_previous_owner() -
     )
     owner_role = SimpleNamespace(key="owner", id=uuid4())
     administrator_role = SimpleNamespace(key="administrator", id=uuid4())
+    current.role_id = owner_role.id
     workspace = SimpleNamespace(id=workspace_id, status="active", deleted_at=None)
 
     def scalars_result(rows: list[object]) -> SimpleNamespace:

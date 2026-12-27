@@ -117,3 +117,17 @@ Close #64 from the actual isolated restore/recovery/rollback evidence only.
 The existing [backup and restore](BACKUP_AND_RESTORE.md) and
 [disaster recovery](DISASTER_RECOVERY.md) runbooks remain the production
 control framework; this local script does not replace them.
+
+### Legacy migration chain
+
+The legacy reconciliation adds seven migrations after `6f2a4c8d1b3e`.
+Test on an isolated, populated pilot clone before any release, not only an empty
+database. Include existing workspace owner permission grants and active,
+suspended and foreign project creator controls. At `f0e1d2c3b4a5`, seed
+synthetic projects before upgrading to `b1c2d3e4f5a6`; verify three environments
+per project and a grant only for an active creator in the same workspace.
+The `ae17f6a8b9c0` downgrade deliberately retains existing
+`workspace.delete` and `workspace.transfer_ownership` permissions and grants:
+the revision cannot distinguish pre-existing rows from rows it inserted.
+A disposable downgrade test does not establish operational rollback. Restore a
+verified pre-upgrade backup to fresh isolated stores instead.

@@ -301,10 +301,13 @@ async def create_workspace(
     if await repository.get_by_slug(payload.slug):
         raise ConflictError("A workspace with this slug already exists.")
     user = await session.scalar(
-        select(User).where(
+        select(User)
+        .where(
             User.external_identity_id == principal.subject,
             User.identity_issuer == principal.issuer,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if user is None:
         user = User(
@@ -1112,6 +1115,7 @@ async def transfer_workspace_ownership(
                 )
                 .order_by(WorkspaceMembership.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).all()
     )
@@ -1138,6 +1142,16 @@ async def transfer_workspace_ownership(
     }
     if "owner" not in roles or "administrator" not in roles:
         raise HTTPException(status_code=409, detail="Workspace ownership roles are unavailable.")
+
+    if (
+        current_owner.status != "active"
+        or current_owner.suspended_at is not None
+        or (current_owner.role_id is not None and current_owner.role_id != roles["owner"].id)
+        or (current_owner.role_id is None and current_owner.role != "owner")
+    ):
+        raise HTTPException(
+            status_code=409, detail="Workspace ownership changed. Refresh and retry."
+        )
 
     current_owner.role = "administrator"
     current_owner.role_id = roles["administrator"].id

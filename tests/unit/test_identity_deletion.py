@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Self
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -175,6 +175,9 @@ async def test_revoke_upstream_sessions_uses_provider_user_logout(
 async def test_worker_reschedules_provider_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        deletion, "get_settings", lambda: SimpleNamespace(identity_deletion_enabled=True)
+    )
     deletion_job = SimpleNamespace(
         id="test-job",
         status="pending",
@@ -201,3 +204,15 @@ async def test_worker_reschedules_provider_failures(
     assert deletion_job.last_error_code == "PROVIDER_UNAVAILABLE"
     assert deletion_job.available_at > before
     session.commit.assert_awaited_once()
+
+
+async def test_disabled_worker_does_not_read_or_delete_identity_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        deletion, "get_settings", lambda: SimpleNamespace(identity_deletion_enabled=False)
+    )
+    factory = Mock()
+    monkeypatch.setattr(deletion, "SessionFactory", factory)
+    assert await deletion.process_due_identity_deletions() == {"completed": 0, "retried": 0}
+    factory.assert_not_called()

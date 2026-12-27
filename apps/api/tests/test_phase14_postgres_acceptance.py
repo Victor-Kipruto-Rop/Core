@@ -100,6 +100,7 @@ async def phase14_scope(phase14_session: AsyncSession) -> AsyncIterator[Phase14S
             membership=SimpleNamespace(user_id=user_id),
             principal=SimpleNamespace(principal_type="user"),
             correlation_id=f"phase14-{uuid4().hex}",
+            workspace=workspace,
         ),
     )
     try:

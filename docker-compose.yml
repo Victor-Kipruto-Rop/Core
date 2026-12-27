@@ -340,6 +340,7 @@ services:
     init: true
     environment:
       <<: *core-backend-environment
+      IDENTITY_DELETION_ENABLED: ${IDENTITY_DELETION_ENABLED:-false}
       KEYCLOAK_DELETION_CLIENT_ID: ${KEYCLOAK_DELETION_CLIENT_ID:-}
       KEYCLOAK_DELETION_CLIENT_SECRET: ${KEYCLOAK_DELETION_CLIENT_SECRET:-}
       METRICS_ENABLED: "true"
@@ -450,6 +451,7 @@ services:
       ]
     environment:
       <<: *core-backend-environment
+      IDENTITY_DELETION_ENABLED: ${IDENTITY_DELETION_ENABLED:-false}
       KEYCLOAK_DELETION_CLIENT_ID: ${KEYCLOAK_DELETION_CLIENT_ID:-}
       KEYCLOAK_DELETION_CLIENT_SECRET: ${KEYCLOAK_DELETION_CLIENT_SECRET:-}
       METRICS_ENABLED: "true"

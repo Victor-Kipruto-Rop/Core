@@ -25,10 +25,13 @@ class DeleteAccountRequest(BaseModel):
 
 async def _synchronize_user(principal: Principal, session: AsyncSession) -> User:
     user = await session.scalar(
-        select(User).where(
+        select(User)
+        .where(
             User.external_identity_id == principal.subject,
             User.identity_issuer == principal.issuer,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if user is None:
         user = User(
@@ -217,15 +220,21 @@ async def delete_account(
         raise HTTPException(status_code=403, detail="A user identity is required")
 
     user = await session.scalar(
-        select(User).where(
+        select(User)
+        .where(
             User.external_identity_id == principal.subject,
             User.identity_issuer == principal.issuer,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if user is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    owns_workspace = await session.scalar(
+    if user.status != "active" or user.disabled_at is not None:
+        raise HTTPException(status_code=409, detail="Account is not active")
+
+    owner_query = (
         select(WorkspaceMembership.id)
         .outerjoin(Role, Role.id == WorkspaceMembership.role_id)
         .where(
@@ -238,7 +247,7 @@ async def delete_account(
         )
         .limit(1)
     )
-    if owns_workspace is not None:
+    if await session.scalar(owner_query) is not None:
         raise HTTPException(
             status_code=409,
             detail={
@@ -249,7 +258,8 @@ async def delete_account(
 
     settings = get_settings()
     if (
-        not settings.oidc_issuer
+        not settings.identity_deletion_enabled
+        or not settings.oidc_issuer
         or not settings.oidc_server_issuer
         or not settings.keycloak_deletion_client_id
         or not settings.keycloak_deletion_client_secret
@@ -266,12 +276,26 @@ async def delete_account(
     now = datetime.now(UTC)
     memberships = (
         await session.scalars(
-            select(WorkspaceMembership).where(
+            select(WorkspaceMembership)
+            .where(
                 WorkspaceMembership.user_id == user.id,
                 WorkspaceMembership.status != "removed",
             )
+            .order_by(WorkspaceMembership.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).all()
+    # A concurrent ownership transfer may have completed before the membership
+    # locks were acquired. Re-check using the current locked membership rows.
+    if await session.scalar(owner_query) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "ACCOUNT_OWNS_WORKSPACE",
+                "message": "Transfer workspace ownership before deleting this account.",
+            },
+        )
     for membership in memberships:
         session.add(
             AuditLog(
@@ -290,6 +314,7 @@ async def delete_account(
         )
         membership.status = "removed"
         membership.suspended_at = now
+        membership.authorization_version += 1
 
     user.status = "deleted"
     user.disabled_at = now

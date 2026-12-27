@@ -245,6 +245,7 @@ async def test_delete_account_anonymizes_profile_and_queues_identity_removal(
         lambda: SimpleNamespace(
             oidc_issuer="https://identity.example.test",
             oidc_server_issuer="https://identity.example.test",
+            identity_deletion_enabled=True,
             keycloak_deletion_client_id="core-delete",
             keycloak_deletion_client_secret=SecretStr("test-secret"),
         ),
@@ -265,9 +266,10 @@ async def test_delete_account_anonymizes_profile_and_queues_identity_removal(
         workspace_id=uuid4(),
         status="active",
         suspended_at=None,
+        authorization_version=3,
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[user, None]),
+        scalar=AsyncMock(side_effect=[user, None, None]),
         scalars=AsyncMock(return_value=SimpleNamespace(all=Mock(return_value=[membership]))),
         add=Mock(),
         commit=AsyncMock(),
@@ -297,6 +299,7 @@ async def test_delete_account_anonymizes_profile_and_queues_identity_removal(
     assert user.profile_metadata == {}
     assert membership.status == "removed"
     assert membership.suspended_at is not None
+    assert membership.authorization_version == 4
     assert result["data"] == {"deletion_status": "pending"}
     assert session.add.call_count == 2
     assert session.add.call_args_list[0].args[0].action == "account.deletion_requested"
@@ -308,7 +311,7 @@ async def test_delete_account_anonymizes_profile_and_queues_identity_removal(
 
 
 async def test_delete_account_requires_workspace_ownership_transfer() -> None:
-    user = SimpleNamespace(id=uuid4())
+    user = SimpleNamespace(id=uuid4(), status="active", disabled_at=None)
     session = SimpleNamespace(
         scalar=AsyncMock(side_effect=[user, uuid4()]),
         scalars=AsyncMock(),
@@ -338,8 +341,11 @@ async def test_delete_account_requires_workspace_ownership_transfer() -> None:
     session.commit.assert_not_awaited()
 
 
+@pytest.mark.parametrize("enabled,configured", [(True, False), (False, True)])
 async def test_delete_account_requires_identity_deletion_client(
     monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    configured: bool,
 ) -> None:
     monkeypatch.setattr(
         auth_endpoint,
@@ -347,12 +353,15 @@ async def test_delete_account_requires_identity_deletion_client(
         lambda: SimpleNamespace(
             oidc_issuer="https://identity.example.test",
             oidc_server_issuer="https://identity.example.test",
-            keycloak_deletion_client_id=None,
-            keycloak_deletion_client_secret=None,
+            identity_deletion_enabled=enabled,
+            keycloak_deletion_client_id="core-delete" if configured else None,
+            keycloak_deletion_client_secret=SecretStr("test-secret") if configured else None,
         ),
     )
     session = SimpleNamespace(
-        scalar=AsyncMock(side_effect=[SimpleNamespace(id=uuid4()), None]),
+        scalar=AsyncMock(
+            side_effect=[SimpleNamespace(id=uuid4(), status="active", disabled_at=None), None]
+        ),
         scalars=AsyncMock(),
         add=Mock(),
         commit=AsyncMock(),
@@ -378,6 +387,52 @@ async def test_delete_account_requires_identity_deletion_client(
     assert error.value.status_code == 503
     assert error.value.detail["code"] == "IDENTITY_DELETION_UNAVAILABLE"
     session.scalars.assert_not_awaited()
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
+
+
+async def test_delete_account_rechecks_ownership_after_membership_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        auth_endpoint,
+        "get_settings",
+        lambda: SimpleNamespace(
+            oidc_issuer="https://identity.example.test",
+            oidc_server_issuer="https://identity.example.test",
+            identity_deletion_enabled=True,
+            keycloak_deletion_client_id="core-delete",
+            keycloak_deletion_client_secret=SecretStr("test-secret"),
+        ),
+    )
+    user = SimpleNamespace(id=uuid4(), status="active", disabled_at=None)
+    membership = SimpleNamespace(id=uuid4(), status="active")
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[user, None, membership.id]),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=Mock(return_value=[membership]))),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+    principal = Principal(
+        "identity-1",
+        "user",
+        "identity-1",
+        "https://identity.example.test",
+        "member@example.test",
+        "Member",
+        email_verified=True,
+    )
+    with pytest.raises(HTTPException) as error:
+        await delete_account(
+            DeleteAccountRequest(confirmation="DELETE"),
+            SimpleNamespace(state=SimpleNamespace(correlation_id="request-race")),
+            principal,
+            session,
+        )
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "ACCOUNT_OWNS_WORKSPACE"
+    assert user.status == "active"
+    assert membership.status == "active"
     session.add.assert_not_called()
     session.commit.assert_not_awaited()
 

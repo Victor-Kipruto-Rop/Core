@@ -417,6 +417,9 @@ function StorageWorkspace({ workspaceSlug }: { workspaceSlug: string }) {
           queryKey: queryKeys.storageOverview(workspaceId),
         }),
       ]);
+      if (onboardingMode) {
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      }
     },
     onError: (error) => notify.fromError(error),
   });

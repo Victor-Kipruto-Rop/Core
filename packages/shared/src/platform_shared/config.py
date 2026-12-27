@@ -95,6 +95,7 @@ class Settings(BaseSettings):
     oidc_access_token_max_lifetime_seconds: int = Field(default=300, ge=60, le=3600)
     keycloak_admin_username: str | None = None
     keycloak_admin_password: SecretStr | None = None
+    identity_deletion_enabled: bool = False
     keycloak_deletion_client_id: str | None = None
     keycloak_deletion_client_secret: SecretStr | None = None
     dashboard_public_url: str = "http://localhost:3001"
@@ -229,6 +230,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
+        if self.identity_deletion_enabled and (
+            not self.oidc_issuer
+            or not self.oidc_server_issuer
+            or not self.keycloak_deletion_client_id
+            or not self.keycloak_deletion_client_secret
+            or not self.keycloak_deletion_client_secret.get_secret_value()
+        ):
+            raise ValueError("Identity deletion requires an explicitly configured identity client")
         if self.orchestration_execution_mode == "distributed":
             core_database_name = (
                 urlsplit(self.database_url).path.lstrip("/")

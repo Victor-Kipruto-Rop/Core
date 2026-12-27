@@ -95,5 +95,9 @@ jobs:
       - run: pnpm --filter @platform/dashboard brand:assets
       - run: make brand-check
       - run: pnpm build
+      - run: pnpm --filter @platform/marketing lint
+      - run: pnpm --filter @platform/marketing typecheck
+      - run: pnpm --filter @platform/marketing docs:validate
+      - run: pnpm --filter @platform/marketing build
       - run: pnpm test:e2e
       - run: docker compose config
