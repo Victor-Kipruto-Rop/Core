@@ -1,30 +1,56 @@
 flowchart TD
-    Created[Create workspace and owner membership in one transaction] --> Setup[Load resumable owner setup state]
-    Setup --> Owner{Active owner?}
-    Owner -->|No| Member[Continue member onboarding flow]
-    Owner -->|Yes| Preferences[Choose default sync mode]
+    Verified[Verified account opens standalone onboarding] --> Existing{Workspace exists?}
+    Existing -->|No| Kind[Choose individual or organization]
+    Kind --> Profile[Configure workspace and organization profile]
+    Profile --> Create[Create workspace and owner membership]
+    Create --> Route[Open /onboarding/workspace]
+    Existing -->|Yes| Access[Load selected workspace access]
+    Access --> Completed{Membership onboarding complete?}
+    Completed -->|Yes| Dashboard[Open workspace dashboard]
+    Completed -->|No| Route
+
+    Route --> Owner{Active owner?}
+    Owner -->|No| Member[Continue member onboarding]
+    Owner -->|Yes| WorkspaceProfile[Review or finish workspace profile]
+    WorkspaceProfile --> Preferences[Choose default source sync mode]
     Preferences --> SavePreferences[Persist preference and audit update]
     SavePreferences --> Team{Invite teammates now?}
     Team -->|Invite| Invitation[Create invitation and report email delivery]
     Team -->|Skip| TeamSkipped[Persist explicit team skip]
     Invitation --> TeamDecision[Persist team decision]
-    TeamSkipped --> SourceChoice
-    TeamDecision --> SourceChoice{Configure a data source?}
+    TeamSkipped --> Project
+    TeamDecision --> Project[Create first workspace-scoped project]
+    Project --> Infrastructure[Choose storage infrastructure provider]
+    Infrastructure --> SaveInfrastructure[Persist infrastructure selection]
+    SaveInfrastructure --> SourceChoice{Connect a data source?}
     SourceChoice -->|Skip| SourceSkipped[Persist explicit source skip]
     SourceChoice -->|Configure| Connector[Select executable connector with connection-test support]
-    Connector --> Credential[Optionally reference an authorized workspace credential]
+    Connector[Configure source at /onboarding/{workspaceSlug}/data-sources] --> Credential[Optionally reference an authorized workspace credential]
     Credential --> PersistSource[Save source, then mark setup pending]
     PersistSource --> Test[Run server-side connection test]
     Test --> TestPassed{Test passed?}
     TestPassed -->|No| Retry[Show error and allow retry or explicit skip]
     Retry --> Test
     TestPassed -->|Yes| SourceVerified[Persist tested source as connected]
-    SourceSkipped --> Review[Review workspace and validate readiness]
-    SourceVerified --> Review
+    SourceSkipped --> Destination
+    SourceVerified --> Destination{Configure a destination?}
+    Destination -->|Configure| Storage[Open /onboarding/{workspaceSlug}/storage in onboarding-only shell]
+    Destination -->|Skip| DestinationSkipped[Persist explicit destination skip]
+    Storage --> Pipeline
+    DestinationSkipped --> Pipeline{Create a first pipeline?}
+    Pipeline -->|Create| PipelineForm[Open /onboarding/{workspaceSlug}/pipelines for guided setup]
+    Pipeline -->|Skip| PipelineSkipped[Persist explicit pipeline skip]
+    PipelineForm --> Review
+    PipelineSkipped --> Review[Review workspace and validate readiness]
     Review --> Ready{Server readiness checks pass?}
     Ready -->|No| Resume[Show blockers and resume the relevant step]
+    Resume --> WorkspaceProfile
     Resume --> Preferences
-    Resume --> Team
+    Resume --> Project
+    Resume --> Infrastructure
     Resume --> SourceChoice
+    Resume --> Destination
+    Resume --> Pipeline
     Ready -->|Yes| Complete[Persist membership completion and audit event]
-    Complete --> Dashboard[Open workspace dashboard]
+    Complete --> Confirmation[Show setup completion confirmation]
+    Confirmation --> Dashboard[Open workspace dashboard]

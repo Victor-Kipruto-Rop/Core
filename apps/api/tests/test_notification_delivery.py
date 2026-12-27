@@ -401,7 +401,9 @@ async def test_smtp_delivery_reports_provider_acceptance(monkeypatch) -> None:
         title="Pipeline run failed",
         body="Review the run.",
     )
-    settings = SimpleNamespace(smtp_from="no-reply@example.test")
+    settings = SimpleNamespace(
+        smtp_from="no-reply@example.test", dashboard_public_url="https://core.example.test"
+    )
     send = MagicMock()
     monkeypatch.setattr(delivery, "get_settings", lambda: settings)
     monkeypatch.setattr(delivery, "send_smtp", send)
@@ -412,6 +414,8 @@ async def test_smtp_delivery_reports_provider_acceptance(monkeypatch) -> None:
     message = send.call_args.args[0]
     assert message["To"] == user.email
     assert message["Subject"] == "Core notification: Pipeline run failed"
+    assert message.get_body(preferencelist=("plain",)) is not None
+    assert message.get_body(preferencelist=("html",)) is not None
 
 
 async def _run_failed_delivery(

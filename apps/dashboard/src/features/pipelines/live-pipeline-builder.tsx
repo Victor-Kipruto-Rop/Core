@@ -15,7 +15,13 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Copy, Redo2, Search, Undo2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   api,
   type PipelineDraft,
@@ -381,6 +387,10 @@ export function LivePipelineBuilder({
   const [future, setFuture] = useState<BuilderSnapshot[]>([]);
   const [search, setSearch] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [connectionSource, setConnectionSource] = useState("");
+  const [connectionTarget, setConnectionTarget] = useState("");
+  const [connectionMessage, setConnectionMessage] = useState("");
+  const [connectionHasError, setConnectionHasError] = useState(false);
   const selected = nodes.find((node) => node.selected);
   const draftDefinition = useMemo(
     () => buildDraftDefinition(nodes, edges),
@@ -541,11 +551,29 @@ export function LivePipelineBuilder({
     ]);
     setDirty(true);
   };
-  const onConnect = (connection: Connection) => {
-    if (!connection.source || !connection.target) return;
+  const connectTasks = (connection: Connection): boolean => {
+    if (!connection.source || !connection.target) {
+      setConnectionMessage("Choose both tasks before connecting them.");
+      setConnectionHasError(true);
+      return false;
+    }
+    if (
+      edges.some(
+        (edge) =>
+          edge.source === connection.source &&
+          edge.target === connection.target,
+      )
+    ) {
+      setConnectionMessage("Those tasks are already connected.");
+      setConnectionHasError(true);
+      return false;
+    }
     if (wouldCreateCycle(edges, connection.source, connection.target)) {
-      notify.warning("Connections cannot create a circular dependency.");
-      return;
+      const message = "Connections cannot create a circular dependency.";
+      setConnectionMessage(message);
+      setConnectionHasError(true);
+      notify.warning(message);
+      return false;
     }
     saveSnapshot();
     const source = nodes.find((node) => node.id === connection.source);
@@ -563,6 +591,23 @@ export function LivePipelineBuilder({
       setEdges((current) => addEdge(connection, current));
     }
     setDirty(true);
+    setConnectionMessage(
+      `Connected ${source?.data.label ?? "task"} to ${nodes.find((node) => node.id === connection.target)?.data.label ?? "task"}.`,
+    );
+    setConnectionHasError(false);
+    return true;
+  };
+  const onConnect = (connection: Connection) => {
+    connectTasks(connection);
+  };
+  const onAccessibleConnect = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    connectTasks({
+      source: connectionSource,
+      target: connectionTarget,
+      sourceHandle: null,
+      targetHandle: null,
+    });
   };
   const removeSelected = () => {
     const selectedIds = new Set(
@@ -770,6 +815,63 @@ export function LivePipelineBuilder({
               Remove selected
             </button>
           </div>
+          <form
+            className="live-builder-accessible-connect"
+            aria-label="Connect tasks without dragging"
+            onSubmit={onAccessibleConnect}
+          >
+            <label>
+              Connect from task
+              <select
+                onChange={(event) => setConnectionSource(event.target.value)}
+                value={connectionSource}
+              >
+                <option value="">Choose a source task</option>
+                {nodes.map((node) => (
+                  <option key={node.id} value={node.id}>
+                    {node.data.label} ({node.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Connect to task
+              <select
+                onChange={(event) => setConnectionTarget(event.target.value)}
+                value={connectionTarget}
+              >
+                <option value="">Choose a target task</option>
+                {nodes.map((node) => (
+                  <option key={node.id} value={node.id}>
+                    {node.data.label} ({node.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className="button button-secondary" type="submit">
+              Connect tasks
+            </button>
+            <p
+              aria-atomic="true"
+              className={
+                !connectionHasError && connectionMessage ? undefined : "sr-only"
+              }
+              role="status"
+            >
+              {connectionHasError
+                ? "Connection controls ready"
+                : connectionMessage || "Connection controls ready"}
+            </p>
+            <p
+              aria-atomic="true"
+              className={
+                connectionHasError && connectionMessage ? undefined : "sr-only"
+              }
+              role="alert"
+            >
+              {connectionHasError ? connectionMessage : ""}
+            </p>
+          </form>
           <div
             className="live-builder-flow"
             aria-label="Interactive pipeline canvas"
@@ -807,7 +909,7 @@ export function LivePipelineBuilder({
             >
               <Background />
               <Controls />
-              <MiniMap pannable zoomable />
+              <MiniMap nodeColor="var(--color-input)" pannable zoomable />
             </ReactFlow>
           </div>
         </div>

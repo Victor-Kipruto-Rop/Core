@@ -19,11 +19,13 @@
 - The Playground provides prompt editing/selection, evaluation creation and runs, model selection/comparison, streamed answer text, and a cancel action.
 - Focused API and dashboard tests cover graph serialization, draft revision conflicts, task/template availability, prompt validation/selection, stream parsing/cancellation, and evaluation metrics. See the [Phase 14 test report](./PHASE_14_TEST_REPORT.md).
 
-## Remaining acceptance
+## Acceptance evidence and remaining gates
 
-- The two Phase 14 migrations have not been applied to isolated PostgreSQL, and live schema drift is not verified.
-- Performance thresholds, accessibility and browser end-to-end checks, draft concurrency/recovery, complete pipeline execution acceptance, and authorized external-provider acceptance remain open.
-- Phase 14 is not accepted. See the [Phase 14 checklist](./PHASE_14_CHECKLIST.md) and [completion status](./PHASE_14_COMPLETION_REPORT.md).
+- The persistent Compose database was backed up and advanced from Phase 14 revision `6f2a4c8d1b3e` through pending Phase 11 revision `7a11b2c3d4e5`. The current API image is deployed and healthy, and OpenAPI exposes the Phase 14 routes. `alembic check` reports no new upgrade operations after excluding Dagster-owned tables from Core schema comparison.
+- Isolated PostgreSQL acceptance verifies prompt-template CRUD/conflicts/audit records, multi-case evaluation persistence, persisted evaluation failures, model-comparison partial results/owner scope/resource lifecycle, and concurrent initial draft writes (5 tests passed).
+- Isolated Redis/Qdrant integration passed. All three shipped templates completed against synthetic CSV and temporary storage. The full Phase 14 browser suite passed in Chromium and Firefox (11 tests each), including recovery, management failures/retries, run status/error reporting, keyboard graph connections, and responsive checks. Axe scans pass in Chromium. Local graph/draft latency and throughput met the [engineering targets](PHASE_14_PERFORMANCE_TARGETS.md).
+- Local Ollama completion and streaming passed through the deployed provider code. A live isolated Dagster worker persisted the expected failed and cancelled run statuses. A separate disposable Dagster run verified authenticated API-key HTTP cancellation and rejected an invalid key with HTTP 401. The consented external-provider attempts were rate-limited with retries disabled. Manual app-specific screen-reader acceptance remains open.
+- The plain default Python coverage gate measured 65.82% against 70%. The infrastructure-enabled full suite passed 569 tests with 6 skips and 71.50% coverage; CI is configured to provision the isolated services but has not run remotely. Phase 14 is not accepted. See the [Phase 14 checklist](./PHASE_14_CHECKLIST.md) and [completion status](./PHASE_14_COMPLETION_REPORT.md).
 
 ## Verification state
 

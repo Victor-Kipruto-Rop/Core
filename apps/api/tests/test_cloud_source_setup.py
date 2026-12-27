@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
@@ -79,7 +79,8 @@ async def test_drive_option_downloads_binary_content_without_exporting_native_do
 async def test_source_can_recover_failed_connection_without_reviving_disabled_source(
     monkeypatch: pytest.MonkeyPatch, initial: str, after_error: str, after_success: str
 ) -> None:
-    source = SimpleNamespace(status=initial, last_connection_test_at=None)
+    workspace_id, source_id = uuid4(), uuid4()
+    source = SimpleNamespace(id=source_id, status=initial, last_connection_test_at=None)
     connection = SimpleNamespace(
         test_connection=AsyncMock(
             side_effect=[
@@ -88,7 +89,7 @@ async def test_source_can_recover_failed_connection_without_reviving_disabled_so
             ]
         )
     )
-    session = SimpleNamespace(commit=AsyncMock())
+    session = SimpleNamespace(add=Mock(), commit=AsyncMock())
     request = SimpleNamespace(state=SimpleNamespace(correlation_id="fixture"))
     monkeypatch.setattr(
         connector_operations,
@@ -98,10 +99,13 @@ async def test_source_can_recover_failed_connection_without_reviving_disabled_so
     monkeypatch.setattr(
         connector_operations, "create_connector", AsyncMock(return_value=connection)
     )
-    workspace_id, source_id = uuid4(), uuid4()
     with pytest.raises(HTTPException):
         await connector_operations.test_connection(workspace_id, source_id, request, None, session)
     assert source.status == after_error
+    session.add.assert_called_once()
+    event = session.add.call_args.args[0]
+    assert event.workspace_id == workspace_id and event.aggregate_id == source_id
+    assert event.event_type == "data_source.connection_failed"
     restored = await connector_operations.test_connection(
         workspace_id, source_id, request, None, session
     )

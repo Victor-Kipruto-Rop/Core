@@ -102,3 +102,21 @@ outcomes, and clean up only the synthetic fixtures with approval.
 
 Close #61 only on complete dated evidence. This smoke's offline configuration
 tests are not evidence that the actual browser acceptance ran.
+
+### Legacy account lifecycle and project access reconciliation
+
+Identity deletion is disabled by default (`IDENTITY_DELETION_ENABLED=false`).
+The API and background worker must both remain disabled until the operator has
+approved the deletion/retention policy and an isolated staging rehearsal with
+a synthetic identity proves authorization, recent authentication/MFA policy,
+ownership protection, concurrency, auditable anonymization, scoped Keycloak
+client permissions, delivery/retry behavior, and session revocation. Enabling
+requires an explicitly configured identity client; merely configuring the client
+does not enable deletion. A pending deletion request is not evidence of upstream
+identity removal. Never try this flow against a live customer.
+
+Test the project access matrix with independent synthetic active, suspended,
+removed and foreign members. Verify workspace and project scopes for listing,
+reading, creating, changing and archiving, environment access, encrypted
+variable writes and secret non-disclosure. Verify the last active owner survives
+concurrent ownership transfer, membership changes and account deletion.

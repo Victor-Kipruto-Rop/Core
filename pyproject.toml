@@ -47,11 +47,12 @@ indent-style = "space"
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
-include = ["apps/api/src", "packages/shared/src", "packages/schemas/src"]
+include = ["apps/api/src", "packages/shared/src", "packages/schemas/src", "packages/authentication/src"]
 extraPaths = [
   "apps/api/src",
   "packages/shared/src",
   "packages/schemas/src",
+  "packages/authentication/src",
 ]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"

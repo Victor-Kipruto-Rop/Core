@@ -95,22 +95,32 @@ Authenticated workspace pages now use the demo's compact sidebar, grouped naviga
 
 ## Owner workspace provisioning extension
 
-Workspace owners now receive a resumable provisioning wizard after workspace
-creation. The flow saves a default source sync preference, records an explicit
-team invitation/skip decision, and allows an optional source to be configured
-and tested before review. Invited-member onboarding remains unchanged. Source
-setup saves the source before testing because the connector test API operates
-on persisted sources; a failed test leaves setup pending for retry or skip.
+Newly verified users with no workspace enter standalone `/onboarding`, not the
+dashboard. They choose an individual or organization workspace and configure
+its profile before workspace creation. Owners continue at
+`/onboarding/{workspaceSlug}` in a resumable progress-tracked flow. The owner
+steps cover workspace profile, sync preferences, explicit team invitation or
+skip, first project, infrastructure choice, first source, destination, pipeline,
+review, a completion confirmation, and dashboard entry. Project and
+infrastructure selection are required;
+source, destination, pipeline, and team invitations follow their explicit
+skip rules. Destination and pipeline skip state, infrastructure choice, and
+the existing typed owner wizard state persist across refreshes.
 
-Readiness is computed by the API from the active workspace and owner
-membership, saved preferences, an explicit team decision, and either a
-successfully tested source or an explicit source skip. Completion remains
-audited and server-guarded. Typed resumable state is stored in the reserved
-`workspace.settings.workspace_setup` key and preserved during settings edits.
-The saved sync preference is applied to source creation when the connector
-supports it. See [ADR-029](../architecture/decisions/ADR-029-owner-workspace-provisioning.md)
+The project is a workspace-scoped persisted resource with an owner-create API,
+workspace-authorized list API, duplicate-name conflict response, and audit
+record. Infrastructure selection stores the intended provider for the first
+destination; it does not provision external infrastructure. Existing source,
+storage, and pipeline forms are reused inside an onboarding-only shell that
+hides dashboard navigation and returns users to their saved step. Source setup
+saves the source before testing because the connector test API operates on
+persisted sources; a failed test remains pending for retry or explicit skip.
+
+The API readiness check now requires an active profile (including an
+organization profile where applicable), owner membership, saved preferences,
+a team decision, a project, a supported infrastructure selection, and a
+successfully tested source or explicit source skip. Destination and pipeline
+may be explicitly skipped. Completion remains audited and server-guarded.
+The saved sync preference is applied to source creation when supported by the
+connector. See [ADR-029](../architecture/decisions/ADR-029-owner-workspace-provisioning.md)
 and [flow 24](../../flowcharts/24-phase04-workspace-provisioning.md).
-
-The owner may enter the data-source page before membership onboarding is
-complete only through the wizard's `onboarding=1` route. API permissions remain
-authoritative for source creation, credential use, and connection testing.

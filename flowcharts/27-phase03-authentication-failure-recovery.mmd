@@ -6,6 +6,7 @@ flowchart TD
   Classify --> PasswordReset[Expired password reset link]
   Classify --> ExpiredTransaction[Expired authentication transaction]
   Classify --> InvalidState[Invalid callback state]
+  Classify --> LostCookie[Missing Keycloak restart cookie]
   Classify --> Mfa[Invalid MFA code]
   Classify --> Restricted[Account restricted]
   Classify --> ProviderDown[Identity provider unavailable]
@@ -15,6 +16,7 @@ flowchart TD
   PasswordReset --> RetryPasswordReset[Request password reset]
   ExpiredTransaction --> FreshOidc[Start fresh OIDC transaction]
   InvalidState --> FreshOidc
+  LostCookie --> FreshOidc
   Mfa --> RetryMfa[Retry MFA or use recovery code]
   Restricted --> Support[Contact authorized support]
   ProviderDown --> RetryProvider[Service unavailable; retry later]

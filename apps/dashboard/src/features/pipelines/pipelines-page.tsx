@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -106,6 +106,7 @@ function PipelineRegistry({
       button.focus();
     }
   };
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [templateDrawerOpen, setTemplateDrawerOpen] = useState(false);
@@ -113,6 +114,8 @@ function PipelineRegistry({
   const [templateName, setTemplateName] = useState("");
   const [templateSourceId, setTemplateSourceId] = useState("");
   const [sourcePage, setSourcePage] = useState(1);
+  const onboardingMode = searchParams.get("onboarding") === "1";
+  const onboardingOpened = useRef(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -123,6 +126,11 @@ function PipelineRegistry({
     }, 250);
     return () => window.clearTimeout(timer);
   }, [search]);
+  useEffect(() => {
+    if (!canCreate || !onboardingMode || onboardingOpened.current) return;
+    onboardingOpened.current = true;
+    setDrawerOpen(true);
+  }, [canCreate, onboardingMode]);
   const pipelinesQuery = useQuery({
     queryKey: queryKeys.pipelines(workspaceId, page, debouncedSearch),
     queryFn: async ({ signal }) => {
@@ -171,6 +179,8 @@ function PipelineRegistry({
       setDebouncedSearch("");
       setPage(1);
       await refreshRegistry();
+      if (onboardingMode)
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
     },
     onError: (error) => notify.fromError(error),
   });
@@ -192,9 +202,12 @@ function PipelineRegistry({
       notify.success("Pipeline created from template.");
       setTemplateDrawerOpen(false);
       await refreshRegistry();
-      router.push(
-        `${base}/pipelines/${encodeURIComponent(result.data.pipeline.id)}`,
-      );
+      if (onboardingMode)
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      else
+        router.push(
+          `${base}/pipelines/${encodeURIComponent(result.data.pipeline.id)}`,
+        );
     },
     onError: (error) => notify.fromError(error),
   });

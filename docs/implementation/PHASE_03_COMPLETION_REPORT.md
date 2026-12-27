@@ -1,5 +1,149 @@
 # Phase 03 Completion Report
 
+## 2026-12-16 login-risk, immediate logout, and clean-image follow-up
+
+The Keycloak event listener now sends advisory alerts for an unfamiliar
+browser-header signature, a changed mapped country, implausible travel between
+GeoIP city centers, and several recent failed attempts. It retains the
+changed-address signal. A disposable Chromium account passed all four new
+signal checks using a public dummy City MMDB and local Mailpit; the test
+removed the account and client. A maintained real City MMDB is still required
+for production geographic coverage.
+
+Direct API logout now records a short-lived, hashed subject cutoff in Redis
+before ending Keycloak sessions. Every bearer-authenticated API request checks
+the cutoff and fails closed if Redis is unavailable. FastAPI also limits the
+accepted JWT lifetime to the configured realm policy. The live test confirmed
+that an access token returned 200 before logout and 401 immediately afterward,
+and that Keycloak rejected its old refresh token. Focused Python tests passed
+16/16. The clean API Docker image built successfully and was activated locally;
+API and Keycloak health checks passed. Production deployment acceptance remains
+open: the owner confirmed that no production deployment exists yet.
+The broader Python suite passed 697 tests with 24 infrastructure or opt-in
+skips; no authentication test was skipped. Dashboard typecheck, lint, Prettier,
+and 212 unit tests passed, as did full Ruff and Pyright and Compose
+configuration checks.
+
+## 2026-12-16 expired-action and restart-cookie acceptance
+
+The three-case Chromium suite passed against live local Keycloak, Mailpit,
+and the dashboard. One-second verification and password action links expired
+and displayed recovery guidance. A fresh verification link in another tab
+verified the user, and the first tab completed a fresh sign-in to the dashboard.
+The password case obtained a usable new reset form. Clearing Keycloak cookies
+after an invalid sign-in reproduced the expired-session page; its restart link
+returned to a fresh login. The disposable users were removed.
+
+The Core theme now has a configured dashboard return URL for expired links with
+no client context. Keycloak's dashboard client base URL and the ignored local
+`DASHBOARD_PUBLIC_URL` were corrected from port 3001 to the running port 3000.
+The checked-in `.env.example` and Compose defaults match. P03-04 is complete
+locally; external OAuth account callbacks and production email remain open.
+
+## 2026-12-16 security alerts and deletion-session acceptance
+
+The local Chromium password-recovery flow delivered a password-change security
+email; the TOTP enrollment flow delivered the MFA-change email. A disposable
+test client performed three password sign-ins through Keycloak with two
+forwarded source addresses. The second address triggered one changed-network
+email, and repeating it triggered none. A disposable account-deletion browser
+flow completed through Core's worker; a refresh token issued before the
+Keycloak identity was deleted was rejected afterward. The tests removed their
+users and clients. P03-16 is complete locally. Production sender-domain
+delivery and authorized Google/GitHub callback acceptance remain open.
+
+Verification on 2026-12-16: expired-action Chromium acceptance 3/3, MFA
+Chromium acceptance 1/1, changed-network alert acceptance 1/1, and
+registration-to-worker deletion acceptance 1/1 passed. Focused Keycloak
+configuration tests passed 15/15. Prettier, dashboard lint and typecheck,
+Compose configuration, and `git diff --check` passed. API and Keycloak health
+checks passed; dashboard returned HTTP 200. Admin API inventory found no
+remaining disposable test users or clients from these runs.
+
+## 2026-12-15 logout and recovery acceptance follow-up
+
+`POST /api/v1/auth/logout` now requires a user principal and makes a Keycloak
+Admin API user-logout request through the backend service client. It returns
+success only when Keycloak confirms revocation and reports a 503 on provider
+failure. The local service client returned 204 for a disposable identity.
+At this point, direct API clients had to discard their bearer token after
+logout. The 2026-12-16 Redis cutoff above closes that acceptance gap.
+The updated local API container is healthy, and a disposable identity called
+the live API logout endpoint; Keycloak rejected that identity's old refresh
+token. The test user and client were removed. The local API image used a source
+layer over the previously pinned image because the standard Dockerfile build
+stalled at the Debian package mirror during `apt-get update`. A clean image
+build was unverified in this follow-up; the 2026-12-16 clean build above passed.
+The Chromium password-recovery acceptance passed 1/1 after switching its
+session setup to a disposable local test client; the production dashboard client
+still has password grants disabled. The test confirmed the security notification
+in Mailpit, audit storage, reset-token rejection after use, and rejection of old
+online and offline refresh tokens. The local user and test client were removed.
+Fourteen focused Python tests, Ruff, Pyright, and dashboard typecheck passed.
+The route-policy test covers the authenticated/public boundary and every
+workspace-ID route's permission gate. Production SMTP and a complete authorized
+Google/GitHub callback matrix remain open.
+
+The broader Python suite passed 664 tests with 25 infrastructure-dependent
+skips; the dashboard unit suite passed 193 tests across 45 files. Dashboard
+lint and typecheck passed after correcting the invitation revoke button's
+out-of-scope accessibility label. Compose configuration validation passed.
+The corrected dashboard production image built successfully and the container
+was recreated with persistent volumes preserved. The dashboard and API returned
+HTTP 200; the API reported healthy. The dashboard's session revoke control now
+has a session-specific accessible label, and invitation revoke labels identify
+the invitation's email address.
+
+The workspace route layout now checks the server-side Redis session before
+rendering protected workspace content. Seven focused tests cover valid, missing,
+revoked, and unavailable sessions plus environment selection. The affected
+dashboard authentication tests passed 75/75 and dashboard typecheck passed.
+This closes the client-only page-gate gap; external OAuth and production-email
+acceptance remain separate Phase 03 blockers.
+
+The suspended-workspace lifecycle, status, and deletion routes now use
+explicit permission dependencies while retaining lifecycle context and
+owner-only mutation checks. The route-policy and identity-focused Python
+selection passed 45/45. Dashboard lint and changed-file formatting checks also
+passed. The full dashboard suite reported 197 passing tests and four unrelated
+storage-page test failures caused by an unmounted Next.js App Router; those
+four reproduce when that test file runs alone.
+
+## 2026-12-15 account lifecycle and session hardening
+
+Keycloak realm configuration now requires refresh-token rotation with zero
+refresh-token reuse, stores login/registration/email-verification/password/MFA
+audit events for seven days, and registers the security-notification listener.
+Verified users are emailed for password/MFA changes and successful sign-ins
+from a different source IP. The signal is limited to source-IP change
+detection; it is not device or geographic anomaly detection.
+
+Core account deletion requires typed `DELETE` confirmation, rejects active
+workspace owners until ownership is transferred, anonymizes the user profile,
+removes active memberships, and records an audit entry in each affected
+workspace. Protected API requests reject the tombstoned identity immediately.
+All Core dashboard sessions are logically revoked by a subject-hashed Redis
+generation marker, and the current browser is sent through Keycloak logout.
+Session payloads are lazily deleted on read or expiry. A durable worker deletes
+the upstream Keycloak user using a configured service account, treats
+already-absent users as success, and retries failures with bounded backoff.
+A direct disposable Keycloak Admin API deletion passed locally; the queued
+API-to-worker flow also passed in a disposable local Chromium account-deletion
+acceptance. Provider-session invalidation after deletion remains unverified.
+Account security settings now list active Core sessions and support selective
+or all-session revocation. The inventory returns a non-bearer record ID, session
+creation/refresh timestamps, and a bounded user-agent label; token values and
+cookie identifiers are never returned.
+
+Verification:
+
+- `uv run pytest --no-cov apps/api/tests/test_auth.py tests/unit/test_keycloak_auth_config.py tests/unit/test_keycloak_mfa_recovery.py tests/unit/test_keycloak_identity_providers.py tests/unit/test_identity_deletion.py tests/unit/test_keycloak_identity_deletion_config.py`: 30 passed.
+- Focused dashboard OIDC/account/refresh/session tests: 38 passed.
+- Dashboard typecheck, ESLint, Prettier, changed-file Ruff lint/format, Pyright,
+  migration-head and `docker compose config --quiet` checks passed.
+- Docker built the Keycloak image with the new event listener and completed
+  Quarkus augmentation. Live SMTP/browser acceptance remains outstanding.
+
 ## 2026-12-09 Redis-backed OIDC sessions and identity provisioning
 
 The browser OIDC transaction is now kept in Redis and consumed atomically with
@@ -555,3 +699,16 @@ MinIO access, and broader authorization/isolation acceptance.
 The authentication foundation supports existing protected-route and workspace
 flows. Do not represent external federation or production email as verified
 until their live acceptance tests pass.
+
+## 2026-12-15 account lifecycle follow-up
+
+Self-service account deletion now queues upstream Keycloak identity removal
+after Core anonymization and workspace access removal. A dedicated service
+client is configured locally; a disposable Chromium account completed
+registration, verification, security mail, dashboard deletion, and worker
+removal. The Keycloak admin API confirmed the identity absent and the database
+job is completed. Core session revocation, refresh locking, and token rotation
+have dashboard tests. This does not close Phase 03: Google/GitHub callbacks
+and linking still lack authorized provider test logins, and production SMTP
+delivery is unverified. See [authentication audit](../authentication/AUTHENTICATION_AUDIT.md)
+and [flow 81](../../flowcharts/81-account-deletion.md).

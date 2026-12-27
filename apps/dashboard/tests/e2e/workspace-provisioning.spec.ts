@@ -6,6 +6,7 @@ const workspace = {
   slug: "analytics",
   description: "Synthetic workspace used by browser tests.",
   status: "active",
+  workspace_type: "individual",
   settings: {},
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
@@ -27,6 +28,7 @@ type SetupState = {
 test("owner can resume setup, test a source, verify readiness and enter the workspace", async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const setup: SetupState = {
     is_owner: true,
     ai_connection_enabled: true,
@@ -42,6 +44,9 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   let providerSetupCalls = 0;
   let savedPreferences: unknown;
   let savedSource: unknown;
+  let savedProject: Record<string, unknown> | undefined;
+  let savedProjectPayload: unknown;
+  let onboardingConfig: Record<string, unknown> = {};
   const source = {
     id: "source-browser",
     workspace_id: workspace.id,
@@ -107,6 +112,8 @@ test("owner can resume setup, test a source, verify readiness and enter the work
           "data_sources.update",
           "credentials.read_metadata",
           "credentials.use",
+          "storage.connections.read",
+          "pipelines.read",
         ],
         onboarding_completed: onboardingCompleted,
       });
@@ -123,6 +130,14 @@ test("owner can resume setup, test a source, verify readiness and enter the work
         preferences: setup.preferences,
         preferences_completed: true,
       });
+    }
+    if (path === `workspaces/${workspace.id}` && request.method() === "PATCH") {
+      const body = request.postDataJSON() as {
+        settings?: { onboarding?: Record<string, unknown> };
+      };
+      onboardingConfig = body.settings?.onboarding ?? onboardingConfig;
+      workspace.settings = body.settings ?? workspace.settings;
+      return respond(workspace);
     }
     if (path.endsWith("/onboarding/steps") && request.method() === "POST") {
       const body = request.postDataJSON() as
@@ -143,13 +158,17 @@ test("owner can resume setup, test a source, verify readiness and enter the work
       const ready =
         setup.preferences_completed &&
         setup.team_status !== "not_started" &&
+        Boolean(savedProject) &&
+        typeof onboardingConfig.infrastructure_provider === "string" &&
         (setup.source_status === "skipped" ||
-          (setup.source_status === "connected" && connectionTestPassed));
+          (setup.source_status === "connected" && connectionTestPassed)) &&
+        onboardingConfig.destination_skipped === true &&
+        onboardingConfig.pipeline_skipped === true;
       return respond({
         ready,
         blockers: ready
           ? []
-          : [{ step: "source", message: "Finish source setup." }],
+          : [{ step: "project", message: "Finish required setup." }],
       });
     }
     if (path.endsWith("/onboarding/complete") && request.method() === "POST") {
@@ -163,6 +182,27 @@ test("owner can resume setup, test a source, verify readiness and enter the work
       providerSetupCalls += 1;
       return respond({ message: "Unexpected provider setup request" }, 500);
     }
+    if (path.endsWith("/projects") && request.method() === "POST") {
+      savedProjectPayload = request.postDataJSON();
+      const payload = savedProjectPayload as {
+        name: string;
+        description?: string | null;
+      };
+      savedProject = {
+        id: "project-first",
+        workspace_id: workspace.id,
+        name: payload.name,
+        description: payload.description ?? null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      return respond(savedProject, 201);
+    }
+    if (path.endsWith("/projects")) {
+      return respond(savedProject ? [savedProject] : []);
+    }
+    if (path.endsWith("/storage/connections")) return respond([]);
+    if (path.endsWith("/pipelines")) return pageData([]);
     if (path.endsWith("/onboarding")) return respond(setup);
     if (path.endsWith("/roles")) {
       return respond([
@@ -241,6 +281,14 @@ test("owner can resume setup, test a source, verify readiness and enter the work
     .selectOption("incremental");
   await page.getByRole("button", { name: "Save preferences" }).click();
   await page.getByRole("button", { name: "Continue without inviting" }).click();
+  await page
+    .getByRole("textbox", { name: /Project name/ })
+    .fill("First project");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await page
+    .getByRole("combobox", { name: "Storage provider" })
+    .selectOption("aws_s3");
+  await page.getByRole("button", { name: "Save selection" }).click();
   await page.getByRole("link", { name: "Select a connector" }).click();
   await page.waitForURL("**/onboarding/analytics/sources");
   await expect(page.locator(".app-shell")).toHaveCount(0);
@@ -263,11 +311,8 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   await page.getByRole("button", { name: "Test connection" }).click();
 
   await expect(
-    page.getByRole("heading", { name: "Review workspace" }),
+    page.getByRole("heading", { name: "Configure your first destination" }),
   ).toBeVisible();
-  await expect(page.getByRole("status")).toContainText(
-    "Workspace readiness checks passed",
-  );
   await expect
     .poll(() => savedPreferences)
     .toEqual({
@@ -282,6 +327,24 @@ test("owner can resume setup, test a source, verify readiness and enter the work
         name: "Browser source",
       }),
     );
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Review workspace" }),
+  ).toBeVisible();
+  await expect(page.getByRole("status")).toContainText(
+    "Workspace readiness checks passed",
+  );
+  await expect
+    .poll(() => savedProjectPayload)
+    .toEqual(expect.objectContaining({ name: "First project" }));
+  expect(onboardingConfig).toEqual(
+    expect.objectContaining({
+      infrastructure_provider: "aws_s3",
+      destination_skipped: true,
+      pipeline_skipped: true,
+    }),
+  );
   await page.getByRole("button", { name: "Complete onboarding" }).click();
   await page.waitForURL("**/w/analytics/overview", { waitUntil: "commit" });
   await page.goto("/w/analytics/onboarding");

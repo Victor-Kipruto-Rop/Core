@@ -67,7 +67,7 @@ jobs:
           version: "10.27.0"
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.14.0"
+          node-version: "22.24.0"
           cache: "pnpm"
       - run: uv sync --locked --all-packages
       - run: uv run alembic upgrade head
@@ -95,5 +95,9 @@ jobs:
       - run: pnpm --filter @platform/dashboard brand:assets
       - run: make brand-check
       - run: pnpm build
+      - run: pnpm --filter @platform/marketing lint
+      - run: pnpm --filter @platform/marketing typecheck
+      - run: pnpm --filter @platform/marketing docs:validate
+      - run: pnpm --filter @platform/marketing build
       - run: pnpm test:e2e
       - run: docker compose config

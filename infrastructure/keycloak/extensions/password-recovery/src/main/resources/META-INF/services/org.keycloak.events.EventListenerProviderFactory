@@ -1,1 +1,2 @@
 com.core.keycloak.passwordrecovery.PasswordResetSessionRevocationEventListenerFactory
+com.core.keycloak.passwordrecovery.AuthSecurityNotificationEventListenerFactory

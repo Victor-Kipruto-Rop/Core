@@ -86,6 +86,7 @@
 
 .rag-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
 
@@ -254,6 +255,7 @@
 
 .rag-controls {
   display: grid;
+  min-width: 0;
   gap: 14px;
 }
 
@@ -326,6 +328,8 @@
 }
 
 .rag-strategy-field select {
+  min-width: 0;
+  width: 100%;
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--color-border);
@@ -336,7 +340,8 @@
 
 .rag-retrieval-options {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  min-width: 0;
   gap: 12px;
   max-width: 620px;
 }

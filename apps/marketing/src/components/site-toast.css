@@ -1,0 +1,2 @@
+.site-toast { position: fixed; z-index: 100; right: 20px; bottom: 20px; width: min(360px, calc(100vw - 40px)); padding: 13px 17px; border-radius: 8px; background: #171a19; color: #fff; box-shadow: 0 12px 36px rgb(0 0 0 / 18%); font-size: .875rem; }
+.site-toast.error { background: #8f2525; }

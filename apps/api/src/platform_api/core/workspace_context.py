@@ -30,6 +30,38 @@ async def get_workspace_context(
     principal: Principal = Depends(get_principal),
     session: AsyncSession = Depends(get_db_session),
 ) -> WorkspaceContext:
+    return await _resolve_workspace_context(
+        workspace_id,
+        request,
+        principal,
+        session,
+        allow_suspended=False,
+    )
+
+
+async def get_workspace_lifecycle_context(
+    workspace_id: UUID,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> WorkspaceContext:
+    return await _resolve_workspace_context(
+        workspace_id,
+        request,
+        principal,
+        session,
+        allow_suspended=True,
+    )
+
+
+async def _resolve_workspace_context(
+    workspace_id: UUID,
+    request: Request,
+    principal: Principal,
+    session: AsyncSession,
+    *,
+    allow_suspended: bool,
+) -> WorkspaceContext:
     workspace = await session.scalar(
         select(Workspace).where(
             Workspace.id == workspace_id,
@@ -38,7 +70,7 @@ async def get_workspace_context(
     )
     if workspace is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    if workspace.status != "active":
+    if workspace.status != "active" and not allow_suspended:
         raise HTTPException(status_code=403, detail="Workspace is unavailable")
 
     if principal.principal_type == "api_key":
@@ -113,9 +145,15 @@ async def get_workspace_context(
     )
 
 
-def require_workspace_permission(permission_key: str) -> Callable[..., object]:
+def require_workspace_permission(
+    permission_key: str,
+    *,
+    allow_suspended: bool = False,
+) -> Callable[..., object]:
+    context_provider = get_workspace_lifecycle_context if allow_suspended else get_workspace_context
+
     async def dependency(
-        context: WorkspaceContext = Depends(get_workspace_context),
+        context: WorkspaceContext = Depends(context_provider),
     ) -> WorkspaceContext:
         if permission_key not in context.permissions:
             raise HTTPException(status_code=403, detail="Workspace permission required")
