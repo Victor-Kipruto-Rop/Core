@@ -1,4 +1,9 @@
 import { expect, test } from "@playwright/test";
+import type {
+  Pipeline,
+  PipelineSchedule,
+  Workspace,
+} from "../../src/lib/api/client";
 
 const workspace = {
   id: "sidebar-fixture-workspace",
@@ -7,7 +12,39 @@ const workspace = {
   description: null,
   status: "active",
   settings: {},
-};
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+} satisfies Workspace;
+
+const pipeline = {
+  id: "orders",
+  workspace_id: workspace.id,
+  name: "Orders",
+  description: null,
+  status: "published",
+  current_version_id: "version-one",
+  published_version_id: "version-one",
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+} satisfies Pipeline;
+
+const schedule = {
+  id: "daily",
+  pipeline_id: pipeline.id,
+  schedule_type: "cron",
+  cron_expression: "0 6 * * *",
+  timezone: "Africa/Nairobi",
+  enabled: true,
+  start_at: null,
+  end_at: null,
+  next_run_at: null,
+  last_run_at: null,
+  misfire_policy: "skip",
+  overlap_policy: "skip",
+  max_catch_up: 3,
+  skipped_occurrences: 0,
+  execution_parameters: {},
+} satisfies PipelineSchedule;
 
 test("opens authorized sidebar records and scopes all requests to the chosen workspace", async ({
   page,
@@ -47,16 +84,8 @@ test("opens authorized sidebar records and scopes all requests to the chosen wor
         pipeline_runs: 0,
         failed_runs: 0,
       });
-    if (path === `${root}/pipelines/orders/schedules`)
-      return reply([
-        {
-          id: "daily",
-          cron_expression: "0 6 * * *",
-          timezone: "Africa/Nairobi",
-          enabled: true,
-          next_run_at: null,
-        },
-      ]);
+    if (path === `${root}/pipelines/orders`) return reply(pipeline);
+    if (path === `${root}/pipelines/orders/schedules`) return reply([schedule]);
     if (path === `${root}/api-keys`)
       return reply([
         {
@@ -72,9 +101,7 @@ test("opens authorized sidebar records and scopes all requests to the chosen wor
     if (path === `${root}/pipelines` || path === `${root}/pipeline-runs`)
       return route.fulfill({
         json: {
-          data: path.endsWith("/pipelines")
-            ? [{ id: "orders", name: "Orders", workspace_id: workspace.id }]
-            : [],
+          data: path.endsWith("/pipelines") ? [pipeline] : [],
           pagination: {
             page: 1,
             page_size: 25,
@@ -128,6 +155,7 @@ test("opens authorized sidebar records and scopes all requests to the chosen wor
   const navigation = page.getByRole("dialog", { name: "Mobile navigation" });
   await navigation.getByRole("link", { name: "API keys", exact: true }).click();
   await expect(navigation).not.toBeVisible();
+  await page.waitForURL(`**/w/${workspace.slug}/api-keys`, { timeout: 30_000 });
   await expect(page.getByText("Orders worker")).toBeVisible();
   expect(requests).toContain(`workspaces/${workspace.id}/api-keys`);
   if (process.env.CORE_SIDEBAR_CAPTURE === "1")
