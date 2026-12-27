@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 export function Drawer({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   title,
   description,
   children,
@@ -14,6 +15,7 @@ export function Drawer({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   title: string;
   description?: string;
   children: ReactNode;
@@ -23,7 +25,10 @@ export function Drawer({
     <DialogPrimitive.Root onOpenChange={onOpenChange} open={open}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="dialog-overlay" />
-        <DialogPrimitive.Content className="drawer-content">
+        <DialogPrimitive.Content
+          className="drawer-content"
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
           <div className="drawer-header">
             <div>
               <DialogPrimitive.Title>{title}</DialogPrimitive.Title>

@@ -9,5 +9,5 @@ export default async function AuditLogs({
   params: Promise<{ workspaceSlug: string }>;
 }) {
   const { workspaceSlug } = await params;
-  return <AuditLogsPage workspaceSlug={workspaceSlug} />;
+  return <AuditLogsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
 }

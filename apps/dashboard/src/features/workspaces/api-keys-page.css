@@ -1,0 +1,82 @@
+.key-toolbar,
+.key-list > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.key-toolbar {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  align-items: end;
+}
+.key-toolbar label,
+.key-editor label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.key-toolbar label {
+  width: min(100%, 24rem);
+}
+.key-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.key-list > li {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.key-list > li:last-child {
+  border-bottom: 0;
+}
+.key-list > li > div {
+  flex: 1 1 170px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.key-list h3 {
+  margin: 0 0 4px;
+}
+.key-list summary {
+  cursor: pointer;
+}
+.key-note {
+  color: var(--color-muted-foreground);
+  font-size: 0.875rem;
+}
+.key-editor {
+  display: grid;
+  gap: 14px;
+}
+.key-editor fieldset {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.key-scopes {
+  display: grid;
+  gap: 6px;
+  max-height: 14rem;
+  overflow-y: auto;
+  margin: 8px 0;
+}
+.key-scopes label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.key-scopes input[type="checkbox"] {
+  width: auto;
+  flex: 0 0 auto;
+}
+.key-editor textarea {
+  width: 100%;
+  font-family: monospace;
+}
+.key-editor button {
+  justify-self: start;
+}

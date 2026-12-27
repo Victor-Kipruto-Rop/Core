@@ -1,11 +1,12 @@
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from platform_api.connectors.base import (
+    ConnectorError,
     ConnectorResult,
     ExtractContext,
     StreamDefinition,
@@ -15,6 +16,7 @@ from platform_api.connectors.runtime import (
     persist_schema,
     resolve_credential,
 )
+from platform_api.models.audit import OutboxEvent
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -109,6 +111,7 @@ async def test_execute_sync_success_path_with_fake_connector(
         refresh=AsyncMock(),
         rollback=AsyncMock(),
         scalar=AsyncMock(side_effect=[checkpoint]),
+        add=MagicMock(),
     )
     monkeypatch.setattr(
         "platform_api.connectors.runtime.persist_schema",
@@ -130,6 +133,42 @@ async def test_execute_sync_success_path_with_fake_connector(
     )
     assert result.status == "succeeded"
     assert source.status == "active"
+    events = [call.args[0] for call in session.add.call_args_list]
+    assert any(
+        isinstance(item, OutboxEvent) and item.event_type == "ingestion.completed"
+        for item in events
+    )
+    assert all(item.payload == {} for item in events if isinstance(item, OutboxEvent))
+
+
+@pytest.mark.asyncio
+async def test_execute_sync_failure_queues_safe_notification() -> None:
+    workspace_id = uuid4()
+    source = SimpleNamespace(id=uuid4(), status="active")
+    run = SimpleNamespace(id=uuid4(), status="queued", mode="full_refresh")
+
+    class FailedConnector:
+        async def test_connection(self) -> None:
+            raise ConnectorError("UNAVAILABLE", "Connection failed")
+
+    session = SimpleNamespace(
+        commit=AsyncMock(), rollback=AsyncMock(), get=AsyncMock(return_value=run), add=MagicMock()
+    )
+    result = await execute_sync(
+        cast(AsyncSession, session),
+        workspace_id,
+        cast(object, source),
+        cast(object, FailedConnector()),
+        cast(object, run),
+        limit=None,
+        batch_size=100,
+    )
+    assert result.status == "failed"
+    events = [call.args[0] for call in session.add.call_args_list]
+    assert len(events) == 1
+    assert isinstance(events[0], OutboxEvent)
+    assert events[0].event_type == "ingestion.failed"
+    assert events[0].payload == {}
 
 
 @pytest.mark.asyncio
@@ -166,3 +205,33 @@ async def test_persist_schema_creates_stream_and_first_version() -> None:
     )
     assert streams[0]["name"] == "orders"
     assert source.schema_metadata["streams"][0]["name"] == "orders"
+
+
+@pytest.mark.asyncio
+async def test_schema_change_queues_drift_only_after_initial_version() -> None:
+    workspace_id = uuid4()
+    source = SimpleNamespace(id=uuid4(), schema_metadata={})
+    source_stream = SimpleNamespace(id=uuid4(), latest_schema_version=1)
+    previous = SimpleNamespace(version=1, fingerprint="previous", schema_definition={"fields": []})
+    added: list[object] = []
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[source_stream, previous]),
+        add=lambda row: added.append(row),
+        commit=AsyncMock(),
+    )
+    from platform_api.connectors.base import FieldDefinition
+
+    await persist_schema(
+        cast(AsyncSession, session),
+        workspace_id,
+        cast(object, source),
+        (
+            StreamDefinition(
+                "orders", (FieldDefinition("order_id", "integer", False),), (), None, {}
+            ),
+        ),
+    )
+    events = [row for row in added if isinstance(row, OutboxEvent)]
+    assert len(events) == 1
+    assert events[0].event_type == "catalog.schema_drift"
+    assert events[0].payload == {}

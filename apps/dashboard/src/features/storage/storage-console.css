@@ -1,0 +1,30 @@
+.storage-hero {
+  background: radial-gradient(ellipse at 95% 0%, #355665, #1d323a 68%);
+  border-color: #668b9d;
+}
+.storage-hero .dataset-count {
+  background: #263e49;
+  border-color: #8baab8;
+}
+.storage-hero .dataset-hero-actions button {
+  min-height: 44px;
+}
+.storage-hero .dataset-hero-actions .button-secondary {
+  border-color: #8aaaba;
+  background: #274650;
+  color: #eef9ff;
+}
+.storage-hero .dataset-hero-actions .button-secondary:hover {
+  background: #34555f;
+}
+.storage-hero .dataset-hero-actions .button-secondary:focus-visible {
+  outline: 2px solid #c2e9f7;
+  outline-offset: 3px;
+}
+.storage-console .metric-grid {
+  margin-bottom: 16px;
+}
+.storage-console .metric-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

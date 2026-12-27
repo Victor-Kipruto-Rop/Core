@@ -1,0 +1,37 @@
+.quality-hero {
+  background: radial-gradient(ellipse at 96% 0%, #526042, #25352c 65%);
+  border-color: #849367;
+}
+.quality-hero .dataset-count,
+.quality-hero .dataset-hero-actions a {
+  background: #304133;
+  border-color: #9eae84;
+}
+.quality-form-guide,
+.quality-run-context {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: var(--color-surface);
+}
+.quality-form-guide p,
+.quality-run-context p {
+  margin: 4px 0 9px;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+.quality-run-context {
+  margin-bottom: 12px;
+}
+.quality-run-context h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.quality-run-context a svg {
+  display: inline;
+  vertical-align: middle;
+}
+.quality-payload summary {
+  cursor: pointer;
+  font-weight: 620;
+}

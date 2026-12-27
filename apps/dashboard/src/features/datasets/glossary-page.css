@@ -1,0 +1,57 @@
+.glossary-hero {
+  background: radial-gradient(ellipse at 94% 0%, #3b5161, #1c3039 65%);
+  border-color: #698b9c;
+}
+.glossary-hero .dataset-count,
+.glossary-hero .dataset-hero-actions a {
+  background: #233b48;
+  border-color: #8baaba;
+}
+.glossary-terms {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.glossary-terms > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  padding: 14px 15px;
+  border-bottom: 1px solid var(--color-border);
+}
+.glossary-terms > li:last-child {
+  border-bottom: 0;
+}
+.glossary-terms h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  letter-spacing: -0.015em;
+}
+.glossary-terms p {
+  margin: 5px 0 8px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+.glossary-terms a,
+.glossary-terms small {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.glossary-terms svg {
+  display: inline;
+  vertical-align: middle;
+}
+.glossary-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 6px;
+}
+@media (max-width: 520px) {
+  .glossary-terms > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

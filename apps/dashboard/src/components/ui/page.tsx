@@ -67,14 +67,16 @@ export function Section({
   description,
   action,
   children,
+  id,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
+  id?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="page-section" aria-label={title}>
+    <section id={id} className="page-section" aria-label={title}>
       <div className="section-heading">
         <div>
           <h2>{title}</h2>

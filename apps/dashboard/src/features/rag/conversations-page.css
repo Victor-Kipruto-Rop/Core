@@ -1,0 +1,84 @@
+.conversation-history-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+  align-items: start;
+  gap: 15px;
+}
+.conversation-filter {
+  padding: 14px 15px;
+}
+.conversation-filter span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.conversation-threads,
+.conversation-transcript {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.conversation-thread {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: start;
+  padding: 14px 15px;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-foreground);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+.conversation-thread[aria-pressed="true"],
+.conversation-thread:hover {
+  background: var(--color-muted);
+}
+.conversation-thread:focus-visible {
+  outline-offset: -3px;
+}
+.conversation-thread strong,
+.conversation-transcript {
+  overflow-wrap: anywhere;
+}
+.conversation-thread time,
+.conversation-transcript time {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+.conversation-transcript > li {
+  padding: 15px;
+  border-bottom: 1px solid var(--color-border);
+}
+.conversation-transcript > li:last-child {
+  border: 0;
+}
+.conversation-transcript h3 {
+  margin: 7px 0;
+  font-size: 17px;
+}
+.conversation-transcript p {
+  white-space: pre-wrap;
+}
+.conversation-turn-status {
+  display: inline-block;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.conversation-transcript details {
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.conversation-transcript summary {
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .conversation-history-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

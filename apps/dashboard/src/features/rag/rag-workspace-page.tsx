@@ -24,12 +24,16 @@ import {
   api,
   type AnswerRagTurnPayload,
   type RAGEvaluationSet,
+  type RAGEvaluationSetPayload,
   type RAGModelComparison,
+  type RAGModelComparisonPayload,
   type RAGConversation,
   type RAGPromptTemplate,
   type RAGRun,
 } from "@/lib/api/client";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { ApiError } from "@/lib/api/errors";
+import { workspaceAISetupPath } from "../workspaces/workspace-entry-paths";
 import "./rag-workspace.css";
 
 function sourceLabel(run: RAGRun, citationId: string): string {
@@ -68,12 +72,29 @@ function runMetadata(run: RAGRun): string {
   return details.join(" · ");
 }
 
-export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+export function RAGWorkspacePage({
+  workspaceSlug,
+  initialTool = "ask",
+  heading = "Ask your knowledge base",
+  retrievalHref,
+  initialConversationId,
+}: {
+  workspaceSlug: string;
+  initialTool?: "ask" | "evaluations";
+  heading?: string;
+  retrievalHref?: string;
+  initialConversationId?: string;
+}) {
+  const { workspace, permissions, accessQuery } =
+    useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
-  >(null);
+  >(
+    initialConversationId && /^[0-9a-f-]{36}$/i.test(initialConversationId)
+      ? initialConversationId
+      : null,
+  );
   const [selectedKnowledgeBaseIds, setSelectedKnowledgeBaseIds] = useState<
     string[]
   >([]);
@@ -86,7 +107,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   const answerAbortController = useRef<AbortController | null>(null);
   const [activeTool, setActiveTool] = useState<
     "ask" | "prompts" | "evaluations" | "comparison"
-  >("ask");
+  >(initialTool);
   const [promptTemplateId, setPromptTemplateId] = useState("");
   const [editingPromptId, setEditingPromptId] = useState("");
   const [promptName, setPromptName] = useState("");
@@ -101,6 +122,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   const [selectedEvaluationSetId, setSelectedEvaluationSetId] = useState("");
   const [comparisonQuery, setComparisonQuery] = useState("");
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [announcement, setAnnouncement] = useState("");
   const canRead = Boolean(workspace && permissions.has("datasets.read"));
   const canWrite = Boolean(workspace && permissions.has("datasets.update"));
   const canDelete = Boolean(workspace && permissions.has("datasets.delete"));
@@ -119,7 +141,13 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
     queryKey: ["rag-conversation", workspace?.id, selectedConversationId],
     queryFn: ({ signal }) =>
       api.ragConversation(workspace!.id, selectedConversationId!, signal),
-    enabled: canRead && Boolean(selectedConversationId),
+    enabled:
+      canRead &&
+      Boolean(
+        conversations.data?.items.some(
+          (item) => item.id === selectedConversationId,
+        ),
+      ),
   });
   const promptTemplates = useQuery({
     queryKey: ["rag-prompt-templates", workspace?.id],
@@ -143,6 +171,11 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   const comparisonModels = useQuery({
     queryKey: ["rag-comparison-models", workspace?.id],
     queryFn: ({ signal }) => api.ragComparisonModels(workspace!.id, signal),
+    enabled: canRead && activeTool === "comparison",
+  });
+  const modelComparisons = useQuery({
+    queryKey: ["rag-model-comparisons", workspace?.id],
+    queryFn: ({ signal }) => api.ragModelComparisons(workspace!.id, signal),
     enabled: canRead && activeTool === "comparison",
   });
 
@@ -264,6 +297,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
       setPromptName(saved.name);
       setPromptDescription(saved.description ?? "");
       setPromptBody(saved.template);
+      setAnnouncement("Prompt template saved.");
       queryClient.setQueryData<{ items: RAGPromptTemplate[] }>(
         ["rag-prompt-templates", workspace?.id],
         (current) => ({
@@ -290,30 +324,19 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
         setPromptDescription("");
         setPromptBody("");
       }
+      setAnnouncement("Prompt template deleted.");
       void queryClient.invalidateQueries({
         queryKey: ["rag-prompt-templates", workspace?.id],
       });
     },
   });
   const createEvaluationSet = useMutation({
-    mutationFn: () =>
-      api.createRagEvaluationSet(workspace!.id, {
-        name: evaluationName,
-        description: null,
-        cases: [
-          {
-            query: evaluationQuery,
-            knowledge_base_ids: selectedKnowledgeBaseIds,
-            expected_document_ids: expectedDocumentIds
-              .split(",")
-              .map((id) => id.trim())
-              .filter(Boolean),
-          },
-        ],
-      }),
+    mutationFn: (payload: RAGEvaluationSetPayload) =>
+      api.createRagEvaluationSet(workspace!.id, payload),
     onSuccess: (created) => {
       setSelectedEvaluationSetId(created.id);
       setEvaluationName("");
+      setAnnouncement("Evaluation set created.");
       queryClient.setQueryData<{ items: RAGEvaluationSet[] }>(
         ["rag-evaluation-sets", workspace?.id],
         (current) => ({
@@ -335,6 +358,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
       if (selectedEvaluationSetId === evaluationSetId) {
         setSelectedEvaluationSetId("");
       }
+      setAnnouncement("Evaluation set deleted.");
       void queryClient.invalidateQueries({
         queryKey: ["rag-evaluation-sets", workspace?.id],
       });
@@ -352,23 +376,31 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
         ["rag-evaluation-runs", workspace?.id, evaluationSet.id],
         (current) => ({ items: [run, ...(current?.items ?? [])] }),
       );
+      setAnnouncement(`Evaluation run ${run.status}.`);
+      void queryClient.invalidateQueries({
+        queryKey: ["rag-evaluation-runs", workspace?.id, evaluationSet.id],
+      });
+    },
+    onError: (_error, evaluationSet) => {
       void queryClient.invalidateQueries({
         queryKey: ["rag-evaluation-runs", workspace?.id, evaluationSet.id],
       });
     },
   });
   const compareModels = useMutation({
-    mutationFn: () =>
-      api.compareRagModels(workspace!.id, {
-        query: comparisonQuery.trim(),
-        knowledge_base_ids: selectedKnowledgeBaseIds,
-        strategy,
-        top_k: Number(topK),
-        semantic_min_score:
-          semanticMinScore === "" ? null : Number(semanticMinScore),
-        prompt_template_id: promptTemplateId || null,
-        models: selectedModels,
-      }),
+    mutationFn: (payload: RAGModelComparisonPayload) =>
+      api.compareRagModels(workspace!.id, payload),
+    onSuccess: (comparison) => {
+      setAnnouncement(`Model comparison ${comparison.status}.`);
+      void queryClient.invalidateQueries({
+        queryKey: ["rag-model-comparisons", workspace?.id],
+      });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["rag-model-comparisons", workspace?.id],
+      });
+    },
   });
 
   function submitQuestion(event: FormEvent<HTMLFormElement>) {
@@ -426,6 +458,12 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
   const templates = promptTemplates.data?.items ?? [];
   const sets = evaluationSets.data?.items ?? [];
   const runs = evaluationRuns.data?.items ?? [];
+  const promptSaveRetry = savePromptTemplate.variables;
+  const promptDeleteRetry = deletePromptTemplate.variables;
+  const evaluationCreateRetry = createEvaluationSet.variables;
+  const evaluationDeleteRetry = deleteEvaluationSet.variables;
+  const evaluationRunRetry = runEvaluation.variables;
+  const comparisonRetry = compareModels.variables;
 
   function beginEditingPrompt(template: RAGPromptTemplate | null) {
     setEditingPromptId(template?.id ?? "");
@@ -438,10 +476,48 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
     );
   }
 
+  function evaluationSetPayload(): RAGEvaluationSetPayload {
+    return {
+      name: evaluationName,
+      description: null,
+      cases: [
+        {
+          query: evaluationQuery,
+          knowledge_base_ids: selectedKnowledgeBaseIds,
+          expected_document_ids: expectedDocumentIds
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean),
+        },
+      ],
+    };
+  }
+
+  function modelComparisonPayload(): RAGModelComparisonPayload {
+    return {
+      query: comparisonQuery.trim(),
+      knowledge_base_ids: selectedKnowledgeBaseIds,
+      strategy,
+      top_k: Number(topK),
+      semantic_min_score:
+        semanticMinScore === "" ? null : Number(semanticMinScore),
+      prompt_template_id: promptTemplateId || null,
+      models: selectedModels,
+    };
+  }
+
   return (
     <Page>
+      <p
+        className="sr-only"
+        aria-atomic="true"
+        aria-live="polite"
+        role="status"
+      >
+        {announcement}
+      </p>
       <PageHeader
-        title="Ask your knowledge base"
+        title={heading}
         description="Get evidence-backed answers from documents you can access."
         breadcrumbs={[
           {
@@ -453,9 +529,14 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
         actions={
           <Link
             className="button button-secondary"
-            href={`/w/${encodeURIComponent(workspaceSlug)}/knowledge-bases`}
+            href={
+              retrievalHref ??
+              `/w/${encodeURIComponent(workspaceSlug)}/knowledge-bases`
+            }
           >
-            Manage knowledge bases
+            {retrievalHref
+              ? "Back to evidence search"
+              : "Manage knowledge bases"}
           </Link>
         }
       />
@@ -597,11 +678,21 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                   ))}
                 </ul>
               )}
-              {savePromptTemplate.isError && (
-                <ErrorState error={savePromptTemplate.error} />
+              {savePromptTemplate.isError && promptSaveRetry && (
+                <ErrorState
+                  error={savePromptTemplate.error}
+                  title="Could not save this prompt template"
+                  retryLabel="Retry save"
+                  onRetry={() => savePromptTemplate.mutate(promptSaveRetry)}
+                />
               )}
-              {deletePromptTemplate.isError && (
-                <ErrorState error={deletePromptTemplate.error} />
+              {deletePromptTemplate.isError && promptDeleteRetry && (
+                <ErrorState
+                  error={deletePromptTemplate.error}
+                  title="Could not delete this prompt template"
+                  retryLabel="Retry delete"
+                  onRetry={() => deletePromptTemplate.mutate(promptDeleteRetry)}
+                />
               )}
               {canWrite && (
                 <form
@@ -756,21 +847,40 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                   ))}
                 </ul>
               )}
-              {createEvaluationSet.isError && (
-                <ErrorState error={createEvaluationSet.error} />
+              {createEvaluationSet.isError && evaluationCreateRetry && (
+                <ErrorState
+                  error={createEvaluationSet.error}
+                  title="Could not create this evaluation set"
+                  retryLabel="Retry create"
+                  onRetry={() =>
+                    createEvaluationSet.mutate(evaluationCreateRetry)
+                  }
+                />
               )}
-              {deleteEvaluationSet.isError && (
-                <ErrorState error={deleteEvaluationSet.error} />
+              {deleteEvaluationSet.isError && evaluationDeleteRetry && (
+                <ErrorState
+                  error={deleteEvaluationSet.error}
+                  title="Could not delete this evaluation set"
+                  retryLabel="Retry delete"
+                  onRetry={() =>
+                    deleteEvaluationSet.mutate(evaluationDeleteRetry)
+                  }
+                />
               )}
-              {runEvaluation.isError && (
-                <ErrorState error={runEvaluation.error} />
+              {runEvaluation.isError && evaluationRunRetry && (
+                <ErrorState
+                  error={runEvaluation.error}
+                  title="Evaluation run failed"
+                  retryLabel="Retry evaluation"
+                  onRetry={() => runEvaluation.mutate(evaluationRunRetry)}
+                />
               )}
               {canWrite && (
                 <form
                   className="rag-tool-form"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    createEvaluationSet.mutate();
+                    createEvaluationSet.mutate(evaluationSetPayload());
                   }}
                 >
                   <h3>Create evaluation set</h3>
@@ -832,7 +942,7 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                 />
               )}
               {runs.length > 0 && (
-                <section aria-label="Recent evaluation runs">
+                <section aria-label="Recent evaluation runs" aria-live="polite">
                   <h3>Recent runs</h3>
                   <ul className="rag-resource-list">
                     {runs.map((run) => (
@@ -847,6 +957,9 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                             {run.metrics.mean_reciprocal_rank?.toFixed(3) ??
                               "—"}
                           </small>
+                          {run.error_type && (
+                            <small role="alert">Error: {run.error_type}</small>
+                          )}
                         </div>
                       </li>
                     ))}
@@ -912,8 +1025,13 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                       value={comparisonQuery}
                     />
                   </label>
-                  {compareModels.isError && (
-                    <ErrorState error={compareModels.error} />
+                  {compareModels.isError && comparisonRetry && (
+                    <ErrorState
+                      error={compareModels.error}
+                      title="Model comparison failed"
+                      retryLabel="Retry comparison"
+                      onRetry={() => compareModels.mutate(comparisonRetry)}
+                    />
                   )}
                   <button
                     className="button button-primary"
@@ -924,7 +1042,9 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                       selectedKnowledgeBaseIds.length === 0 ||
                       !comparisonQuery.trim()
                     }
-                    onClick={() => compareModels.mutate()}
+                    onClick={() =>
+                      compareModels.mutate(modelComparisonPayload())
+                    }
                     type="button"
                   >
                     {compareModels.isPending
@@ -934,6 +1054,34 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                   {compareModels.data && (
                     <ModelComparisonResults comparison={compareModels.data} />
                   )}
+                  {modelComparisons.isError ? (
+                    <ErrorState
+                      error={modelComparisons.error}
+                      onRetry={() => void modelComparisons.refetch()}
+                    />
+                  ) : modelComparisons.data?.items.length ? (
+                    <section
+                      aria-label="Recent model comparisons"
+                      aria-live="polite"
+                    >
+                      <h3>Recent model comparisons</h3>
+                      <ul className="rag-resource-list">
+                        {modelComparisons.data.items.map((comparison) => (
+                          <li key={comparison.id}>
+                            <div>
+                              <strong>{comparison.status}</strong>
+                              <small>{comparison.query}</small>
+                              {comparison.error_type && (
+                                <small role="alert">
+                                  Error: {comparison.error_type}
+                                </small>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ) : null}
                 </>
               )}
             </section>
@@ -1101,7 +1249,9 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                         <p className="rag-answer-text">
                           {run.answer ??
                             (run.error_type
-                              ? `Answer unavailable (${run.error_type}).`
+                              ? run.error_type === "history_sources_unavailable"
+                                ? "The original sources are no longer available."
+                                : `Answer unavailable (${run.error_type}).`
                               : "Answer unavailable.")}
                         </p>
                         {run.citations.length > 0 && (
@@ -1189,7 +1339,29 @@ export function RAGWorkspacePage({ workspaceSlug }: { workspaceSlug: string }) {
                   </p>
                 </article>
               )}
-              {answer.isError && <ErrorState error={answer.error} />}
+              {answer.isError &&
+                (answer.error instanceof ApiError &&
+                answer.error.code === "WORKSPACE_AI_CONNECTION_REQUIRED" ? (
+                  <div className="inline-alert" role="alert">
+                    <p>
+                      Generating an answer requires a connected workspace model.
+                      Other Core tools are still available.
+                    </p>
+                    {accessQuery?.data?.role === "owner" &&
+                    permissions.has("workspace.update") ? (
+                      <Link
+                        className="button button-secondary"
+                        href={workspaceAISetupPath(workspaceSlug)}
+                      >
+                        Connect a model
+                      </Link>
+                    ) : (
+                      <p>Ask your workspace owner to connect a model.</p>
+                    )}
+                  </div>
+                ) : (
+                  <ErrorState error={answer.error} />
+                ))}
               <form className="rag-composer" onSubmit={submitQuestion}>
                 <label htmlFor="rag-question">Your question</label>
                 <textarea

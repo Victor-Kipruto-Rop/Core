@@ -15,6 +15,7 @@ from ....core.workspace_context import (
     WorkspaceContext,
     require_workspace_permission,
 )
+from ....core.workspace_limits import configured_member_limit
 from ....database.session import get_db_session
 from ....email import send_workspace_invitation
 from ....models.audit import AuditLog, OutboxEvent
@@ -41,10 +42,13 @@ async def _verified_invitation_user(
     if principal.principal_type != "user" or not principal.email_verified:
         raise HTTPException(status_code=403, detail="A verified user identity is required")
     user = await session.scalar(
-        select(User).where(
+        select(User)
+        .where(
             User.external_identity_id == principal.subject,
             User.identity_issuer == principal.issuer,
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         user is None
@@ -54,6 +58,42 @@ async def _verified_invitation_user(
     ):
         raise HTTPException(status_code=403, detail="A verified active user is required")
     return user
+
+
+async def _ensure_active_member_capacity(
+    workspace: Workspace,
+    session: AsyncSession,
+) -> None:
+    try:
+        member_limit = configured_member_limit(workspace)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "WORKSPACE_LIMITS_INVALID",
+                "message": "Workspace member limits are invalid.",
+            },
+        ) from exc
+    if member_limit is None:
+        return
+    active_count = int(
+        await session.scalar(
+            select(func.count(WorkspaceMembership.id)).where(
+                WorkspaceMembership.workspace_id == workspace.id,
+                WorkspaceMembership.status == "active",
+                WorkspaceMembership.suspended_at.is_(None),
+            )
+        )
+        or 0
+    )
+    if active_count >= member_limit:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "WORKSPACE_MEMBER_LIMIT_REACHED",
+                "message": "This workspace has reached its active member limit.",
+            },
+        )
 
 
 @accept_router.get("/pending")
@@ -181,7 +221,9 @@ async def accept_invitation(
     if invitation.expires_at <= datetime.now(UTC):
         raise HTTPException(status_code=404, detail="Invitation not found")
 
-    workspace = await session.get(Workspace, invitation.workspace_id)
+    workspace = await session.scalar(
+        select(Workspace).where(Workspace.id == invitation.workspace_id).with_for_update()
+    )
     role = await session.get(Role, invitation.role_id)
     if (
         workspace is None
@@ -204,6 +246,8 @@ async def accept_invitation(
     already_member = (
         existing is not None and existing.status == "active" and existing.suspended_at is None
     )
+    if not already_member:
+        await _ensure_active_member_capacity(workspace, session)
     if existing is None:
         session.add(
             WorkspaceMembership(
@@ -303,7 +347,9 @@ async def accept_pending_invitation(
     if invitation.status != "pending" or invitation.expires_at <= datetime.now(UTC):
         raise HTTPException(status_code=404, detail="Invitation not found")
 
-    workspace = await session.get(Workspace, invitation.workspace_id)
+    workspace = await session.scalar(
+        select(Workspace).where(Workspace.id == invitation.workspace_id).with_for_update()
+    )
     role = await session.get(Role, invitation.role_id)
     if (
         workspace is None
@@ -314,10 +360,20 @@ async def accept_pending_invitation(
     ):
         raise HTTPException(status_code=404, detail="Invitation not found")
 
+    existing = await session.scalar(
+        select(WorkspaceMembership)
+        .where(
+            WorkspaceMembership.workspace_id == invitation.workspace_id,
+            WorkspaceMembership.user_id == user.id,
+        )
+        .with_for_update()
+    )
     now = datetime.now(UTC)
     already_member = (
         existing is not None and existing.status == "active" and existing.suspended_at is None
     )
+    if not already_member:
+        await _ensure_active_member_capacity(workspace, session)
     if existing is None:
         session.add(
             WorkspaceMembership(
@@ -378,6 +434,51 @@ async def accept_pending_invitation(
     }
 
 
+@accept_router.post("/{invitation_id}/reject")
+async def reject_pending_invitation(
+    invitation_id: UUID,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    user = await _verified_invitation_user(principal, session)
+    invitation = await session.scalar(
+        select(WorkspaceInvitation).where(WorkspaceInvitation.id == invitation_id).with_for_update()
+    )
+    if invitation is None or user.email.casefold() != invitation.email.casefold():
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    if invitation.status == "rejected":
+        return {
+            "data": {"status": "rejected", "already_rejected": True},
+            "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+        }
+    if invitation.status != "pending" or invitation.expires_at <= datetime.now(UTC):
+        raise HTTPException(status_code=409, detail="Invitation is no longer available")
+
+    invitation.status = "rejected"
+    invitation.rejected_at = datetime.now(UTC)
+    session.add(
+        AuditLog(
+            workspace_id=invitation.workspace_id,
+            actor_id=user.id,
+            actor_type=principal.principal_type,
+            action="invitation.rejected",
+            resource_type="workspace_invitation",
+            resource_id=invitation.id,
+            outcome="success",
+            request_id=getattr(request.state, "correlation_id", "unknown"),
+            change_summary="Workspace invitation rejected",
+            metadata_={},
+            created_at=invitation.rejected_at,
+        )
+    )
+    await session.commit()
+    return {
+        "data": {"status": "rejected", "already_rejected": False},
+        "meta": {"request_id": getattr(request.state, "correlation_id", "unknown")},
+    }
+
+
 class InvitationCreate(BaseModel):
     email: EmailStr
     role_key: str = Field(
@@ -431,6 +532,7 @@ async def create_invitation(
     context: WorkspaceContext = Depends(require_workspace_permission("members.invite")),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    await _lock_active_workspace(context, session)
     if context.membership is None:
         raise HTTPException(status_code=403, detail="Invitations require a user membership")
     role = await session.scalar(
@@ -447,6 +549,46 @@ async def create_invitation(
             WorkspaceInvitation.expires_at > datetime.now(UTC),
         )
     )
+    if existing is None:
+        try:
+            member_limit = configured_member_limit(context.workspace)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "WORKSPACE_LIMITS_INVALID",
+                    "message": "Workspace member limits are invalid.",
+                },
+            ) from exc
+        if member_limit is not None:
+            active_count = int(
+                await session.scalar(
+                    select(func.count(WorkspaceMembership.id)).where(
+                        WorkspaceMembership.workspace_id == context.workspace.id,
+                        WorkspaceMembership.status == "active",
+                        WorkspaceMembership.suspended_at.is_(None),
+                    )
+                )
+                or 0
+            )
+            pending_count = int(
+                await session.scalar(
+                    select(func.count(WorkspaceInvitation.id)).where(
+                        WorkspaceInvitation.workspace_id == context.workspace.id,
+                        WorkspaceInvitation.status == "pending",
+                        WorkspaceInvitation.expires_at > datetime.now(UTC),
+                    )
+                )
+                or 0
+            )
+            if active_count + pending_count >= member_limit:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "WORKSPACE_MEMBER_LIMIT_REACHED",
+                        "message": "This workspace has reached its member and invitation limit.",
+                    },
+                )
     if existing is not None:
         raw_token = token_urlsafe(32)
         existing.token_hash = sha256(raw_token.encode("utf-8")).hexdigest()
@@ -676,6 +818,11 @@ async def list_members(
     }
 
 
+def _require_owner_management_authority(role: Role, context: WorkspaceContext) -> None:
+    if role.key == "owner" and (context.role is None or context.role.key != "owner"):
+        raise HTTPException(status_code=403, detail="Only a workspace owner may manage an owner")
+
+
 @router.patch("/members/{membership_id}")
 async def update_member(
     membership_id: UUID,
@@ -691,6 +838,7 @@ async def update_member(
             WorkspaceMembership.workspace_id == context.workspace.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Workspace member not found")
@@ -698,6 +846,7 @@ async def update_member(
         raise HTTPException(status_code=409, detail="Removed members must be invited again")
 
     current_role = await _membership_role(membership, context.workspace.id, session)
+    _require_owner_management_authority(current_role, context)
     next_role = current_role
     if payload.role_key is not None:
         next_role = await session.scalar(
@@ -786,6 +935,7 @@ async def remove_member(
             WorkspaceMembership.workspace_id == context.workspace.id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Workspace member not found")
@@ -793,6 +943,7 @@ async def remove_member(
         return
 
     role = await _membership_role(membership, context.workspace.id, session)
+    _require_owner_management_authority(role, context)
     if role.key == "owner" and membership.status == "active" and membership.suspended_at is None:
         remaining_owners = await _active_owner_count(
             context.workspace.id,

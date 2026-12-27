@@ -1,3 +1,4 @@
+import { getServerEnvironment } from "@/lib/auth/server-environment";
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
@@ -6,13 +7,9 @@ import {
   OIDC_COOKIE_NAMES,
   secureAuthCookie,
 } from "@/lib/auth/oidc";
-import {
-  deleteAuthSession,
-  readAuthSession,
-  updateAuthSession,
-} from "@/lib/auth/session-store";
+import { readAuthSession } from "@/lib/auth/session-store";
 import type { AuthSession } from "@/lib/auth/session-store";
-import { refreshOidcSession } from "@/lib/auth/token-refresh";
+import { refreshStoredOidcSession } from "@/lib/auth/token-refresh";
 
 type RouteContext = { params: Promise<{ path: string[] }> };
 
@@ -43,6 +40,29 @@ function applySessionCookie(
     path: "/",
   });
   return response;
+}
+
+const PLATFORM_MONITORING_READS = new Set([
+  "services",
+  "infrastructure",
+  "slo",
+  "alerts",
+  "silences",
+]);
+
+function isPlatformMonitoringRoute(path: string[], method: string): boolean {
+  if (path[0] !== "monitoring" || path[1] !== "platform") return false;
+  if (method === "GET")
+    return path.length === 3 && PLATFORM_MONITORING_READS.has(path[2]);
+  if (method === "DELETE")
+    return path.length === 4 && path[2] === "silences" && Boolean(path[3]);
+  return (
+    method === "POST" &&
+    path.length === 5 &&
+    path[2] === "alerts" &&
+    Boolean(path[3]) &&
+    (path[4] === "acknowledge" || path[4] === "silence")
+  );
 }
 
 async function forward(
@@ -79,18 +99,27 @@ async function forward(
     path[3] === "conversations" &&
     path[5] === "turns" &&
     path[6] === "stream";
+  const workspaceAISetup =
+    method === "PUT" &&
+    path.length === 4 &&
+    path[0] === "workspaces" &&
+    path[2] === "onboarding" &&
+    path[3] === "ai";
   const eventStream = notificationStream || ragAnswerTurnStream;
   const upstreamTimeoutMs =
     ragAnswerTurn || ragAnswerTurnStream
       ? 175_000
       : storageStream || notificationStream
         ? 300_000
-        : 15_000;
+        : workspaceAISetup
+          ? 25_000
+          : 15_000;
   const publicInvitationPreview =
     method === "POST" && path.join("/") === "invitations/preview";
   if (
     path.length === 0 ||
     (path[0] !== "health" &&
+      !isPlatformMonitoringRoute(path, method) &&
       !["auth", "workspaces", "connectors", "users", "invitations"].includes(
         path[0],
       )) ||
@@ -109,7 +138,13 @@ async function forward(
     );
   }
 
-  const appOrigin = getPublicAppOrigin(request) ?? request.nextUrl.origin;
+  const appOrigin = getPublicAppOrigin(request);
+  if (!appOrigin) {
+    return NextResponse.json(
+      { message: "The public application origin is not configured." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   if (method !== "GET" && request.headers.get("origin") !== appOrigin) {
     return NextResponse.json(
       { message: "Request origin is not allowed." },
@@ -142,8 +177,22 @@ async function forward(
     }
   }
   const accessToken = authSession?.accessToken;
-  const appEnvironment =
-    process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
+  let appEnvironment;
+  try {
+    appEnvironment = getServerEnvironment();
+  } catch {
+    return NextResponse.json(
+      {
+        error: {
+          code: "AUTHENTICATION_CONFIGURATION_ERROR",
+          message: SAFE_ERRORS[503],
+          details: [],
+        },
+        meta: { request_id: correlationId },
+      },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
   if (
     !accessToken &&
@@ -228,7 +277,7 @@ async function forward(
 
   if (upstream.status === 401) {
     if (sessionId && authSession) {
-      const refreshed = await refreshOidcSession(authSession);
+      const refreshed = await refreshStoredOidcSession(sessionId, authSession);
       if (refreshed.status === "unavailable") {
         return NextResponse.json(
           {
@@ -256,56 +305,19 @@ async function forward(
         );
       }
       if (refreshed.status === "expired") {
-        try {
-          await deleteAuthSession(sessionId);
-          expiredSession = true;
-        } catch {
-          return NextResponse.json(
-            {
-              error: {
-                code: "AUTHENTICATION_STORE_UNAVAILABLE",
-                message: SAFE_ERRORS[503],
-                details: [],
-              },
-              meta: { request_id: correlationId },
-            },
-            { status: 503, headers: { "Cache-Control": "no-store" } },
-          );
-        }
+        expiredSession = true;
       } else {
-        try {
-          const saved = await updateAuthSession(sessionId, refreshed.session);
-          if (!saved) {
-            expiredSession = true;
-          } else {
-            authSession = refreshed.session;
-            refreshedSessionId = sessionId;
-            headers.set(
-              "Authorization",
-              `Bearer ${refreshed.session.accessToken}`,
-            );
-            upstream = await fetch(upstreamUrl, {
-              method,
-              headers,
-              body: requestBody,
-              cache: "no-store",
-              redirect: "manual",
-              signal: AbortSignal.timeout(upstreamTimeoutMs),
-            }).catch(() => upstream);
-          }
-        } catch {
-          return NextResponse.json(
-            {
-              error: {
-                code: "AUTHENTICATION_STORE_UNAVAILABLE",
-                message: SAFE_ERRORS[503],
-                details: [],
-              },
-              meta: { request_id: correlationId },
-            },
-            { status: 503, headers: { "Cache-Control": "no-store" } },
-          );
-        }
+        authSession = refreshed.session;
+        refreshedSessionId = sessionId;
+        headers.set("Authorization", `Bearer ${refreshed.session.accessToken}`);
+        upstream = await fetch(upstreamUrl, {
+          method,
+          headers,
+          body: requestBody,
+          cache: "no-store",
+          redirect: "manual",
+          signal: AbortSignal.timeout(upstreamTimeoutMs),
+        }).catch(() => upstream);
       }
     }
   }

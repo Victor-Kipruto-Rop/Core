@@ -36,6 +36,7 @@ describe("OIDC logout", () => {
     const response = await POST(
       new NextRequest("http://dashboard-container:3000/api/auth/logout", {
         method: "POST",
+        headers: { origin: "http://localhost:3000" },
       }),
     );
     const location = new URL(response.headers.get("location") ?? "");
@@ -57,6 +58,7 @@ describe("OIDC logout", () => {
         method: "POST",
         headers: {
           cookie: `${flash.cookieName}=${encodeURIComponent(flash.value)}`,
+          origin: "http://localhost:3001",
         },
       }),
     );
@@ -87,10 +89,59 @@ describe("OIDC logout", () => {
     );
   });
 
+  it("rejects missing or foreign origin before deleting a session", async () => {
+    vi.stubEnv("APP_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dashboard.example.test");
+    const response = await POST(
+      new NextRequest("https://dashboard.example.test/api/auth/logout", {
+        method: "POST",
+        headers: {
+          origin: "https://foreign.example.test",
+          cookie: "dp_session=fixture",
+        },
+      }),
+    );
+    expect(response.status).toBe(403);
+    expect(sessionStoreMocks.deleteAuthSession).not.toHaveBeenCalled();
+  });
+
+  it("returns a public navigation URL for dashboard fetch logout, without following it as a fetch", async () => {
+    vi.stubEnv("APP_ENV", "staging");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://dashboard.example.test");
+    vi.stubEnv(
+      "NEXT_PUBLIC_KEYCLOAK_ISSUER",
+      "https://identity.example.test/realms/core",
+    );
+    vi.stubEnv("OIDC_SERVER_ISSUER", "http://keycloak:8080/realms/core");
+    const response = await POST(
+      new NextRequest("https://dashboard.example.test/api/auth/logout", {
+        method: "POST",
+        headers: {
+          origin: "https://dashboard.example.test",
+          accept: "application/json",
+          cookie: "dp_session=fixture",
+        },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    const data = await response.json();
+    expect(new URL(data.logout_url).origin).toBe(
+      "https://identity.example.test",
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.cookies.get("dp_session")?.value).toBe("");
+    expect(sessionStoreMocks.deleteAuthSession).toHaveBeenCalledWith("fixture");
+  });
+
   it("deletes the server-side session before redirecting to the identity provider", async () => {
     vi.stubEnv(
       "NEXT_PUBLIC_KEYCLOAK_ISSUER",
       "https://identity.example.test/realms/data-platform",
+    );
+    vi.stubEnv(
+      "OIDC_SERVER_ISSUER",
+      "http://keycloak:8080/realms/data-platform",
     );
     sessionStoreMocks.readAuthSession.mockResolvedValue({
       accessToken: "access",
@@ -100,12 +151,18 @@ describe("OIDC logout", () => {
     const response = await POST(
       new NextRequest("https://dashboard.example.test/api/auth/logout", {
         method: "POST",
-        headers: { cookie: `dp_session=${sessionId}` },
+        headers: {
+          cookie: `dp_session=${sessionId}`,
+          origin: "https://dashboard.example.test",
+        },
       }),
     );
     const location = new URL(response.headers.get("location") ?? "");
 
+    expect(response.status).toBe(303);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(sessionStoreMocks.deleteAuthSession).toHaveBeenCalledWith(sessionId);
+    expect(location.origin).toBe("https://identity.example.test");
     expect(location.searchParams.get("post_logout_redirect_uri")).toBe(
       "https://dashboard.example.test",
     );

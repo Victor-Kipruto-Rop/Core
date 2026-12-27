@@ -490,6 +490,7 @@ export function DatasetDetailsPage({
         )}
       </Section>
       <Section
+        id="lineage"
         title="Lineage"
         description="Recorded source and execution relationships for this dataset. Unavailable links are not inferred."
       >

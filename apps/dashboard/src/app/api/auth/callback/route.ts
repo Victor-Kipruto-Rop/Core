@@ -1,3 +1,4 @@
+import { getServerEnvironment } from "@/lib/auth/server-environment";
 import { randomUUID } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
@@ -125,8 +126,12 @@ function isProvisioningResponse(
 async function provisionIdentity(
   accessToken: string,
 ): Promise<AuthFailureReason | null> {
-  const appEnvironment =
-    process.env.APP_ENV ?? process.env.NEXT_PUBLIC_APP_ENV ?? "development";
+  let appEnvironment;
+  try {
+    appEnvironment = getServerEnvironment();
+  } catch {
+    return "configuration_error";
+  }
   const configuredApiUrl =
     process.env.API_BASE_URL?.trim() ||
     (appEnvironment === "development"
@@ -218,12 +223,18 @@ export async function GET(request: NextRequest) {
   const providerError = request.nextUrl.searchParams.get("error");
   const legacyTransactionCookie =
     state && /^[A-Za-z0-9_-]{32}$/.test(state) ? `dp_oidc_tx_${state}` : null;
-  if (!issuer || !serverIssuer || !appOrigin) {
+  if (!appOrigin) {
+    return NextResponse.json(
+      { error: "AUTHENTICATION_CONFIGURATION_ERROR" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  if (!issuer || !serverIssuer) {
     return authFailure(
       request,
       "configuration_error",
       legacyTransactionCookie,
-      appOrigin ?? request.nextUrl.origin,
+      appOrigin,
     );
   }
   let transaction: OidcTransaction | null = null;
@@ -337,6 +348,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  let principal: { issuer: string; subject: string };
   try {
     const jwks = createRemoteJWKSet(
       new URL(`${serverIssuer}/protocol/openid-connect/certs`),
@@ -347,7 +359,11 @@ export async function GET(request: NextRequest) {
       algorithms: ["RS256"],
       requiredClaims: ["exp", "iat", "sub", "nonce"],
     });
-    if (payload.nonce !== transaction.nonce) {
+    if (
+      payload.nonce !== transaction.nonce ||
+      payload.iss !== issuer ||
+      !payload.sub?.trim()
+    ) {
       return authFailure(
         request,
         "invalid_transaction",
@@ -356,6 +372,7 @@ export async function GET(request: NextRequest) {
         transaction,
       );
     }
+    principal = { issuer: payload.iss, subject: payload.sub };
     if (payload.email_verified === false) {
       return authFailure(
         request,
@@ -391,10 +408,13 @@ export async function GET(request: NextRequest) {
 
   let sessionId: string;
   try {
-    sessionId = await createAuthSession({
-      accessToken: tokenBody.access_token,
-      refreshToken: tokenBody.refresh_token,
-    });
+    sessionId = await createAuthSession(
+      {
+        accessToken: tokenBody.access_token,
+        refreshToken: tokenBody.refresh_token,
+      },
+      principal,
+    );
   } catch {
     return authFailure(
       request,

@@ -29,19 +29,26 @@ callback URLs.
 
 Put the OAuth client IDs and secrets in the local, git-ignored `.env` file.
 Use the variable names in `.env.example`; do not commit them or send secrets
-through chat. Set `KEYCLOAK_BASE_URL` to the Keycloak origin reachable by the
-provisioning script and `KEYCLOAK_REALM` to the target realm.
+through chat. The Compose `identity` and `full` profiles run a one-shot
+provisioner after Keycloak is healthy. It applies configured social providers
+the dashboard client's exact OIDC callback/web/logout origins, and the SMTP
+settings from the environment, keeping provider secrets out of the dashboard.
+Set `DASHBOARD_PUBLIC_URL` and `NEXT_PUBLIC_APP_URL` to the dashboard's public
+HTTPS origin in production. Set `KEYCLOAK_BASE_URL` to the Keycloak origin
+reachable by the provisioning script and `KEYCLOAK_REALM` to the target realm.
 
-Run the idempotent provisioning script after Keycloak is available:
+To apply provider changes manually after Keycloak is available, run:
 
 ```sh
-python3 infrastructure/keycloak/configure_identity_providers.py
+python3 infrastructure/keycloak/configure_identity_providers.py \
+  --configure-dashboard-client --configure-smtp
 ```
 
 The script loads `.env` without executing it, authenticates to the Keycloak
 Admin API, and creates or updates only providers with both credentials set.
-It does not print client secrets. With no provider credentials configured, it
-makes no changes.
+It does not print client secrets. In production, inject SMTP and provider
+credentials from a secret manager and use the public Keycloak callback URLs
+registered with each provider.
 
 The providers use Keycloak's default first-login broker flow and do not store
 provider tokens or automatically trust provider email claims. Realm email

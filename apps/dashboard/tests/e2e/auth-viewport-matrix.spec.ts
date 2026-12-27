@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { expectSingleColumn } from "./auth-layout-assertions";
 
 const widths = [320, 360, 390, 430, 768, 1024, 1440, 1920] as const;
 const pages = ["login", "registration", "recovery"] as const;
@@ -45,6 +46,8 @@ for (const authPage of pages) {
           "opacity",
           "1",
         );
+
+        await expectSingleColumn(page);
 
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth,

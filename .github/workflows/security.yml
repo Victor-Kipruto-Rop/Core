@@ -28,7 +28,7 @@ jobs:
           version: "10.27.0"
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.14.0"
+          node-version: "22.24.0"
       - run: uv sync --locked --all-packages
       - run: uv pip install pip-audit==2.10.1 && .venv/bin/pip-audit
       - run: pnpm install --frozen-lockfile

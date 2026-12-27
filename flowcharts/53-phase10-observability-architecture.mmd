@@ -17,3 +17,7 @@ flowchart LR
     monitoring -->|workspace-filtered traces| tempo
     monitoring -->|platform-admin only| prometheus
     monitoring -->|platform-admin only| alerts
+
+    visitor[Public status visitor] --> marketing[Marketing status page]
+    marketing -->|server-side API_BASE_URL proxy| status_api[Public status endpoints]
+    status_api -->|allow-listed sanitized reads| prometheus

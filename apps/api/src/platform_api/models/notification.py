@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -43,6 +44,20 @@ class Notification(Base, UUIDMixin, TimestampMixin):
             "user_id",
             "workspace_id",
             "read_at",
+        ),
+        Index(
+            "ix_notification_workspace_recipient_created",
+            "workspace_id",
+            "user_id",
+            "archived_at",
+            text("created_at DESC"),
+        ),
+        Index(
+            "ix_notification_workspace_recipient_unread",
+            "workspace_id",
+            "user_id",
+            text("created_at DESC"),
+            postgresql_where=text("read_at IS NULL AND archived_at IS NULL"),
         ),
     )
 
@@ -205,7 +220,11 @@ class NotificationAlertRule(Base, UUIDMixin, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str | None] = mapped_column(String(500))
-    promql: Mapped[str] = mapped_column(String(2000), nullable=False)
+    promql: Mapped[str | None] = mapped_column(String(2000))
+    metric_key: Mapped[str | None] = mapped_column(String(120))
+    escalation_policy_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("notification_escalation_policies.id", ondelete="SET NULL")
+    )
     operator: Mapped[str] = mapped_column(String(8), nullable=False)
     threshold: Mapped[float] = mapped_column(Float, nullable=False)
     severity: Mapped[str] = mapped_column(String(16), default="warning", nullable=False)
@@ -215,11 +234,37 @@ class NotificationAlertRule(Base, UUIDMixin, TimestampMixin):
     next_evaluation_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class NotificationAlertRuleEvaluation(Base, UUIDMixin):
+    __tablename__ = "notification_alert_rule_evaluations"
+    __table_args__ = (
+        CheckConstraint("status IN ('ok', 'unavailable')", name="valid_status"),
+        Index(
+            "ix_notification_rule_evaluation_workspace_rule_time",
+            "workspace_id",
+            "rule_id",
+            "evaluated_at",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("notification_alert_rules.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    observed_value: Mapped[float | None] = mapped_column(Float)
+    condition_met: Mapped[bool | None] = mapped_column(Boolean)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class NotificationAlert(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "notification_alerts"
     __table_args__ = (
         CheckConstraint(
-            "source IN ('alertmanager', 'prometheus_rule')",
+            "source IN ('alertmanager', 'prometheus_rule', 'workspace_metric')",
             name="valid_source",
         ),
         CheckConstraint(
@@ -282,5 +327,6 @@ class NotificationEscalationPolicy(Base, UUIDMixin, TimestampMixin):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     levels: Mapped[list[dict[str, object]]] = mapped_column(JSON, default=list, nullable=False)
     repeat_interval_seconds: Mapped[int] = mapped_column(Integer, default=3600, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
     quiet_hours_start: Mapped[time | None] = mapped_column(Time())
     quiet_hours_end: Mapped[time | None] = mapped_column(Time())

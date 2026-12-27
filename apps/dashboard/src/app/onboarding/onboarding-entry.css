@@ -1,0 +1,73 @@
+.onboarding-entry {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(
+      ellipse at 90% 0%,
+      color-mix(in srgb, #42c49d 9%, var(--color-background)),
+      transparent 50%
+    ),
+    var(--color-background);
+}
+.onboarding-entry-header,
+.onboarding-entry-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px clamp(14px, 4vw, 42px);
+  border-bottom: 1px solid var(--color-border);
+  min-height: 58px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.onboarding-entry-footer {
+  margin-top: auto;
+  border-bottom: 0;
+  border-top: 1px solid var(--color-border);
+}
+.onboarding-entry-footer nav {
+  display: flex;
+  gap: 15px;
+}
+.onboarding-entry-footer a:hover {
+  text-decoration: underline;
+}
+.onboarding-entry-brand {
+  color: var(--color-foreground);
+  font-size: 15px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.onboarding-entry-brand svg {
+  width: 28px;
+  height: 28px;
+}
+.onboarding-content {
+  width: min(100%, 1160px);
+  margin-inline: auto;
+  padding: clamp(10px, 2vw, 22px);
+  min-width: 0;
+}
+.onboarding-content > .page-content {
+  padding: 0;
+}
+.onboarding-content:has(.source-registry-page) {
+  width: min(100%, 1320px);
+}
+.onboarding-create {
+  width: min(100%, 680px);
+  margin-inline: auto;
+  display: grid;
+  align-items: center;
+  padding: clamp(17px, 5vw, 56px);
+}
+.onboarding-create .workspace-picker-card {
+  max-width: none;
+}
+.onboarding-entry .workspace-setup-form {
+  min-width: 0;
+}

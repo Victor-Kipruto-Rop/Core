@@ -85,6 +85,7 @@ async def test_alertmanager_sync_creates_phase11_notification_alert() -> None:
 async def test_monitoring_workspace_and_platform_admin_acceptance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    await engine.dispose()
     async with engine.connect() as connection:
         transaction = await connection.begin()
         application = create_app()
@@ -761,3 +762,4 @@ async def test_monitoring_workspace_and_platform_admin_acceptance(
         finally:
             application.dependency_overrides.clear()
             await transaction.rollback()
+    await engine.dispose()

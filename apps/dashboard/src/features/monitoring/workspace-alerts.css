@@ -1,0 +1,64 @@
+.workspace-alert-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.workspace-alert-totals > div {
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.workspace-alert-totals dt,
+.workspace-alert-list small {
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.workspace-alert-totals dd {
+  margin: 5px 0 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.workspace-alert-filters,
+.workspace-alert-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-alert-filters label {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.workspace-alert-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workspace-alert-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.workspace-alert-list > li:last-child {
+  border: 0;
+}
+.workspace-alert-list h3 {
+  margin: 4px 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.workspace-alert-list p {
+  margin: 4px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.workspace-alert-buttons {
+  margin-top: 8px;
+}
+@media (max-width: 720px) {
+  .workspace-alert-list > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -4,11 +4,65 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+
+import { expectSingleColumn } from "./auth-layout-assertions";
 
 test.use({ trace: "off", screenshot: "off" });
 
 const execFileAsync = promisify(execFile);
+
+async function hasMfaSecurityNotification(
+  request: APIRequestContext,
+  email: string,
+): Promise<boolean> {
+  const search = await request.get("http://127.0.0.1:8025/api/v1/search", {
+    params: { query: `to:${email}` },
+  });
+  if (!search.ok()) return false;
+  const result: unknown = await search.json();
+  if (
+    !result ||
+    typeof result !== "object" ||
+    !("messages" in result) ||
+    !Array.isArray(result.messages)
+  ) {
+    return false;
+  }
+  for (const item of result.messages) {
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      !("Subject" in item) ||
+      item.Subject !== "Core account security notification" ||
+      !("ID" in item) ||
+      typeof item.ID !== "string"
+    ) {
+      continue;
+    }
+    const detail = await request.get(
+      `http://127.0.0.1:8025/api/v1/message/${encodeURIComponent(item.ID)}`,
+    );
+    if (!detail.ok()) continue;
+    const message: unknown = await detail.json();
+    if (
+      message &&
+      typeof message === "object" &&
+      "Text" in message &&
+      typeof message.Text === "string" &&
+      message.Text.includes("A multi-factor authentication method was added.")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function localAdminCredentials() {
   const file = await readFile(
@@ -56,7 +110,9 @@ function totp(secret: string) {
 function completedDashboardUrl(url: URL, dashboardOrigin: string) {
   return (
     url.origin === dashboardOrigin &&
-    (url.pathname === "/" || url.pathname === "/w/development/overview")
+    (url.pathname === "/" ||
+      url.pathname === "/onboarding" ||
+      url.pathname === "/w/development/overview")
   );
 }
 
@@ -77,6 +133,7 @@ async function captureMfaMatrix(page: Page, stage: string, mask?: Locator) {
         "opacity",
         "1",
       );
+      await expectSingleColumn(page);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
       );
@@ -148,6 +205,8 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
       username: name,
       email: `${name}@example.test`,
       emailVerified: true,
+      firstName: "Core",
+      lastName: "MFA Fixture",
       enabled: true,
       requiredActions: ["CONFIGURE_TOTP", "CONFIGURE_RECOVERY_AUTHN_CODES"],
       credentials: [{ type: "password", value: password, temporary: false }],
@@ -166,6 +225,8 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
         username: noMfaName,
         email: `${noMfaName}@example.test`,
         emailVerified: true,
+        firstName: "Core",
+        lastName: "Login Fixture",
         enabled: true,
         credentials: [
           { type: "password", value: noMfaPassword, temporary: false },
@@ -197,6 +258,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await page.getByRole("link", { name: "Use a setup key instead" }).click();
     const form = page.locator("#kc-totp-settings-form");
     await expect(form).toBeVisible();
+    await expectSingleColumn(page);
     if (captureMatrix) {
       await captureMfaMatrix(
         page,
@@ -234,6 +296,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await form.getByRole("button", { name: "Complete setup" }).click();
     const recoveryForm = page.locator("#kc-recovery-codes-settings-form");
     await expect(recoveryForm).toBeVisible({ timeout: 10_000 });
+    await expectSingleColumn(page);
     if (captureMatrix) {
       await captureMfaMatrix(
         page,
@@ -307,6 +370,11 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
           event.userId === userId,
       ),
     ).toBe(true);
+    await expect
+      .poll(() => hasMfaSecurityNotification(request, `${name}@example.test`), {
+        timeout: 20_000,
+      })
+      .toBe(true);
     expect(JSON.stringify(mfaEvents)).not.toContain(secret);
     expect(JSON.stringify(mfaEvents)).not.toContain(recoveryCode);
     const enrolledCredentialsResponse = await request.get(
@@ -340,6 +408,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await page.locator('input[name="password"]').fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.locator("#kc-otp-login-form")).toBeVisible();
+    await expectSingleColumn(page);
     if (captureMatrix) await captureMfaMatrix(page, "totp-challenge");
     await expect
       .poll(() => Math.floor(Date.now() / 30_000), { timeout: 35_000 })

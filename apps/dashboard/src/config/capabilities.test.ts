@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { visibleNavigation } from "./capabilities";
+import {
+  activeNavigationPath,
+  dashboardNavigation,
+  visibleNavigation,
+} from "./capabilities";
 
 function paths(groups: ReturnType<typeof visibleNavigation>) {
   return groups.flatMap((group) => group.entries.map((entry) => entry.path));
@@ -21,16 +25,35 @@ describe("dashboard navigation capabilities", () => {
     expect(allowed).not.toContain("storage");
   });
 
-  it("keeps unavailable modules visibly planned without making them navigable", () => {
-    const sidebar = paths(visibleNavigation(new Set(["workspace.read"])));
-    const commands = paths(
-      visibleNavigation(new Set(["workspace.read"]), false),
-    );
+  it("never advertises a module the current role cannot access", () => {
+    const allowed = paths(visibleNavigation(new Set(["workspace.read"])));
+    expect(allowed).not.toContain("ai-playground");
+    expect(allowed).not.toContain("api-keys");
+    expect(allowed).not.toContain("data-catalog");
+    expect(allowed).not.toContain("service-accounts");
+    expect(allowed).toContain("roles");
+    expect(
+      dashboardNavigation
+        .flatMap((group) => group.entries)
+        .every((item) => item.state === "available"),
+    ).toBe(true);
+  });
 
-    expect(sidebar).toContain("ai-playground");
-    expect(commands).not.toContain("storage");
-    expect(commands).not.toContain("ai-playground");
-    expect(commands).not.toContain("data-catalog");
+  it("prioritizes the deepest matching link and keeps old RAG URLs highlighted", () => {
+    const groups = visibleNavigation(
+      new Set(["workspace.read", "datasets.read", "monitoring.read"]),
+      false,
+      true,
+    );
+    expect(paths(groups)).not.toContain("onboarding");
+    expect(activeNavigationPath("monitoring/services", groups)).toBe(
+      "monitoring/services",
+    );
+    expect(activeNavigationPath("data-catalog/glossary", groups)).toBe(
+      "data-catalog/glossary",
+    );
+    expect(activeNavigationPath("datasets/123", groups)).toBe("datasets");
+    expect(activeNavigationPath("rag", groups)).toBe("ai-playground");
   });
 
   it("shows Cloud storage only to members with its read permission", () => {

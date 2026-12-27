@@ -17,7 +17,6 @@ from configure_identity_providers import (
 ACTION = "CONFIGURE_RECOVERY_AUTHN_CODES"
 AUTHENTICATOR = "auth-recovery-authn-code-form"
 ROOT_FLOW = "core-browser"
-FLOW = "core-browser Browser - Conditional OTP"
 MFA_ENROLLMENT_EVENT = "UPDATE_TOTP"
 
 
@@ -56,6 +55,42 @@ def string_list(value: object, label: str) -> list[str]:
             raise RuntimeError(f"Keycloak returned invalid {label}")
         result.append(item)
     return result
+
+
+def conditional_otp_subflow(executions: list[dict[str, object]]) -> str:
+    """Find the conditional parent of both the OTP form and its required check."""
+    parents: dict[int, tuple[int, str, str]] = {}
+    providers: dict[tuple[int, str, str], dict[str, list[object]]] = {}
+    for index, step in enumerate(executions):
+        level = step.get("level")
+        if type(level) is not int or level < 0:
+            raise RuntimeError("Keycloak returned an invalid browser execution level")
+        parents = {
+            parent_level: parent for parent_level, parent in parents.items() if parent_level < level
+        }
+        alias = step.get("displayName")
+        if step.get("authenticationFlow") is True:
+            requirement = step.get("requirement")
+            if not isinstance(alias, str) or not alias or not isinstance(requirement, str):
+                raise RuntimeError("Keycloak returned an invalid browser subflow")
+            parents[level] = (index, alias, requirement)
+        parent = parents.get(level - 1)
+        provider = step.get("providerId")
+        if parent is not None and isinstance(provider, str):
+            providers.setdefault(parent, {}).setdefault(provider, []).append(
+                step.get("requirement")
+            )
+
+    candidates = [
+        alias
+        for (_, alias, requirement), steps in providers.items()
+        if requirement == "CONDITIONAL"
+        and steps.get("conditional-user-configured") == ["REQUIRED"]
+        and steps.get("auth-otp-form") in (["REQUIRED"], ["ALTERNATIVE"])
+    ]
+    if len(candidates) != 1:
+        raise RuntimeError("Expected exactly one conditional OTP browser subflow")
+    return candidates[0]
 
 
 def configure(base_url: str, realm: str, token: str) -> None:
@@ -121,7 +156,12 @@ def configure(base_url: str, realm: str, token: str) -> None:
             payload={"newName": ROOT_FLOW},
             access_token=token,
         )
-    flow_path = f"{root}/flows/{quote(FLOW, safe='')}/executions"
+    browser_executions = objects(
+        request_json(f"{root}/flows/{ROOT_FLOW}/executions", access_token=token),
+        "browser executions",
+    )
+    otp_subflow = conditional_otp_subflow(browser_executions)
+    flow_path = f"{root}/flows/{quote(otp_subflow, safe='')}/executions"
     executions = objects(request_json(flow_path, access_token=token), "MFA executions")
     otp = next((item for item in executions if item.get("providerId") == "auth-otp-form"), None)
     condition = next(
@@ -136,7 +176,7 @@ def configure(base_url: str, realm: str, token: str) -> None:
     )
     if recovery is None:
         request_json(
-            f"{root}/flows/{quote(FLOW, safe='')}/executions/execution",
+            f"{flow_path}/execution",
             method="POST",
             payload={"provider": AUTHENTICATOR},
             access_token=token,

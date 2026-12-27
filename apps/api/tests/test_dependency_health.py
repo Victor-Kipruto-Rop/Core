@@ -25,6 +25,11 @@ async def test_postgres_readiness_executes_query_and_closes_connection(
         assert kwargs["database"] == "data_platform"
         return Connection()
 
+    monkeypatch.setattr(
+        health,
+        "get_settings",
+        lambda: Settings(database_url=None, postgres_db="data_platform", _env_file=None),
+    )
     monkeypatch.setattr(asyncpg, "connect", connect)
     result = await health.check_postgres()
     assert result.healthy

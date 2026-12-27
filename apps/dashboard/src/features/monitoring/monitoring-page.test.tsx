@@ -50,6 +50,8 @@ describe("MonitoringPage", () => {
           run_count: 40,
           by_status: { succeeded: 39, failed: 1 },
           success_rate: 0.975,
+          terminal_run_count: 40,
+          runs_with_metrics: 39,
           records_extracted: 20000,
           records_processed: 18900,
           records_failed: 100,
@@ -81,6 +83,7 @@ describe("MonitoringPage", () => {
 
     expect(await screen.findByRole("heading", { name: "97.5%" })).toBeVisible();
     expect(screen.getByText("18,900")).toBeVisible();
+    expect(screen.getByText("39 of 40 runs reported metrics")).toBeVisible();
     expect(screen.getByRole("link", { name: "Services" })).toHaveAttribute(
       "href",
       "/w/analytics/monitoring/services",

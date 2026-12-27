@@ -1,6 +1,8 @@
 """Managed prompts, retrieval evaluation, and guarded model comparisons."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -502,7 +504,7 @@ async def run_evaluation(
         except VectorOperationError as exc:
             run.status = "failed"
             run.error_type = str(exc)[:100]
-            run.results = result_rows
+            run.results = list(result_rows)
             run.completed_at = datetime.now(UTC)
             await session.commit()
             raise HTTPException(503, "Evaluation retrieval failed") from exc
@@ -527,7 +529,8 @@ async def run_evaluation(
                 "metrics": metrics,
             }
         )
-        run.results = result_rows
+        # Replace the plain JSON value so SQLAlchemy records each checkpoint.
+        run.results = list(result_rows)
         await session.commit()
 
     run.metrics = {
@@ -590,10 +593,28 @@ async def list_evaluation_runs(
     return {"items": [_evaluation_run_payload(run) for run in runs]}
 
 
+def _workspace_model_settings(context: WorkspaceContext) -> Mapping[str, object]:
+    setup = context.workspace.settings.get("workspace_setup")
+    return cast(Mapping[str, object], setup) if isinstance(setup, dict) else {}
+
+
 @router.get("/models")
 async def list_comparison_models(
-    _context: WorkspaceContext = Depends(require_workspace_permission("datasets.read")),
+    context: WorkspaceContext = Depends(require_workspace_permission("datasets.read")),
 ) -> dict[str, object]:
+    setup = _workspace_model_settings(context)
+    if setup.get("ai_workspace_only") or setup.get("ai_selection"):
+        value = setup.get("ai_selection")
+        selection: Mapping[str, object] = (
+            cast(Mapping[str, object], value) if isinstance(value, dict) else {}
+        )
+        model = selection.get("model")
+        return {
+            "provider": selection.get("provider"),
+            "configured": isinstance(model, str),
+            "models": [model] if isinstance(model, str) else [],
+            "comparison_enabled": False,
+        }
     settings = get_settings()
     models = list(
         dict.fromkeys(
@@ -629,6 +650,15 @@ async def compare_models(
         models
     ):
         raise HTTPException(422, "Comparison model names must be nonempty and unique")
+    setup = _workspace_model_settings(context)
+    if setup.get("ai_workspace_only") or setup.get("ai_selection"):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "WORKSPACE_AI_COMPARISON_NOT_CONFIGURED",
+                "message": "Model comparison requires at least two verified workspace models.",
+            },
+        )
     settings = get_settings()
     configured_models = {
         model for model in [settings.rag_llm_model, *settings.rag_llm_comparison_models] if model
@@ -688,7 +718,7 @@ async def compare_models(
     evidence: list[dict[str, object]] = [
         {
             "citation_id": node.node.node_id,
-            "text": node.node.get_content(),
+            "text": node.node.text,
             "score": node.score,
             "source": node.node.metadata,
         }

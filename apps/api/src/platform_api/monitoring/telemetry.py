@@ -62,6 +62,8 @@ class OtlpLogHandler(logging.Handler):
         self.thread.start()
 
     def emit(self, record: logging.LogRecord) -> None:
+        if threading.current_thread() is self.thread:
+            return
         span_context = trace.get_current_span().get_span_context()
         severity_text = self._severity_text(record.levelno)
         attributes: list[dict[str, object]] = [
@@ -207,8 +209,21 @@ def _tracer_provider(settings: Settings) -> TracerProvider | None:
     return provider
 
 
+def instrument_api_requests(application: FastAPI, settings: Settings) -> None:
+    """Install the HTTP span wrapper before the first ASGI lifespan call."""
+    if not settings.otel_enabled:
+        return
+    provider = _tracer_provider(settings)
+    if provider is None:
+        return
+    FastAPIInstrumentor.instrument_app(
+        application,
+        tracer_provider=provider,
+        excluded_urls=r"health(?:/.*)?|docs|openapi\.json",
+    )
+
+
 def configure_api_telemetry(
-    application: FastAPI,
     settings: Settings,
     engine: AsyncEngine,
     secrets: tuple[str, ...],
@@ -219,12 +234,6 @@ def configure_api_telemetry(
     provider = _tracer_provider(settings)
     if provider is None:
         return None
-
-    FastAPIInstrumentor.instrument_app(
-        application,
-        tracer_provider=provider,
-        excluded_urls=r"health(?:/.*)?|docs|openapi\.json",
-    )
     if not _instrumentors_ready:
         # These third-party instrumentors type configuration kwargs as Unknown.
         SQLAlchemyInstrumentor().instrument(  # pyright: ignore[reportUnknownMemberType]

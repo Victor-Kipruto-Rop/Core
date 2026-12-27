@@ -14,11 +14,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
 from .api.router import router as api_router
+from .api.v1.endpoints.contact import router as contact_router
+from .api.v1.endpoints.docs_feedback import router as docs_feedback_router
 from .core.exceptions import PlatformError
 from .database.engine import dispose_engine, engine
 from .middleware.correlation import CorrelationIdMiddleware
 from .monitoring.metrics import MetricsServer, RequestMetricsMiddleware, start_metrics_server
-from .monitoring.telemetry import configure_api_telemetry, flush_telemetry
+from .monitoring.telemetry import configure_api_telemetry, flush_telemetry, instrument_api_requests
 from .routes.health import router as health_router
 
 HTTP_ERROR_MESSAGES = {
@@ -38,7 +40,7 @@ HTTP_ERROR_MESSAGES = {
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(
         settings.log_level,
@@ -70,7 +72,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     log_handler = None
     try:
         log_handler = configure_api_telemetry(
-            application,
             settings,
             engine,
             (
@@ -120,6 +121,22 @@ def error_response(
     return JSONResponse(status_code=status_code, content=error.model_dump())
 
 
+def _is_public_status_read(request: Request) -> bool:
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        return False
+
+    segments = request.url.path.strip("/").split("/")
+    return segments in (
+        ["api", "v1", "status"],
+        ["api", "v1", "status", "summary"],
+    ) or (
+        len(segments) == 6
+        and segments[:4] == ["api", "v1", "status", "services"]
+        and bool(segments[4])
+        and segments[5] == "uptime"
+    )
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     application = FastAPI(
@@ -150,6 +167,7 @@ def create_app() -> FastAPI:
             and request.url.path.startswith("/api/v1/")
             and request.method not in {"GET", "HEAD", "OPTIONS"}
             and not settings.admin_api_enabled
+            and request.url.path != "/api/v1/contact"
         ):
             return JSONResponse(
                 status_code=403,
@@ -173,6 +191,8 @@ def create_app() -> FastAPI:
             settings.app_env == "production"
             and request.url.path.startswith("/api/v1/")
             and not request.url.path.startswith("/api/v1/auth/")
+            and not _is_public_status_read(request)
+            and request.url.path != "/api/v1/contact"
         ):
             authorization = request.headers.get("Authorization")
             api_key = request.headers.get("X-API-Key")
@@ -230,6 +250,8 @@ def create_app() -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(api_router)
+    application.include_router(docs_feedback_router)
+    application.include_router(contact_router)
 
     @application.get("/", tags=["root"])
     async def root() -> dict[str, str]:
@@ -255,6 +277,12 @@ def create_app() -> FastAPI:
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         return response
 
+    try:
+        instrument_api_requests(application, settings)
+    except (OSError, RuntimeError, ValueError) as exc:
+        logging.getLogger("platform_api").error(
+            "OpenTelemetry request instrumentation failed (%s)", type(exc).__name__
+        )
     return application
 
 

@@ -11,13 +11,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import Link from "next/link";
-import {
-  BrandDescriptor,
-  BrandMotto,
-  BrandWordmark,
-} from "@/components/branding/brand-logo";
+import { BrandWordmark } from "@/components/branding/brand-logo";
 import { BRAND } from "@/lib/branding/brand-config";
-import { DataNetwork } from "./data-network";
 import { ThemeSelector } from "./theme-selector";
 
 export type AuthErrorCode =
@@ -201,10 +196,7 @@ export function AuthExperience({
               <p className="auth-description">
                 Sign in to your Core workspace.
               </p>
-              <a
-                className="auth-primary-button auth-submit"
-                href="/api/auth/login?returnTo=%2F"
-              >
+              <a className="auth-primary-button auth-submit" href={loginHref}>
                 <span>Sign in</span>
                 <ArrowRight
                   aria-hidden="true"
@@ -228,20 +220,6 @@ export function AuthExperience({
           </nav>
         </footer>
       </section>
-
-      <aside aria-label="Core architecture" className="auth-visual">
-        <DataNetwork />
-        <div className="auth-visual-copy">
-          <BrandDescriptor className="auth-visual-eyebrow" />
-          <h2>
-            <BrandMotto />
-          </h2>
-          <p>{BRAND.marketing_message}</p>
-          <p className="auth-visual-note">
-            Illustrative flow only; no data processing occurs during sign-in.
-          </p>
-        </div>
-      </aside>
     </main>
   );
 }

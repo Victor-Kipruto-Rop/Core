@@ -82,33 +82,13 @@ describe("workspace onboarding route gate", () => {
     renderShell();
 
     await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith(
-        "/w/analytics/onboarding",
-      ),
+      expect(mockRouter.replace).toHaveBeenCalledWith("/onboarding/analytics"),
     );
   });
 
-  it("returns a completed membership from onboarding to the dashboard", async () => {
-    mockLocation.pathname = "/w/analytics/onboarding";
-    mockApi.workspaceContext.mockResolvedValue({
-      data: {
-        workspace_id: workspace.id,
-        role: "owner",
-        permissions: ["workspace.read"],
-        onboarding_completed: true,
-      },
-    });
-
-    renderShell();
-
-    await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith("/w/analytics/overview"),
-    );
-  });
-
-  it("allows an owner to open data sources during setup only through the setup link", async () => {
+  it("moves old source setup links outside the dashboard and preserves the source", async () => {
     mockLocation.pathname = "/w/analytics/data-sources";
-    mockLocation.search = "?onboarding=1";
+    mockLocation.search = "?onboarding=1&source_id=test-source";
     mockApi.workspaceContext.mockResolvedValue({
       data: {
         workspace_id: workspace.id,
@@ -121,9 +101,11 @@ describe("workspace onboarding route gate", () => {
     renderShell();
 
     await waitFor(() =>
-      expect(screen.getByText("Workspace route")).toBeInTheDocument(),
+      expect(mockRouter.replace).toHaveBeenCalledWith(
+        "/onboarding/analytics/sources?source_id=test-source",
+      ),
     );
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("Workspace route")).not.toBeInTheDocument();
   });
 
   it("keeps the unfinished workspace setup route as the default destination", async () => {
@@ -140,9 +122,7 @@ describe("workspace onboarding route gate", () => {
     renderShell();
 
     await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith(
-        "/w/analytics/onboarding",
-      ),
+      expect(mockRouter.replace).toHaveBeenCalledWith("/onboarding/analytics"),
     );
   });
 });

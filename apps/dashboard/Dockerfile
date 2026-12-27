@@ -1,4 +1,4 @@
-FROM node:22.14-alpine AS dependencies
+FROM node:22.24.0-alpine3.25 AS dependencies
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable && corepack prepare pnpm@10.27.0 --activate
@@ -15,17 +15,23 @@ COPY packages/shared packages/shared
 ARG NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 ARG NEXT_PUBLIC_APP_ENV=development
 ARG NEXT_PUBLIC_APP_URL=
+ARG NEXT_PUBLIC_DOCS_URL=
+ARG NEXT_PUBLIC_STATUS_URL=
 ARG NEXT_PUBLIC_KEYCLOAK_ISSUER=http://localhost:8080/realms/data-platform
 ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
 ENV NEXT_PUBLIC_APP_ENV=$NEXT_PUBLIC_APP_ENV
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
+ENV NEXT_PUBLIC_DOCS_URL=$NEXT_PUBLIC_DOCS_URL
+ENV NEXT_PUBLIC_STATUS_URL=$NEXT_PUBLIC_STATUS_URL
 ENV NEXT_PUBLIC_KEYCLOAK_ISSUER=$NEXT_PUBLIC_KEYCLOAK_ISSUER
 RUN pnpm --filter @platform/dashboard build
 
-FROM node:22.14-alpine AS runtime
+FROM node:22.24.0-alpine3.25 AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 RUN addgroup --system nodejs && adduser --system --ingroup nodejs nextjs
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 COPY --from=builder --chown=nextjs:nodejs /workspace/apps/dashboard/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /workspace/apps/dashboard/.next/static ./apps/dashboard/.next/static
 COPY --from=builder --chown=nextjs:nodejs /workspace/apps/dashboard/public ./apps/dashboard/public

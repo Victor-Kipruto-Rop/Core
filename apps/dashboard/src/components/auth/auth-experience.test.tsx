@@ -2,10 +2,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthExperience, type AuthErrorCode } from "./auth-experience";
 
-vi.mock("./data-network", () => ({
-  DataNetwork: () => <div aria-hidden="true" />,
-}));
-
 vi.mock("./theme-selector", () => ({
   ThemeSelector: () => <button aria-label="Theme" type="button" />,
 }));
@@ -17,6 +13,11 @@ const recoveryCases: Array<{
   heading: string;
   action: string;
 }> = [
+  {
+    error: "configuration_error",
+    heading: "Sign-in couldn't be started",
+    action: "Try again",
+  },
   {
     error: "expired_session",
     heading: "Your sign-in session has expired",
@@ -48,6 +49,11 @@ const recoveryCases: Array<{
     action: "Back to sign in",
   },
   {
+    error: "account_conflict",
+    heading: "We couldn't finish account setup",
+    action: "Back to sign in",
+  },
+  {
     error: "provider_cancelled",
     heading: "Sign-in was cancelled",
     action: "Back to sign in",
@@ -64,8 +70,25 @@ const recoveryCases: Array<{
   },
 ];
 
-describe("authentication recovery", () => {
+describe("authentication layout and recovery", () => {
   afterEach(() => cleanup());
+
+  it("uses one form column with the theme control and legal navigation", () => {
+    const { container } = render(<AuthExperience />);
+    expect(container.querySelectorAll(".auth-panel")).toHaveLength(1);
+    expect(container.querySelector(".auth-visual")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Theme" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/api/auth/login?returnTo=%2F",
+    );
+    expect(
+      screen.getByRole("link", { name: "Create workspace account" }),
+    ).toHaveAttribute("href", "/api/auth/register");
+    expect(
+      screen.getByRole("navigation", { name: "Legal" }),
+    ).toBeInTheDocument();
+  });
 
   it.each(recoveryCases)(
     "$error offers a safe sign-in recovery and preserves the workspace path",
@@ -75,12 +98,27 @@ describe("authentication recovery", () => {
       expect(
         screen.getByRole("heading", { name: heading }),
       ).toBeInTheDocument();
+      expect(document.querySelector(".auth-shell")).toHaveClass("auth-shell");
+      expect(document.querySelector(".auth-shell")?.children).toHaveLength(1);
+      expect(
+        screen.queryByRole("complementary", { name: "Core architecture" }),
+      ).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: action })).toHaveAttribute(
         "href",
         `/api/auth/login?returnTo=${encodeURIComponent(returnTo)}`,
       );
     },
   );
+
+  it("renders sign-in in the same single-column authentication shell", () => {
+    render(<AuthExperience />);
+
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    expect(document.querySelector(".auth-shell")?.children).toHaveLength(1);
+    expect(
+      screen.queryByRole("complementary", { name: "Core architecture" }),
+    ).not.toBeInTheDocument();
+  });
 
   it("explains how to resend verification and contact support for a restricted account", () => {
     const { rerender } = render(

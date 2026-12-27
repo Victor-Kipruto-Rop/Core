@@ -1,0 +1,7 @@
+# Reviewed historical false positives only. These exact test values decode to
+# the public RFC 6238 SHA-1 test vector (ASCII 12345678901234567890).
+f8717839b368863e193dbe53ed3837957ab295d2:apps/dashboard/scripts/staging-auth-config.test.mjs:generic-api-key:17
+f8717839b368863e193dbe53ed3837957ab295d2:apps/dashboard/scripts/staging-auth-config.test.mjs:generic-api-key:59
+f8717839b368863e193dbe53ed3837957ab295d2:apps/dashboard/scripts/staging-auth-config.test.mjs:generic-api-key:70
+# Reviewed plain-text marketing copy about source connectivity; contains no key.
+a39e1eddc8a4862d8fed7deba750fa331c34ecbf:apps/marketing/src/app/features/page.tsx:generic-api-key:13

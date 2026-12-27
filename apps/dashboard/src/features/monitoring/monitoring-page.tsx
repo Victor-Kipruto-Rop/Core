@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { Activity, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AccessDenied,
   EmptyState,
@@ -20,7 +20,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import {
   api,
   type MonitoringAlert,
-  type MonitoringLog,
+  type MonitoringLogsResponse,
   type MonitoringPeriod,
   type MonitoringSummary,
   type PlatformMonitoringAlertData,
@@ -33,6 +33,11 @@ import { ApiError } from "@/lib/api/errors";
 import { formatDate, formatRelativeDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { DataOperationsView } from "./data-operations";
+import { PipelineHealth } from "./pipeline-health";
+import { TraceResults } from "./trace-results";
+import { WorkspaceAlerts } from "./workspace-alerts";
+import { WorkspaceServices } from "./workspace-services";
 import "./monitoring.css";
 
 type MonitoringApiResponse<T> = {
@@ -130,6 +135,14 @@ function SummaryView({
   workspaceSlug: string;
 }) {
   const successRate = summary.pipeline.success_rate;
+  const terminalRuns =
+    summary.pipeline.terminal_run_count ??
+    ["succeeded", "failed", "cancelled"].reduce(
+      (total, status) => total + (summary.pipeline.by_status[status] ?? 0),
+      0,
+    );
+  const measured = summary.pipeline.runs_with_metrics;
+  const runCount = summary.pipeline.run_count;
   return (
     <>
       <section aria-label="Pipeline reliability" className="monitoring-hero">
@@ -141,20 +154,30 @@ function SummaryView({
             <p className="monitoring-kicker">Pipeline success</p>
             <h2>
               {successRate == null
-                ? "No completed runs"
+                ? "No terminal runs"
                 : `${(successRate * 100).toFixed(1)}%`}
             </h2>
             <p>
               {successRate == null
-                ? "A success rate appears after completed pipeline runs."
-                : `Across ${summary.pipeline.run_count.toLocaleString()} runs in the selected window.`}
+                ? "Success rate is unavailable until a run succeeds, fails or is cancelled."
+                : `${terminalRuns.toLocaleString()} terminal runs (succeeded, failed or cancelled). ${(runCount - terminalRuns).toLocaleString()} other runs are excluded.`}
             </p>
           </div>
         </div>
         <div className="monitoring-hero-measure">
           <span>Records processed</span>
-          <strong>{summary.pipeline.records_processed.toLocaleString()}</strong>
-          <span>{summary.period} · workspace database records</span>
+          <strong>
+            {!measured
+              ? "Not measured"
+              : summary.pipeline.records_processed.toLocaleString()}
+          </strong>
+          <span>
+            {measured === undefined
+              ? "Metric coverage was not reported."
+              : measured === 0
+                ? "No run metrics recorded in this window."
+                : `${measured.toLocaleString()} of ${runCount.toLocaleString()} runs reported metrics`}
+          </span>
         </div>
       </section>
       <div className="monitoring-overview-grid">
@@ -190,7 +213,7 @@ function SummaryView({
         </Section>
         <Section
           title="Data footprint"
-          description="Workspace catalog and stored-object records."
+          description="Catalog and storage totals are current snapshots; schema changes use the selected window."
         >
           <div className="monitoring-ledger">
             <MetricLine
@@ -214,7 +237,9 @@ function SummaryView({
         </Section>
       </div>
       <p className="monitoring-footnote">
-        Database activity is measured from {formatDate(summary.observed_at)}.
+        {summary.window_start
+          ? `Run window: ${formatDate(summary.window_start)} to ${formatDate(summary.observed_at)} (run creation time).`
+          : `Database snapshot: ${formatDate(summary.observed_at)}.`}{" "}
         Infrastructure telemetry is shown separately.
       </p>
     </>
@@ -258,7 +283,8 @@ export function MonitoringPage({
     | "logs"
     | "traces";
 }) {
-  const { workspace, permissions } = useWorkspaceScope(workspaceSlug);
+  const { workspace, permissions, workspaceQuery, accessQuery } =
+    useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState<MonitoringPeriod>("24h");
   const [severity, setSeverity] = useState("");
@@ -365,25 +391,19 @@ export function MonitoringPage({
     onSuccess: invalidatePlatformAlerts,
   });
   const acknowledgeMutation = useMutation({
-    mutationFn: (alert: MonitoringAlert) => {
+    mutationFn: ({
+      alert,
+      note,
+    }: {
+      alert: MonitoringAlert;
+      note?: string;
+    }) => {
       if (!workspace) throw new Error("Workspace not found");
-      const [alertType, resourceId] = alert.fingerprint.split(":");
-      if (
-        !resourceId ||
-        !(
-          alertType === "pipeline_run" ||
-          alertType === "ingestion_run" ||
-          alertType === "processing_run"
-        )
-      ) {
-        throw new Error(
-          "This alert cannot be acknowledged from the workspace.",
-        );
-      }
       return api.acknowledgeMonitoringAlert(
         workspace.id,
-        alertType,
-        resourceId,
+        alert.resource_type,
+        alert.resource_id,
+        note,
       );
     },
     onSuccess: async () => {
@@ -420,14 +440,33 @@ export function MonitoringPage({
     }
   };
 
-  if (!workspace && section !== "infrastructure") {
+  if (
+    section !== "infrastructure" &&
+    (workspaceQuery?.isError || accessQuery?.isError)
+  ) {
     return (
       <Page>
-        <SectionLoading label="workspace" />
+        <QueryError
+          error={workspaceQuery?.error ?? accessQuery?.error}
+          onRetry={() => {
+            if (workspaceQuery?.isError) void workspaceQuery.refetch();
+            if (accessQuery?.isError) void accessQuery.refetch();
+          }}
+        />
       </Page>
     );
   }
-  if (!canRead && section !== "infrastructure") {
+  if (
+    section !== "infrastructure" &&
+    (workspaceQuery?.isPending || (workspace && accessQuery?.isPending))
+  ) {
+    return (
+      <Page>
+        <SectionLoading label="workspace access" />
+      </Page>
+    );
+  }
+  if ((!workspace || !canRead) && section !== "infrastructure") {
     return (
       <Page>
         <AccessDenied
@@ -491,58 +530,7 @@ export function MonitoringPage({
               onRetry={() => void servicesQuery.refetch()}
             />
           ) : (
-            <Section title="Connected services">
-              <p className="monitoring-section-note">
-                A connection is marked unknown when it has not been checked in
-                the last hour. Lifecycle state is shown separately from observed
-                health.
-              </p>
-              {servicesQuery.data.data.services.length === 0 ? (
-                <EmptyState
-                  title="No services configured"
-                  description="Connect a data source or storage service to see its recent checks here."
-                />
-              ) : (
-                <div className="monitoring-table-wrap">
-                  <table className="monitoring-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Service</th>
-                        <th scope="col">Kind</th>
-                        <th scope="col">Observed health</th>
-                        <th scope="col">Lifecycle</th>
-                        <th scope="col">Last checked</th>
-                        <th scope="col">Last successful sync</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {servicesQuery.data.data.services.map((service) => (
-                        <tr key={`${service.kind}-${service.id}`}>
-                          <th scope="row">{service.name}</th>
-                          <td>{service.kind.replaceAll("_", " ")}</td>
-                          <td>
-                            <StatusBadge status={service.health} />
-                          </td>
-                          <td>
-                            <StatusBadge status={service.lifecycle_status} />
-                          </td>
-                          <td>
-                            {service.last_checked_at
-                              ? formatRelativeDate(service.last_checked_at)
-                              : "Not checked"}
-                          </td>
-                          <td>
-                            {service.last_success_at
-                              ? formatRelativeDate(service.last_success_at)
-                              : "No successful sync recorded"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Section>
+            <WorkspaceServices snapshot={servicesQuery.data.data} />
           )}
         </>
       )}
@@ -561,47 +549,13 @@ export function MonitoringPage({
               description="Pipeline execution records will appear here when a run starts."
             />
           ) : (
-            <Section
-              title="Recent runs"
-              description={`Latest ${pipelineQuery.data.data.length} runs in the ${period} window.`}
-            >
-              <div className="monitoring-table-wrap">
-                <table className="monitoring-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Pipeline</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Trigger</th>
-                      <th scope="col">Duration</th>
-                      <th scope="col">Records</th>
-                      <th scope="col">Started</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pipelineQuery.data.data.map((run) => (
-                      <tr key={run.id}>
-                        <th scope="row">{run.pipeline_name}</th>
-                        <td>
-                          <StatusBadge status={run.status} />
-                        </td>
-                        <td>{run.trigger_type}</td>
-                        <td>
-                          {run.duration_ms == null
-                            ? "—"
-                            : `${(run.duration_ms / 1000).toFixed(2)} s`}
-                        </td>
-                        <td>{run.records_processed.toLocaleString()}</td>
-                        <td>
-                          {run.started_at
-                            ? formatRelativeDate(run.started_at)
-                            : formatRelativeDate(run.created_at)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
+            <PipelineHealth
+              key={period}
+              runs={pipelineQuery.data.data}
+              period={period}
+              workspaceSlug={workspaceSlug}
+              canOpen={permissions.has("pipelines.read")}
+            />
           )}
         </>
       )}
@@ -634,43 +588,18 @@ export function MonitoringPage({
               description="Failed pipeline, ingestion, and processing runs from the last 30 days appear here."
             />
           ) : (
-            <Section
-              title="Failed workspace operations"
-              description="Alerts are derived from persisted run records; acknowledgment is recorded in the workspace audit log."
-            >
-              {acknowledgeMutation.isError && (
-                <ErrorState error={acknowledgeMutation.error} />
-              )}
-              <div className="monitoring-table-wrap">
-                <table className="monitoring-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Alert</th>
-                      <th scope="col">Resource</th>
-                      <th scope="col">Status</th>
-                      <th scope="col">Created</th>
-                      <th scope="col">Acknowledgment</th>
-                      {permissions.has("monitoring.alerts.manage") && (
-                        <th scope="col">Action</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {alertsQuery.data.data.map((alert) => (
-                      <WorkspaceAlertRow
-                        alert={alert}
-                        canAcknowledge={permissions.has(
-                          "monitoring.alerts.manage",
-                        )}
-                        isPending={acknowledgeMutation.isPending}
-                        key={alert.fingerprint}
-                        onAcknowledge={() => acknowledgeMutation.mutate(alert)}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
+            <WorkspaceAlerts
+              key={workspaceId}
+              alerts={alertsQuery.data.data}
+              workspaceSlug={workspaceSlug}
+              canOpenRun={permissions.has("pipelines.read")}
+              canAcknowledge={permissions.has("monitoring.alerts.manage")}
+              pending={acknowledgeMutation.isPending}
+              error={acknowledgeMutation.error}
+              onAcknowledge={(alert, note) =>
+                acknowledgeMutation.mutate({ alert, note })
+              }
+            />
           )}
         </>
       )}
@@ -690,72 +619,23 @@ export function MonitoringPage({
           severity={severity}
         />
       )}
-      {section === "traces" && (
-        <>
-          {tracesQuery.isPending ? (
-            <SectionLoading label="workspace traces" />
-          ) : tracesQuery.isError ? (
+      {section === "traces" &&
+        (tracesQuery.isPending ? (
+          <SectionLoading label="workspace traces" />
+        ) : tracesQuery.isError ? (
+          <Section title="Trace telemetry unavailable">
             <QueryError
               error={tracesQuery.error}
               onRetry={() => void tracesQuery.refetch()}
             />
-          ) : tracesQuery.data.data.length === 0 ? (
-            <EmptyState
-              title="No traces found"
-              description="Traces tagged to this workspace will appear after telemetry has been collected."
-            />
-          ) : (
-            <Section title="Workspace traces">
-              <div className="monitoring-table-wrap">
-                <table className="monitoring-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Trace</th>
-                      <th scope="col">Root operation</th>
-                      <th scope="col">Duration</th>
-                      <th scope="col">Started</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tracesQuery.data.data.map((trace, index) => {
-                      const traceId =
-                        typeof trace.traceID === "string"
-                          ? trace.traceID
-                          : `Trace ${index + 1}`;
-                      return (
-                        <tr key={traceId}>
-                          <th className="monitoring-mono" scope="row">
-                            {traceId}
-                          </th>
-                          <td>
-                            {typeof trace.rootTraceName === "string"
-                              ? trace.rootTraceName
-                              : "Unknown operation"}
-                          </td>
-                          <td>
-                            {typeof trace.durationMs === "number"
-                              ? `${trace.durationMs.toFixed(2)} ms`
-                              : "Not available"}
-                          </td>
-                          <td>
-                            {typeof trace.startTimeUnixNano === "string"
-                              ? formatDate(
-                                  new Date(
-                                    Number(trace.startTimeUnixNano) / 1_000_000,
-                                  ).toISOString(),
-                                )
-                              : "Not available"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
-          )}
-        </>
-      )}
+          </Section>
+        ) : (
+          <TraceResults
+            key={`${workspaceId}:${period}`}
+            response={tracesQuery.data}
+            period={period}
+          />
+        ))}
       {section === "infrastructure" && (
         <InfrastructureView
           infrastructureQuery={infrastructureQuery}
@@ -792,143 +672,6 @@ export function MonitoringPage({
   );
 }
 
-function DataOperationsView({
-  summary,
-}: {
-  summary: import("@/lib/api/client").MonitoringSummary;
-}) {
-  return (
-    <div className="monitoring-overview-grid">
-      <Section title="Ingestion">
-        <div className="monitoring-ledger">
-          <MetricLine
-            label="Runs"
-            value={summary.ingestion.run_count.toLocaleString()}
-          />
-          <MetricLine
-            label="Records extracted"
-            value={summary.ingestion.records_extracted.toLocaleString()}
-          />
-          <MetricLine
-            label="Batches written"
-            value={summary.ingestion.batches_written.toLocaleString()}
-          />
-          {Object.entries(summary.ingestion.by_status).map(
-            ([status, count]) => (
-              <MetricLine
-                key={status}
-                label={status}
-                value={count.toLocaleString()}
-              />
-            ),
-          )}
-        </div>
-      </Section>
-      <Section title="Processing">
-        <div className="monitoring-ledger">
-          <MetricLine
-            label="Runs"
-            value={summary.processing.run_count.toLocaleString()}
-          />
-          <MetricLine
-            label="Input records"
-            value={summary.processing.input_records.toLocaleString()}
-          />
-          <MetricLine
-            label="Valid records"
-            value={summary.processing.valid_records.toLocaleString()}
-          />
-          <MetricLine
-            label="Quarantined"
-            value={summary.processing.quarantined_records.toLocaleString()}
-          />
-          {Object.entries(summary.processing.by_status).map(
-            ([status, count]) => (
-              <MetricLine
-                key={status}
-                label={status}
-                value={count.toLocaleString()}
-              />
-            ),
-          )}
-        </div>
-      </Section>
-      <Section title="Storage and catalog">
-        <div className="monitoring-ledger">
-          <MetricLine
-            label="Catalogued objects"
-            value={summary.storage.catalogued_objects.toLocaleString()}
-          />
-          <MetricLine
-            label="Recorded bytes"
-            value={formatBytes(summary.storage.catalogued_bytes)}
-          />
-          <MetricLine
-            label="Datasets"
-            value={summary.catalog.datasets.toLocaleString()}
-          />
-          <MetricLine
-            label="Classified fields"
-            value={summary.catalog.classified_fields.toLocaleString()}
-          />
-          <MetricLine
-            label="Schema changes"
-            value={summary.catalog.schema_changes.toLocaleString()}
-          />
-        </div>
-      </Section>
-    </div>
-  );
-}
-
-function WorkspaceAlertRow({
-  alert,
-  canAcknowledge,
-  isPending,
-  onAcknowledge,
-}: {
-  alert: MonitoringAlert;
-  canAcknowledge: boolean;
-  isPending: boolean;
-  onAcknowledge: () => void;
-}) {
-  return (
-    <tr>
-      <th scope="row">
-        <strong>{alert.alert_name}</strong>
-        <small className="monitoring-row-subtitle">{alert.summary}</small>
-      </th>
-      <td className="monitoring-mono">{alert.resource_id.slice(0, 12)}</td>
-      <td>
-        <StatusBadge status={alert.status} />
-      </td>
-      <td>{formatRelativeDate(alert.created_at)}</td>
-      <td>
-        {alert.acknowledged
-          ? `Acknowledged ${alert.acknowledged_at ? formatRelativeDate(alert.acknowledged_at) : ""}`
-          : "Unacknowledged"}
-        {alert.acknowledgement_note && (
-          <small className="monitoring-row-subtitle">
-            {alert.acknowledgement_note}
-          </small>
-        )}
-      </td>
-      {canAcknowledge && (
-        <td>
-          <button
-            className="button button-secondary"
-            disabled={alert.acknowledged || isPending}
-            onClick={onAcknowledge}
-            type="button"
-          >
-            {alert.acknowledged ? "Acknowledged" : "Acknowledge"}
-          </button>
-        </td>
-      )}
-    </tr>
-  );
-}
-
 function LogsView({
   correlationInput,
   logsQuery,
@@ -939,19 +682,27 @@ function LogsView({
   severity,
 }: {
   correlationInput: string;
-  logsQuery: MonitoringApiQuery<MonitoringLog[]>;
+  logsQuery: UseQueryResult<MonitoringLogsResponse, Error>;
   onApplyCorrelation: () => void;
   onChangeCorrelation: (value: string) => void;
   onChangeSeverity: (value: string) => void;
   onClear: () => void;
   severity: string;
 }) {
+  const [filterError, setFilterError] = useState(false);
+  const telemetryState = logsQuery.data?.meta?.telemetry_state;
   return (
     <>
       <form
         className="monitoring-log-filters"
         onSubmit={(event) => {
           event.preventDefault();
+          const requested = correlationInput.trim();
+          if (requested && !/^[A-Za-z0-9._:-]{1,128}$/.test(requested)) {
+            setFilterError(true);
+            return;
+          }
+          setFilterError(false);
           onApplyCorrelation();
         }}
       >
@@ -976,7 +727,12 @@ function LogsView({
           <input
             autoComplete="off"
             maxLength={128}
-            onChange={(event) => onChangeCorrelation(event.target.value)}
+            aria-invalid={filterError || undefined}
+            aria-describedby={filterError ? "log-filter-error" : undefined}
+            onChange={(event) => {
+              setFilterError(false);
+              onChangeCorrelation(event.target.value);
+            }}
             placeholder="Filter by request"
             value={correlationInput}
           />
@@ -986,44 +742,88 @@ function LogsView({
         </button>
         <button
           className="button button-secondary"
-          onClick={onClear}
+          onClick={() => {
+            setFilterError(false);
+            onClear();
+          }}
           type="button"
         >
           Clear
         </button>
       </form>
+      {filterError && (
+        <p id="log-filter-error" role="alert">
+          Use letters, numbers, dots, underscores, colons or hyphens.
+        </p>
+      )}
       {logsQuery.isPending ? (
         <SectionLoading label="workspace logs" />
       ) : logsQuery.isError ? (
-        <QueryError
-          error={logsQuery.error}
-          onRetry={() => void logsQuery.refetch()}
-        />
+        <Section title="Log telemetry unavailable">
+          <QueryError
+            error={logsQuery.error}
+            onRetry={() => void logsQuery.refetch()}
+          />
+        </Section>
       ) : logsQuery.data.data.length === 0 ? (
-        <EmptyState
-          title="No matching log entries"
-          description="The log service is reachable, but returned no entries for this workspace and filter."
-        />
+        telemetryState === "unverified_entries" ? (
+          <EmptyState
+            title="No verified log entries"
+            description="Core withheld entries whose workspace, timestamp or selected filters could not be confirmed."
+          />
+        ) : (
+          <EmptyState
+            title="No matching log entries"
+            description="The log service is reachable but returned no entries for this filter."
+          />
+        )
       ) : (
-        <Section title="Log entries">
+        <Section
+          title="Log entries"
+          description={`Newest verified results · up to ${logsQuery.data.meta?.limit ?? 100} entries.`}
+        >
+          {telemetryState === "partial" && (
+            <p className="monitoring-section-note" role="status">
+              Some returned entries could not be verified and were withheld.
+            </p>
+          )}
           <div className="monitoring-log-stream">
-            {logsQuery.data.data.map((entry, index) => (
-              <article
-                className="monitoring-log-entry"
-                key={`${entry.timestamp}-${index}`}
-              >
-                <time
-                  dateTime={new Date(
-                    Number(entry.timestamp) / 1e6,
-                  ).toISOString()}
+            {logsQuery.data.data.map((entry, index) => {
+              const timestamp = new Date(Number(entry.timestamp) / 1e6);
+              const iso = Number.isFinite(timestamp.getTime())
+                ? timestamp.toISOString()
+                : undefined;
+              return (
+                <article
+                  className="monitoring-log-entry"
+                  key={`${entry.timestamp}-${index}`}
                 >
-                  {formatDate(
-                    new Date(Number(entry.timestamp) / 1e6).toISOString(),
-                  )}
-                </time>
-                <pre>{entry.line}</pre>
-              </article>
-            ))}
+                  <div>
+                    <time dateTime={iso}>
+                      {iso ? formatDate(iso) : "Time unavailable"}
+                    </time>
+                    {entry.level && <StatusBadge status={entry.level} />}
+                  </div>
+                  <div>
+                    {entry.service && (
+                      <p className="monitoring-section-note">
+                        {entry.service}
+                        {entry.correlation_id
+                          ? ` · ${entry.correlation_id}`
+                          : ""}
+                      </p>
+                    )}
+                    <pre>{entry.message ?? entry.line}</pre>
+                    {entry.message && (
+                      <details>
+                        <summary>Structured entry</summary>
+                        <pre>{entry.line}</pre>
+                      </details>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </Section>
       )}
@@ -1085,55 +885,6 @@ function InfrastructureView({
         }
       />
     );
-  if (
-    servicesQuery.isPending ||
-    infrastructureQuery.isPending ||
-    sloQuery.isPending ||
-    alertsQuery.isPending ||
-    silencesQuery.isPending
-  )
-    return <SectionLoading label="platform infrastructure" />;
-  if (servicesQuery.isError)
-    return (
-      <QueryError
-        error={servicesQuery.error}
-        onRetry={() => void servicesQuery.refetch()}
-      />
-    );
-  if (infrastructureQuery.isError)
-    return (
-      <QueryError
-        error={infrastructureQuery.error}
-        onRetry={() => void infrastructureQuery.refetch()}
-      />
-    );
-  if (sloQuery.isError)
-    return (
-      <QueryError
-        error={sloQuery.error}
-        onRetry={() => void sloQuery.refetch()}
-      />
-    );
-  if (alertsQuery.isError)
-    return (
-      <QueryError
-        error={alertsQuery.error}
-        onRetry={() => void alertsQuery.refetch()}
-      />
-    );
-  if (silencesQuery.isError)
-    return (
-      <QueryError
-        error={silencesQuery.error}
-        onRetry={() => void silencesQuery.refetch()}
-      />
-    );
-  const services = servicesQuery.data.data.services;
-  const metrics = infrastructureQuery.data.data.metrics;
-  const slo = sloQuery.data.data;
-  const activeAlerts = alertsQuery.data.data.active;
-  const alertHistory = alertsQuery.data.data.history;
-  const silences = silencesQuery.data.data;
   return (
     <>
       <p className="monitoring-platform-notice">
@@ -1143,71 +894,120 @@ function InfrastructureView({
       </p>
       <Section
         title="Infrastructure measurements"
-        description={`Live Prometheus samples · SLO window ${period}`}
+        description="Platform Prometheus snapshot, independent of Alertmanager."
       >
-        <div className="monitoring-infrastructure-grid">
-          {Object.entries(metrics).map(([name, value]) => (
-            <MetricLine
-              key={name}
-              label={name.replaceAll("_", " ")}
-              value={formatInfrastructureMetric(name, value)}
-            />
-          ))}
-        </div>
+        <SnapshotPanel
+          query={infrastructureQuery}
+          label="infrastructure measurements"
+          render={(snapshot) => (
+            <>
+              <p className="monitoring-section-note">
+                Observed {formatDate(snapshot.observed_at)}.{" "}
+                {snapshot.telemetry_state === "partial"
+                  ? "Partial telemetry."
+                  : snapshot.telemetry_state === "unknown"
+                    ? "No usable infrastructure measurements."
+                    : "Measurements received."}
+              </p>
+              <div className="monitoring-infrastructure-grid">
+                {Object.entries(snapshot.metrics).map(([name, value]) => (
+                  <MetricLine
+                    key={name}
+                    label={name.replaceAll("_", " ")}
+                    value={formatInfrastructureMetric(name, value)}
+                    detail={
+                      snapshot.metric_states?.[name] === "multiple_series"
+                        ? "Multiple series; no single value"
+                        : snapshot.metric_states?.[name] === "invalid_sample"
+                          ? "Invalid sample"
+                          : snapshot.metric_states?.[name] === "no_series"
+                            ? "No series returned"
+                            : undefined
+                    }
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        />
       </Section>
       <div className="monitoring-overview-grid">
         <Section title="Scrape targets">
-          {services.length === 0 ? (
-            <EmptyState
-              title="No scrape targets returned"
-              description="Prometheus is reachable but has no service series."
-            />
-          ) : (
-            <div className="monitoring-ledger">
-              {services.map((service, index) => (
-                <MetricLine
-                  key={`${service.name}-${service.instance ?? index}`}
-                  label={service.instance ?? service.name}
-                  value={service.state}
-                  detail={service.name}
+          <SnapshotPanel
+            query={servicesQuery}
+            label="scrape targets"
+            render={(snapshot) =>
+              snapshot.services.length === 0 ? (
+                <EmptyState
+                  title="No scrape targets returned"
+                  description="Prometheus returned no usable service series."
                 />
-              ))}
-            </div>
-          )}
+              ) : (
+                <div className="monitoring-ledger">
+                  {snapshot.services.map((service, index) => (
+                    <MetricLine
+                      key={`${service.name}-${service.instance ?? index}`}
+                      label={service.instance ?? service.name}
+                      value={service.state}
+                      detail={service.name}
+                    />
+                  ))}
+                </div>
+              )
+            }
+          />
         </Section>
         <Section
           title="Service objectives"
           description={`Measured over the selected ${period} request window.`}
         >
-          <div className="monitoring-ledger">
-            <MetricLine
-              label="Availability"
-              value={
-                slo.availability.measured == null
-                  ? "Insufficient samples"
-                  : `${(slo.availability.measured * 100).toFixed(3)}%`
-              }
-              detail={`Target ${(slo.availability.target * 100).toFixed(1)}%`}
-            />
-            <MetricLine
-              label="p95 latency"
-              value={
-                slo.latency_p95.measured_seconds == null
-                  ? "Insufficient samples"
-                  : `${(slo.latency_p95.measured_seconds * 1000).toFixed(0)} ms`
-              }
-              detail={`Target ${slo.latency_p95.target_seconds * 1000} ms`}
-            />
-            <MetricLine
-              label="Error budget used"
-              value={
-                slo.availability.error_budget_consumed_percent == null
-                  ? "Not measured"
-                  : `${slo.availability.error_budget_consumed_percent.toFixed(2)}%`
-              }
-              detail={`${slo.request_count?.toLocaleString() ?? "No"} requests in window`}
-            />
-          </div>
+          <SnapshotPanel
+            query={sloQuery}
+            label="service objectives"
+            render={(slo) => {
+              const missing =
+                slo.telemetry_state === "no_request_series"
+                  ? "No request series"
+                  : slo.telemetry_state === "insufficient_samples"
+                    ? "Insufficient samples"
+                    : "Objective series unavailable";
+              return (
+                <div className="monitoring-ledger">
+                  <MetricLine
+                    label="Availability"
+                    value={
+                      slo.availability.measured == null
+                        ? missing
+                        : `${(slo.availability.measured * 100).toFixed(3)}%`
+                    }
+                    detail={`Target ${(slo.availability.target * 100).toFixed(1)}%`}
+                  />
+                  <MetricLine
+                    label="p95 latency"
+                    value={
+                      slo.latency_p95.measured_seconds == null
+                        ? missing
+                        : `${(slo.latency_p95.measured_seconds * 1000).toFixed(0)} ms`
+                    }
+                    detail={`Target ${slo.latency_p95.target_seconds * 1000} ms`}
+                  />
+                  <MetricLine
+                    label="Error budget used"
+                    value={
+                      slo.availability.error_budget_consumed_percent == null
+                        ? "Not measured"
+                        : `${slo.availability.error_budget_consumed_percent.toFixed(2)}%`
+                    }
+                    detail={
+                      slo.request_count == null
+                        ? "Request count not measured"
+                        : `${slo.request_count.toLocaleString()} requests in window`
+                    }
+                  />
+                </div>
+              );
+            }}
+          />
         </Section>
       </div>
       {actionError != null && <ErrorState error={actionError} />}
@@ -1231,145 +1031,211 @@ function InfrastructureView({
           </label>
         }
       >
-        {activeAlerts.length === 0 ? (
-          <EmptyState
-            title="No active platform alerts"
-            description="Alertmanager has no firing alerts in the current snapshot."
-          />
-        ) : (
-          <div className="monitoring-table-wrap">
-            <table className="monitoring-table">
-              <thead>
-                <tr>
-                  <th scope="col">Alert</th>
-                  <th scope="col">Severity</th>
-                  <th scope="col">State</th>
-                  <th scope="col">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeAlerts.map((alert) => (
-                  <tr key={alert.fingerprint}>
-                    <th scope="row">
-                      <strong>{alert.alert_name}</strong>
-                      <small className="monitoring-row-subtitle">
-                        {alert.summary}
-                      </small>
-                      <small className="monitoring-row-subtitle monitoring-mono">
-                        {alert.fingerprint}
-                      </small>
-                    </th>
-                    <td>
-                      <StatusBadge status={alert.severity} />
-                    </td>
-                    <td>
-                      <StatusBadge
-                        status={
-                          alert.silenced
-                            ? "silenced"
-                            : alert.acknowledged
-                              ? "acknowledged"
-                              : "firing"
-                        }
-                      />
-                    </td>
-                    <td>
-                      <div className="monitoring-action-buttons">
-                        <button
-                          className="button button-secondary"
-                          disabled={alert.acknowledged || actionPending}
-                          onClick={() => onAcknowledgeAlert(alert.fingerprint)}
-                          type="button"
-                        >
-                          {alert.acknowledged ? "Acknowledged" : "Acknowledge"}
-                        </button>
-                        <button
-                          className="button button-secondary"
-                          disabled={alert.silenced || actionPending}
-                          onClick={() => onSilenceAlert(alert.fingerprint)}
-                          type="button"
-                        >
-                          {alert.silenced ? "Silenced" : "Silence"}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <SnapshotPanel
+          query={alertsQuery}
+          label="platform alerts"
+          render={({ active: activeAlerts }) =>
+            activeAlerts.length === 0 ? (
+              <EmptyState
+                title="No active platform alerts"
+                description="Alertmanager has no firing alerts in the current snapshot."
+              />
+            ) : (
+              <div className="monitoring-table-wrap">
+                <table className="monitoring-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Alert</th>
+                      <th scope="col">Severity</th>
+                      <th scope="col">State</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeAlerts.map((alert) => (
+                      <tr key={alert.fingerprint}>
+                        <th scope="row">
+                          <strong>{alert.alert_name}</strong>
+                          <small className="monitoring-row-subtitle">
+                            {alert.summary}
+                          </small>
+                          <small className="monitoring-row-subtitle monitoring-mono">
+                            {alert.fingerprint}
+                          </small>
+                        </th>
+                        <td>
+                          <StatusBadge status={alert.severity} />
+                        </td>
+                        <td>
+                          <div className="monitoring-action-buttons">
+                            {alert.silenced && (
+                              <StatusBadge status="Silenced" />
+                            )}
+                            {alert.inhibited && (
+                              <StatusBadge status="Inhibited" />
+                            )}
+                            {alert.muted && (
+                              <StatusBadge status="Muted by schedule" />
+                            )}
+                            {alert.silenced === false &&
+                            alert.inhibited === false &&
+                            alert.muted === false ? (
+                              <StatusBadge status="Firing" />
+                            ) : (
+                              [
+                                alert.silenced,
+                                alert.inhibited,
+                                alert.muted,
+                              ].some((flag) => typeof flag !== "boolean") && (
+                                <StatusBadge status="Provider state unknown" />
+                              )
+                            )}
+                            {alert.acknowledged && (
+                              <StatusBadge status="Acknowledged" />
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="monitoring-action-buttons">
+                            <button
+                              className="button button-secondary"
+                              disabled={alert.acknowledged || actionPending}
+                              onClick={() =>
+                                onAcknowledgeAlert(alert.fingerprint)
+                              }
+                              type="button"
+                            >
+                              {alert.acknowledged
+                                ? "Acknowledged"
+                                : "Acknowledge"}
+                            </button>
+                            <button
+                              className="button button-secondary"
+                              disabled={
+                                alert.silenced !== false || actionPending
+                              }
+                              onClick={() => onSilenceAlert(alert.fingerprint)}
+                              type="button"
+                            >
+                              {alert.silenced === true ? "Silenced" : "Silence"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          }
+        />
       </Section>
       <div className="monitoring-overview-grid">
         <Section title="Active silences">
-          {silences.length === 0 ? (
-            <EmptyState
-              title="No active silences"
-              description="New Alertmanager silences appear here."
-            />
-          ) : (
-            <div className="monitoring-ledger">
-              {silences.map((silence, index) => {
-                const id = typeof silence.id === "string" ? silence.id : null;
-                const endsAt =
-                  typeof silence.ends_at === "string"
-                    ? silence.ends_at
-                    : undefined;
-                const comment =
-                  typeof silence.comment === "string"
-                    ? silence.comment
-                    : "No comment";
-                return (
-                  <div className="monitoring-silence-row" key={id ?? index}>
-                    <div>
-                      <strong className="monitoring-mono">
-                        {id ?? "Silence"}
-                      </strong>
-                      <p>{comment}</p>
-                      <small>
-                        {endsAt
-                          ? `Ends ${formatRelativeDate(endsAt)}`
-                          : "Expiry unavailable"}
-                      </small>
-                    </div>
-                    {id && (
-                      <button
-                        className="button button-secondary"
-                        disabled={actionPending}
-                        onClick={() => onUnsilence(id)}
-                        type="button"
-                      >
-                        End silence
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <SnapshotPanel
+            query={silencesQuery}
+            label="active silences"
+            render={(silences) =>
+              silences.length === 0 ? (
+                <EmptyState
+                  title="No active silences"
+                  description="New Alertmanager silences appear here."
+                />
+              ) : (
+                <div className="monitoring-ledger">
+                  {silences.map((silence, index) => {
+                    const id =
+                      typeof silence.id === "string" ? silence.id : null;
+                    const endsAt =
+                      typeof silence.ends_at === "string"
+                        ? silence.ends_at
+                        : undefined;
+                    const comment =
+                      typeof silence.comment === "string"
+                        ? silence.comment
+                        : "No comment";
+                    return (
+                      <div className="monitoring-silence-row" key={id ?? index}>
+                        <div>
+                          <strong className="monitoring-mono">
+                            {id ?? "Silence"}
+                          </strong>
+                          <p>{comment}</p>
+                          <small>
+                            {endsAt
+                              ? `Ends ${formatRelativeDate(endsAt)}`
+                              : "Expiry unavailable"}
+                          </small>
+                        </div>
+                        {id && (
+                          <button
+                            className="button button-secondary"
+                            disabled={actionPending}
+                            onClick={() => onUnsilence(id)}
+                            type="button"
+                          >
+                            End silence
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            }
+          />
         </Section>
         <Section title="Incident history">
-          {alertHistory.length === 0 ? (
-            <EmptyState
-              title="No incidents recorded"
-              description="Resolved and firing incidents from Alertmanager are stored here."
-            />
-          ) : (
-            <div className="monitoring-ledger">
-              {alertHistory.slice(0, 20).map((incident) => (
-                <MetricLine
-                  key={`${incident.fingerprint}-${incident.started_at}`}
-                  label={incident.alert_name}
-                  value={incident.status}
-                  detail={`${formatRelativeDate(incident.started_at)} · ${incident.summary}`}
+          <SnapshotPanel
+            query={alertsQuery}
+            label="incident history"
+            render={({ history: alertHistory }) =>
+              alertHistory.length === 0 ? (
+                <EmptyState
+                  title="No incidents recorded"
+                  description="Resolved and firing incidents from Alertmanager are stored here."
                 />
-              ))}
-            </div>
-          )}
+              ) : (
+                <div className="monitoring-ledger">
+                  {alertHistory.slice(0, 20).map((incident) => (
+                    <MetricLine
+                      key={`${incident.fingerprint}-${incident.started_at}`}
+                      label={incident.alert_name}
+                      value={incident.status}
+                      detail={`${formatRelativeDate(incident.started_at)} · ${incident.summary}`}
+                    />
+                  ))}
+                </div>
+              )
+            }
+          />
         </Section>
       </div>
     </>
   );
+}
+
+function SnapshotPanel<T>({
+  query,
+  label,
+  render,
+}: {
+  query: MonitoringApiQuery<T>;
+  label: string;
+  render: (value: T) => ReactNode;
+}) {
+  if (query.isPending) return <SectionLoading label={label} />;
+  if (query.isError)
+    return (
+      <div>
+        <p className="monitoring-section-note">
+          {label[0]?.toUpperCase()}
+          {label.slice(1)} unavailable.
+        </p>
+        <QueryError error={query.error} onRetry={() => void query.refetch()} />
+      </div>
+    );
+  return render(query.data.data);
 }
 
 function formatInfrastructureMetric(name: string, value: number | null) {

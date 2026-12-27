@@ -1,5 +1,14 @@
 # Phase 13 RAG Engine Test Report
 
+## 2026-12-13 evidence refresh
+
+- Focused Phase 13 backend suite: 40 passed, 1 live-integration test skipped under the opt-in flag, and 1 LiteLLM/Pydantic warning.
+- Live PostgreSQL conversation-turn acceptance:
+  `DATABASE_URL=postgresql+asyncpg://data_platform:<redacted>@172.18.0.3:5432/data_platform RUN_PHASE13_RAG_ACCEPTANCE=1 SMTP_HOST=mailpit uv run pytest --no-cov apps/api/tests/test_rag_generation_integration.py -q`
+  — 1 passed in 19.04 seconds. The test persisted workspace-owned conversation/run evidence and rejected a bad citation through a live database transaction.
+- The live test uses the disposable internal PostgreSQL network address and a redacted development credential; it does not expose a secret.
+- Phase 13 remains incomplete for remote-object-store analytical I/O, external billing reconciliation, streaming/fault recovery, corpus relevance and 1k–1m scale acceptance.
+
 ## 2026-12-12 current-session verification
 
 - Real local provider check: Ollama `all-minilm:latest` embedded synthetic text to 384 dimensions; Qdrant returned the expected source through workspace and owner filters (score 0.742). Redis served a repeat embedding from its seven-day cache.

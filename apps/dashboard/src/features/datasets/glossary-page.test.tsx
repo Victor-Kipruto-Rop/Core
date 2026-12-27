@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mockApi = vi.hoisted(() => ({
+  permissions: ["datasets.read", "datasets.update"],
   glossaryTerms: vi.fn(),
   datasets: vi.fn(),
   createGlossaryTerm: vi.fn(),
@@ -20,7 +21,9 @@ vi.mock("@/lib/api/client", () => ({ api: mockApi }));
 vi.mock("../workspaces/hooks", () => ({
   useWorkspaceScope: () => ({
     workspace: { id: "workspace-1", name: "Analytics", slug: "analytics" },
-    permissions: new Set(["datasets.read", "datasets.update"]),
+    workspaceQuery: { isPending: false },
+    accessQuery: { isPending: false },
+    permissions: new Set(mockApi.permissions),
   }),
 }));
 
@@ -40,6 +43,7 @@ function renderGlossary() {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  mockApi.permissions = ["datasets.read", "datasets.update"];
 });
 
 describe("business glossary", () => {
@@ -66,6 +70,8 @@ describe("business glossary", () => {
     });
 
     renderGlossary();
+    fireEvent.click(screen.getByRole("button", { name: "New term" }));
+    await screen.findByRole("option", { name: "Customers" });
     fireEvent.change(await screen.findByLabelText("Term"), {
       target: { value: "Customer email" },
     });
@@ -88,5 +94,31 @@ describe("business glossary", () => {
         field_name: "customer_email",
       }),
     );
+  });
+  it("keeps editor actions hidden for workspace readers", async () => {
+    mockApi.permissions = ["datasets.read"];
+    mockApi.glossaryTerms.mockResolvedValue({
+      data: [
+        {
+          id: "term-1",
+          term: "Order reference",
+          definition: "An order ID",
+          dataset_id: null,
+          field_name: null,
+        },
+      ],
+      pagination: { page: 1, total_pages: 1, total_items: 1 },
+    });
+    renderGlossary();
+    expect(
+      await screen.findByRole("heading", { name: "Order reference" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "New term" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Delete Order reference" }),
+    ).not.toBeInTheDocument();
+    expect(mockApi.datasets).not.toHaveBeenCalled();
   });
 });

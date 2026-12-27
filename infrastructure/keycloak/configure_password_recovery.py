@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure throttled password recovery, reset auditing, and session revocation."""
+"""Configure Keycloak recovery, token rotation, authentication auditing, and alerts."""
 
 import argparse
 import os
@@ -17,8 +17,23 @@ from configure_identity_providers import (
 FLOW = "core-reset-credentials"
 THROTTLE = "core-password-reset-throttle"
 SESSION_REVOCATION = "core-password-reset-sessions"
+SECURITY_NOTIFICATIONS = "core-auth-security-notifications"
 EVENT_RETENTION_SECONDS = 604_800
 RESET_LIFESPAN_ATTRIBUTE = "actionTokenGeneratedByUserLifespan.reset-credentials"
+DASHBOARD_CLIENT_ID = "data-platform-dashboard"
+AUTHENTICATION_EVENTS = [
+    "LOGIN",
+    "LOGIN_ERROR",
+    "LOGOUT",
+    "REGISTER",
+    "REGISTER_ERROR",
+    "VERIFY_EMAIL",
+    "VERIFY_EMAIL_ERROR",
+    "SEND_VERIFY_EMAIL",
+    "SEND_VERIFY_EMAIL_ERROR",
+    "REMOVE_TOTP",
+    "UPDATE_CREDENTIAL",
+]
 
 
 def is_string_keyed_object(value: object) -> TypeGuard[dict[str, object]]:
@@ -73,11 +88,107 @@ def integer(value: object, label: str, *, default: int) -> int:
     raise RuntimeError(f"Keycloak returned an invalid {label}")
 
 
+def otp_reset_branch(
+    executions: list[dict[str, object]],
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Identify the stock conditional branch by its providers, not a localized alias."""
+    matches = [
+        (index, step)
+        for index, step in enumerate(executions)
+        if step.get("providerId") == "reset-otp"
+    ]
+    if len(matches) != 1:
+        raise RuntimeError("Expected exactly one stock OTP-reset execution in the copied flow")
+    index, step = matches[0]
+    level = step.get("level")
+    if type(level) is not int or level < 1:
+        raise RuntimeError("OTP-reset execution does not have a conditional parent")
+    parent_index = next(
+        (i for i in range(index - 1, -1, -1) if executions[i].get("level") == level - 1),
+        None,
+    )
+    if parent_index is None:
+        raise RuntimeError("OTP-reset execution does not have a conditional parent")
+    parent = executions[parent_index]
+    if parent.get("authenticationFlow") is not True or parent.get("requirement") not in {
+        "CONDITIONAL",
+        "DISABLED",
+    }:
+        raise RuntimeError("OTP-reset execution does not have a conditional parent")
+    children: list[dict[str, object]] = []
+    for child in executions[parent_index + 1 :]:
+        child_level = child.get("level")
+        if type(child_level) is not int:
+            raise RuntimeError("Invalid OTP-reset execution level")
+        if child_level < level:
+            break
+        children.append(child)
+    if (
+        len(children) != 2
+        or any(child.get("level") != level for child in children)
+        or {child.get("providerId") for child in children}
+        != {"conditional-user-configured", "reset-otp"}
+    ):
+        raise RuntimeError("OTP-reset branch contains unexpected authentication checks")
+    return parent, step
+
+
+def preserve_enrolled_mfa(flow_path: str, token: str) -> None:
+    """Password recovery is not authorization to replace an enrolled authenticator."""
+    executions = objects(request_json(flow_path, access_token=token), "reset-flow executions")
+    parent, step = otp_reset_branch(executions)
+    # Disable the entire dedicated conditional branch. Leaving an enabled conditional
+    # subflow with its sole action disabled prevents the stock reset flow from completing.
+    # Never disable a branch containing another authentication check.
+    for execution in (parent, step):
+        if execution.get("requirement") != "DISABLED":
+            request_json(
+                flow_path,
+                method="PUT",
+                payload={**execution, "requirement": "DISABLED"},
+                access_token=token,
+            )
+    verified = otp_reset_branch(
+        objects(request_json(flow_path, access_token=token), "reset-flow executions")
+    )
+    if any(item.get("requirement") != "DISABLED" for item in verified):
+        raise RuntimeError("Could not verify that password recovery preserves enrolled MFA")
+
+
+def disable_dashboard_password_grant(base_url: str, realm: str, token: str) -> None:
+    realm_url = f"{base_url}/admin/realms/{quote(realm, safe='')}"
+    clients = objects(
+        request_json(
+            f"{realm_url}/clients?clientId={quote(DASHBOARD_CLIENT_ID, safe='')}",
+            access_token=token,
+        ),
+        "dashboard clients",
+    )
+    client = next(
+        (item for item in clients if item.get("clientId") == DASHBOARD_CLIENT_ID),
+        None,
+    )
+    if client is None:
+        raise RuntimeError("The dashboard Keycloak client is unavailable")
+    if client.get("directAccessGrantsEnabled") is not True:
+        return
+    client_id = client.get("id")
+    if not isinstance(client_id, str):
+        raise RuntimeError("The dashboard Keycloak client has no identifier")
+    request_json(
+        f"{realm_url}/clients/{quote(client_id, safe='')}",
+        method="PUT",
+        payload={**client, "directAccessGrantsEnabled": False},
+        access_token=token,
+    )
+
+
 def configure(base_url: str, realm: str, token: str) -> None:
     realm_url = f"{base_url}/admin/realms/{quote(realm, safe='')}"
     realm_data = json_object(request_json(realm_url, access_token=token), "realm representation")
     if realm_data.get("resetPasswordAllowed") is not True:
         raise RuntimeError("The Keycloak realm does not allow password recovery")
+    disable_dashboard_password_grant(base_url, realm, token)
 
     authentication_url = f"{realm_url}/authentication"
     flows = objects(
@@ -221,6 +332,7 @@ def configure(base_url: str, realm: str, token: str) -> None:
                 payload=payload,
                 access_token=token,
             )
+    preserve_enrolled_mfa(flow_path, token)
     listeners = string_list(realm_data.get("eventsListeners"), "event-listener settings")
     enabled_types = string_list(realm_data.get("enabledEventTypes"), "event-type settings")
     reset_events = [
@@ -236,10 +348,11 @@ def configure(base_url: str, realm: str, token: str) -> None:
             [
                 *(listener for listener in listeners if listener != "jboss-logging"),
                 SESSION_REVOCATION,
+                SECURITY_NOTIFICATIONS,
             ]
         )
     )
-    desired_types = list(dict.fromkeys([*enabled_types, *reset_events]))
+    desired_types = list(dict.fromkeys([*enabled_types, *reset_events, *AUTHENTICATION_EVENTS]))
     existing_expiration = realm_data.get("eventsExpiration")
     expiration = (
         existing_expiration
@@ -264,6 +377,8 @@ def configure(base_url: str, realm: str, token: str) -> None:
         or realm_data.get("eventsExpiration") != expiration
         or listeners != desired_listeners
         or enabled_types != desired_types
+        or realm_data.get("revokeRefreshToken") is not True
+        or realm_data.get("refreshTokenMaxReuse") != 0
         or attributes != desired_attributes
     ):
         request_json(
@@ -275,13 +390,16 @@ def configure(base_url: str, realm: str, token: str) -> None:
                 "eventsExpiration": expiration,
                 "enabledEventTypes": desired_types,
                 "eventsListeners": desired_listeners,
+                "revokeRefreshToken": True,
+                "refreshTokenMaxReuse": 0,
                 "attributes": desired_attributes,
             },
             access_token=token,
         )
     print(
         "Keycloak password recovery now rate-limits requests, stores security events, "
-        "revokes sessions after password changes, and requires a fresh sign-in."
+        "rotates refresh tokens, sends account security alerts, revokes sessions "
+        "after password changes, and requires a fresh sign-in."
     )
 
 

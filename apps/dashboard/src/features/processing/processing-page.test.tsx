@@ -25,6 +25,9 @@ describe("ProcessingRunForm", () => {
         target: { value: "Customer quality" },
       },
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Load synthetic sample" }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Run processing" }));
 
     expect(onSubmit).toHaveBeenCalledWith({
@@ -62,5 +65,27 @@ describe("ProcessingRunForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run processing" }));
 
     expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+  it("leaves processing empty until records are provided and rejects non-object rows", () => {
+    const onSubmit = vi.fn();
+    render(
+      <ProcessingRunForm
+        pending={false}
+        onCancel={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    const rows = screen.getByRole("textbox", { name: "Input records JSON" });
+    expect(rows).toHaveValue("[]");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Run and dataset name" }),
+      { target: { value: "Go live validation" } },
+    );
+    fireEvent.change(rows, { target: { value: '["not an object"]' } });
+    fireEvent.click(screen.getByRole("button", { name: "Run processing" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "must be a JSON object",
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

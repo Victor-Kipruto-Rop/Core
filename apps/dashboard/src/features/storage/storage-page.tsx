@@ -4,7 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Cloud, Download, Plus, RefreshCw, UploadCloud } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -15,7 +16,7 @@ import {
   ErrorState,
   LoadingState,
 } from "@/components/ui/feedback";
-import { Page, PageHeader, Section } from "@/components/ui/page";
+import { Page, Section } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
   api,
@@ -27,6 +28,8 @@ import { formatBytes, formatCount, formatDate } from "@/lib/format";
 import { notify } from "@/lib/notifications";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import "../datasets/dataset-inventory.css";
+import "./storage-console.css";
 
 const connectionSchema = z
   .object({
@@ -63,6 +66,12 @@ const connectionSchema = z
   });
 
 type ConnectionForm = z.infer<typeof connectionSchema>;
+
+function isStorageProvider(
+  value: string | null,
+): value is ConnectionForm["provider"] {
+  return value === "minio" || value === "aws_s3" || value === "cloudflare_r2";
+}
 
 const credentialSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters.").max(255),
@@ -182,11 +191,13 @@ function CredentialFields({
 
 export function ConnectionFields({
   credentials,
+  initialProvider = "minio",
   pending,
   onCancel,
   onSubmit,
 }: {
   credentials: CredentialMetadata[];
+  initialProvider?: ConnectionForm["provider"];
   pending: boolean;
   onCancel: () => void;
   onSubmit: (values: ConnectionForm) => void;
@@ -195,8 +206,8 @@ export function ConnectionFields({
     resolver: zodResolver(connectionSchema),
     defaultValues: {
       name: "",
-      provider: "minio",
-      endpoint: "http://minio:9000",
+      provider: initialProvider,
+      endpoint: initialProvider === "minio" ? "http://minio:9000" : "",
       region: "us-east-1",
       bucket: "",
       base_prefix: "",
@@ -316,8 +327,18 @@ export function ConnectionFields({
 }
 
 export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
+  return <StorageWorkspace key={workspaceSlug} workspaceSlug={workspaceSlug} />;
+}
+
+function StorageWorkspace({ workspaceSlug }: { workspaceSlug: string }) {
   const { workspace, workspaceQuery, accessQuery, permissions } =
     useWorkspaceScope(workspaceSlug);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const providerParameter = searchParams.get("provider");
+  const initialProvider = isStorageProvider(providerParameter)
+    ? providerParameter
+    : undefined;
   const queryClient = useQueryClient();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [credentialDrawerOpen, setCredentialDrawerOpen] = useState(false);
@@ -333,6 +354,10 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
   const [holdObject, setHoldObject] = useState<StorageObject | null>(null);
   const [holdReason, setHoldReason] = useState("");
   const [releaseReason, setReleaseReason] = useState("");
+  const onboardingMode =
+    searchParams.get("onboarding") === "1" &&
+    accessQuery.data?.role === "owner";
+  const onboardingOpened = useRef(false);
   const workspaceId = workspace?.id ?? workspaceSlug;
   const connectionsQuery = useQuery({
     queryKey: queryKeys.storageConnections(workspaceId),
@@ -365,6 +390,11 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
       drawerOpen && workspace && permissions.has("credentials.read_metadata"),
     ),
   });
+  useEffect(() => {
+    if (!onboardingMode || onboardingOpened.current) return;
+    onboardingOpened.current = true;
+    setDrawerOpen(true);
+  }, [onboardingMode]);
   const createMutation = useMutation({
     mutationFn: (values: ConnectionForm) =>
       api.createStorageConnection(workspaceId, {
@@ -379,9 +409,17 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
     onSuccess: async () => {
       setDrawerOpen(false);
       notify.success("Storage connection created. Test it before use.");
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.storageConnections(workspaceId),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.storageConnections(workspaceId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.storageOverview(workspaceId),
+        }),
+      ]);
+      if (onboardingMode) {
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      }
     },
     onError: (error) => notify.fromError(error),
   });
@@ -676,13 +714,43 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
       </Page>
     );
 
+  const refreshing =
+    connectionsQuery.isFetching ||
+    overviewQuery.isFetching ||
+    objectsQuery.isFetching;
+  const refresh = () => {
+    void Promise.all([
+      connectionsQuery.refetch(),
+      overviewQuery.refetch(),
+      objectsQuery.refetch(),
+    ]);
+  };
   return (
-    <Page>
-      <PageHeader
-        title="Cloud storage"
-        description="Review stored objects, manage workspace connections and verify access to existing buckets."
-        actions={
-          <>
+    <Page className="storage-console">
+      <header className="dataset-inventory-hero storage-hero">
+        <div>
+          <p className="dataset-kicker">
+            <Cloud size={17} aria-hidden="true" /> Data management
+          </p>
+          <h1>Cloud storage</h1>
+          <p>
+            Review the workspace object inventory and manage access to existing
+            buckets. A registered connection is not verified until its bucket
+            access check succeeds.
+          </p>
+          <div className="dataset-hero-actions">
+            {permissions.has("storage.connections.manage") && (
+              <button
+                className="button button-primary"
+                onClick={() => {
+                  createMutation.reset();
+                  setDrawerOpen(true);
+                }}
+                type="button"
+              >
+                <Plus aria-hidden="true" size={16} /> Add connection
+              </button>
+            )}
             {permissions.has("storage.connections.manage") && (
               <button
                 className="button button-secondary"
@@ -690,23 +758,6 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
                 type="button"
               >
                 <UploadCloud aria-hidden="true" size={16} /> Upload a file
-              </button>
-            )}
-            <button
-              className="button button-secondary"
-              disabled={connectionsQuery.isFetching}
-              onClick={() => void connectionsQuery.refetch()}
-              type="button"
-            >
-              <RefreshCw aria-hidden="true" size={15} /> Refresh
-            </button>
-            {permissions.has("storage.connections.manage") && (
-              <button
-                className="button button-primary"
-                onClick={() => setDrawerOpen(true)}
-                type="button"
-              >
-                <Plus aria-hidden="true" size={16} /> Add connection
               </button>
             )}
             {permissions.has("credentials.create") && (
@@ -718,9 +769,31 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
                 Add credential
               </button>
             )}
-          </>
-        }
-      />
+            <button
+              className="button button-secondary"
+              disabled={refreshing}
+              onClick={refresh}
+              type="button"
+            >
+              <RefreshCw aria-hidden="true" size={15} />{" "}
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        </div>
+        <aside className="dataset-count">
+          <span>Registered connections</span>
+          <strong>
+            {overviewQuery.isSuccess
+              ? formatCount(overviewQuery.data.connection_count)
+              : "—"}
+          </strong>
+          <small>
+            {overviewQuery.isError
+              ? "Connection count unavailable"
+              : "Count returned by Core for this workspace"}
+          </small>
+        </aside>
+      </header>
       {overviewQuery.isPending ? (
         <LoadingState label="Loading storage usage" />
       ) : overviewQuery.isError ? (
@@ -742,10 +815,6 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
             {
               label: "Objects",
               value: formatCount(overviewQuery.data.object_count),
-            },
-            {
-              label: "Connections",
-              value: formatCount(overviewQuery.data.connection_count),
             },
           ].map((metric) => (
             <div className="metric-card" key={metric.label}>
@@ -951,6 +1020,7 @@ export function StoragePage({ workspaceSlug }: { workspaceSlug: string }) {
         ) : (
           <ConnectionFields
             credentials={credentialsQuery.data ?? []}
+            initialProvider={initialProvider}
             pending={createMutation.isPending}
             onCancel={() => setDrawerOpen(false)}
             onSubmit={(values) => createMutation.mutate(values)}

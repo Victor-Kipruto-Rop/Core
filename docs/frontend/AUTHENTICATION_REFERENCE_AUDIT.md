@@ -5,6 +5,15 @@
 The latest input-system audit and live verification are recorded in
 `docs/frontend/AUTHENTICATION_TEXTBOX_AUDIT.md`.
 
+### Current dashboard authentication layout
+
+The dashboard's unauthenticated home entry, `/auth/verify`, and `/auth/error`
+all render `AuthExperience` in one centered column. This applies at desktop,
+tablet, and mobile widths; no dashboard authentication route renders the
+former architecture side panel. Keycloak-hosted login, registration, recovery,
+and MFA pages are separate provider-owned pages, and their shared theme also
+uses one centered column.
+
 ### Earlier 2026-12-08 login implementation snapshot
 
 The approved sign-in screenshot is `screenshots/Screenshot From 2026-12-08 04-10-04.png`.
@@ -15,8 +24,9 @@ so its live form omitted the social divider and buttons. The current realm is
 now provisioned with both providers.
 The login and registration templates now render only enabled Google/GitHub
 brokers directly from Keycloak's provider list. Microsoft is excluded before
-HTML reaches the browser. The two-column grid gives equal widths when both
-providers exist. No provider is presented without a Keycloak broker URL.
+HTML reaches the browser. The social-provider buttons now stack in one column
+when both providers exist. No provider is presented without a Keycloak broker
+URL.
 
 The browser test at `apps/dashboard/tests/e2e/keycloak-login.spec.ts` passed
 against the local dashboard-to-Keycloak redirect. It checked the rendered form,
@@ -30,7 +40,6 @@ places the visibility button entirely inside the field. See the newer audit
 for registration, recovery, and workspace-onboarding coverage.
 The earlier snapshot rendered `Sign in to data-platform`; the live realm has
 since been synchronized to Core branding.
-
 
 Audited the four supplied screenshots: sign-in, account registration, password
 recovery, and MFA challenge. No separate runnable reference-code package was
@@ -50,31 +59,33 @@ Also inspected:
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Color      | Dark: `#09090b`, `#121214`, `#18181b`, `#27272a`, `#fafafa`; light: `#ffffff`, `#f4f4f5`, `#fafafa`, `#e4e4e7`, `#09090b`.                                |
 | Type       | Inter, then the existing system sans-serif fallbacks; compact labels and a restrained 29–34px heading.                                                    |
-| Layout     | Left-aligned 400px form in a 44/56 split; stable header/footer on the left and the SVG data architecture on the right.                                    |
+| Layout     | Dashboard and Keycloak sign-in, registration and recovery use one centered column below a full-width header; the form is at most 400px wide.              |
 | Principles | Keep the hexagonal Core identity and monochrome system; no credential proxy, mock providers, gradients, cards, or decorative motion beyond the reference. |
 
 ```text
-┌────────────── left 44% ───────────────┬──────── right 56% ────────┐
-│ Core logo                    theme    │ security          motion  │
-│                                        │                          │
-│           left-aligned form            │     architecture SVG     │
-│             max-width 400px            │                          │
-│                                        │     brand message        │
-│ copyright                   legal      │                          │
-└────────────────────────────────────────┴──────────────────────────┘
+┌──────────────────────── full-width auth page ──────────────────────┐
+│ Core logo                                                   theme   │
+│                                                                     │
+│                         centered form                               │
+│                          max-width 400px                            │
+│                                                                     │
+│ copyright                                                    legal  │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-The plan follows the screenshot rather than introducing a new visual direction.
-The only contrast adjustment is dark muted text: the reference `#71717a` is
-raised to `#8b8b94` because it falls short of 4.5:1 on the dark panel. Light
-mode retains `#71717a`.
+The dashboard's centered shell is a deliberate change from the earlier
+split-screen reference and does not change the separate Keycloak provider
+theme. The only contrast adjustment is dark muted text: the reference
+`#71717a` is raised to `#8b8b94` because it falls short of 4.5:1 on the dark
+background. Light mode retains `#71717a`.
 
 ## Architecture and implementation
 
 - **Framework:** Next.js 15.5.7 / React 19.1.1 for the dashboard; Keycloak
   26.1.4 owns credential collection and required actions.
-- **Dashboard hierarchy:** `AuthExperience` → `BrandLogo`, `ThemeSelector`,
-  and `DataNetwork`. The entry offers sign-in/registration links and never
+- **Dashboard hierarchy:** `AuthExperience` → `BrandWordmark` and
+  `ThemeSelector`. Sign-in, verification, and recovery content share one
+  centered column; the entry offers sign-in/registration links and never
   collects passwords. Invitation acceptance is a separate dashboard route and
   uses the authenticated API after Keycloak returns the user to the invite.
 - **Keycloak hierarchy:** shared `template.ftl` wraps the provider-controlled
@@ -90,8 +101,8 @@ mode retains `#71717a`.
   `core-theme` cookie and `core-auth-theme` local-storage key; the pre-paint
   script resolves the theme before display. No credentials or tokens are
   stored there.
-- **Icons:** the Core mark and architecture glyphs are inline SVG; Keycloak's
-  existing password control is retained. The dashboard uses `lucide-react`.
+- **Icons:** Keycloak's existing password control is retained. The dashboard
+  uses `lucide-react` for authentication errors.
 - **Notifications:** Keycloak messages render as accessible live notices;
   dashboard OIDC callback errors use the existing centralized `notify` helper.
 - **Authentication:** authorization-code flow with PKCE/S256, state and
@@ -100,38 +111,34 @@ mode retains `#71717a`.
 
 ## Extracted design values and behavior
 
-- **Desktop proportions:** `minmax(400px, 44fr) minmax(0, 56fr)`.
-- **Form:** `min(100%, 400px)`, centered vertically, left-aligned, without a
-  surrounding card. Main content has 48px vertical padding.
-- **Panels:** left `#09090b` / right `#121214` in dark mode; left `#ffffff` /
-  right `#f4f4f5` in light mode. Surface is `#18181b` / `#fafafa`; borders
-  are `#27272a` / `#e4e4e7`; input borders are `#3f3f46` / `#d4d4d8`.
+- **Dashboard auth layout:** one centered column at every viewport; the
+  header spans the viewport, with viewport-safe padding on mobile.
+- **Keycloak auth layout:** all templates share the same one-column shell;
+  provider buttons and recovery codes also stack vertically.
+- **Form:** `min(100%, 400px)`, centered horizontally and vertically, with
+  centered text and no surrounding card. Main content has 56px vertical
+  padding.
+- **Background and surfaces:** page background is `#09090b` dark / `#ffffff`
+  light. Surfaces are `#18181b` / `#fafafa`; borders are `#27272a` /
+  `#e4e4e7`; input borders are `#3f3f46` / `#d4d4d8`.
 - **Text:** primary `#fafafa` / `#09090b`; secondary `#a1a1aa` / `#52525b`;
   muted `#8b8b94` dark / `#71717a` light.
 - **Controls:** input/button height 48px; password visibility target at least
   44px; control radius 7px. Labels are 13px, input text 14px, and the title
   uses `clamp(29px, 2.4vw, 34px)`, weight 640, line-height 1.16.
-- **Positioning:** the left panel is a full-height flex column with
-  `space-between`; header and footer are not fixed. Header padding is
-  `clamp(28px, 4vw, 58px)`. The visualization uses 30px top and 36px bottom
-  padding on desktop.
-- **Responsive:** panels stack at 900px; the form panel is capped at 760px and
-  the visualization at 580px. At 600px the stacked visualization is 420px,
-  safe-area padding is applied, footer text is 12px, and interactive controls
-  use 44px touch targets. The page has a 320px minimum width.
+- **Positioning:** the full-width panel is a full-height flex column with
+  `space-between`; the header and footer span its content width and are not
+  fixed. Its default padding is `clamp(24px, 4vw, 40px)`.
+- **Responsive:** the single-column shell stays centered at every breakpoint.
+  At 900px, the panel uses the existing fluid side-padding and form vertical
+  spacing; at 600px it fills the available width with safe-area padding and
+  natural vertical scrolling. The page supports widths down to 320px.
 - **Theme behavior:** dark is the default; system follows
   `prefers-color-scheme`; local storage and cookie persistence are separate
   from authentication state.
-- **SVG:** `viewBox="0 0 800 480"`, 28px background grid, five fixed source
-  nodes, five destination nodes, and a concentric hexagonal center at
-  `(400, 240)`. Ten cubic paths use the source/destination positions from
-  `components/data-network.ftl`; no live platform activity is implied.
-- **Motion:** SVG particles have radius 2.7px and travel for 4.4s, staggered
-  by 0.62s. Nodes activate over 6s with staggered delays; the center pulses
-  over 4.4s with a maximum 1.018 scale. Form content enters over 320ms with a
-  6px translate; notices enter over 220ms. Reduced motion disables continuous
-  diagram animation; the button, page visibility, and system preference control
-  pause/resume.
+- **Motion:** dashboard auth content enters over 320ms with a 6px translate;
+  notices enter over 220ms. Reduced motion disables auth-form and error-icon
+  entrance animations.
 - **Interactions:** password visibility is provider-controlled; registration
   adapts Keycloak profile fields to full name/work email and follows the realm
   password policy. OTP supports numeric entry, paste, and arrow/backspace

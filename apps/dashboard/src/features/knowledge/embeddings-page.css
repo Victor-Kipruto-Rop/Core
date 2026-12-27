@@ -1,0 +1,57 @@
+.embedding-model {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+.embedding-model dt,
+.index-jobs li > div:nth-child(2) span {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--color-muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.embedding-model dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.index-jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0 14px 12px;
+}
+.index-jobs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.index-jobs li:last-child {
+  border-bottom: 0;
+}
+.index-jobs p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+.index-jobs code {
+  display: block;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 580px) {
+  .embedding-model {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .index-jobs li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .index-jobs li button {
+    justify-self: start;
+  }
+}

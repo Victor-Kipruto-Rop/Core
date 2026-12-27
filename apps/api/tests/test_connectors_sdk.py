@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import socket
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -362,7 +363,17 @@ def test_http_error_mapping(status: int, retryable: bool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_graphql_connector_preview_uses_mock_transport() -> None:
+async def test_graphql_connector_preview_uses_mock_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve_fixture(host: str, port: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        assert (host, port) == ("example.com", 443)
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve_fixture)
+
     async def responder(request: httpx.Request) -> httpx.Response:
         del request
         return httpx.Response(

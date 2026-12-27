@@ -162,3 +162,13 @@ Complete DAG scheduling, transformations, data quality, catalog/lineage, central
 ## 29. Phase 06 readiness assessment
 
 Phase 06 can proceed; remaining Phase 05 external acceptance must be completed with deployment credentials and an approved pullable S3 image.
+
+## Release candidate follow-up — 2026-12-24
+
+Google Drive extraction follows continuation tokens even when a listing page
+is empty, preserves the resume token at the configured record limit, and
+fails with a pagination-loop error if a continuation token repeats.
+Controlled HTTPX/adapter tests reproduced both failures before the change
+and passed after it. These are synthetic connector-contract tests, not
+evidence of authorized live Google Drive access, native export, or Shared
+drive support.

@@ -31,6 +31,22 @@ export function PendingWorkspaceInvitations({
       }
     },
   });
+  const rejectMutation = useMutation({
+    mutationFn: (invitationId: string) =>
+      api.rejectPendingInvitation(invitationId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.pendingInvitations,
+      });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && [404, 409].includes(error.status)) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.pendingInvitations,
+        });
+      }
+    },
+  });
 
   return (
     <section aria-labelledby="pending-invitations-title">
@@ -39,6 +55,9 @@ export function PendingWorkspaceInvitations({
         {invitations.map((invitation) => {
           const accepting =
             mutation.isPending && mutation.variables === invitation.id;
+          const rejecting =
+            rejectMutation.isPending &&
+            rejectMutation.variables === invitation.id;
           return (
             <article className="pending-invitation" key={invitation.id}>
               <span className="entry-icon">
@@ -61,7 +80,7 @@ export function PendingWorkspaceInvitations({
               </div>
               <button
                 className="button button-primary"
-                disabled={mutation.isPending}
+                disabled={mutation.isPending || rejectMutation.isPending}
                 onClick={() => mutation.mutate(invitation.id)}
                 type="button"
               >
@@ -78,6 +97,14 @@ export function PendingWorkspaceInvitations({
                   "Review and accept"
                 )}
               </button>
+              <button
+                className="button button-secondary"
+                disabled={mutation.isPending || rejectMutation.isPending}
+                onClick={() => rejectMutation.mutate(invitation.id)}
+                type="button"
+              >
+                {rejecting ? "Rejecting…" : "Decline"}
+              </button>
             </article>
           );
         })}
@@ -85,6 +112,11 @@ export function PendingWorkspaceInvitations({
       {mutation.isError && (
         <div className="inline-alert error-alert" role="alert">
           {errorMessage(mutation.error)}
+        </div>
+      )}
+      {rejectMutation.isError && (
+        <div className="inline-alert error-alert" role="alert">
+          {errorMessage(rejectMutation.error)}
         </div>
       )}
     </section>

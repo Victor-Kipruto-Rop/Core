@@ -1,0 +1,74 @@
+.core-resource-intro {
+  border-bottom: 1px solid var(--color-border);
+  padding: 12px 0 20px;
+  margin-bottom: 24px;
+}
+.core-resource-intro .page-header {
+  margin: 8px 0 0;
+}
+.core-resource-kicker {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  font-weight: 650;
+  letter-spacing: 0.105em;
+  color: var(--color-muted-foreground);
+}
+.core-resource-controls,
+.core-resource-pager {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.core-resource-controls {
+  padding: 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+.core-resource-controls .form-field {
+  flex: 1 1 250px;
+  min-width: 0;
+}
+.core-resource-controls select {
+  width: 100%;
+}
+.core-resource-pager {
+  align-items: center;
+  font-size: 0.82rem;
+}
+.core-resource-scroll {
+  overflow-x: auto;
+}
+.core-resource-table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  font-size: 0.875rem;
+}
+.core-resource-table th,
+.core-resource-table td {
+  padding: 13px 17px;
+  overflow-wrap: anywhere;
+  min-width: 7rem;
+}
+.core-resource-table thead {
+  background: var(--color-muted);
+  color: var(--color-muted-foreground);
+  font-size: 0.75rem;
+}
+.core-resource-table tbody tr + tr {
+  border-top: 1px solid var(--color-border);
+}
+.core-resource-note,
+.core-resource-link,
+.core-resource-refresh {
+  margin: 13px 17px;
+}
+.core-resource-note {
+  color: var(--color-muted-foreground);
+  font-size: 0.84rem;
+}
+.core-resource-link {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}

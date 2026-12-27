@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from time import time
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,6 +13,7 @@ from .exceptions import AuthenticationError
 class AccessTokenClaims:
     subject: str
     issuer: str
+    issued_at: int
     audience: str
     email: str | None
     email_verified: bool
@@ -28,12 +29,14 @@ class TokenValidator:
         clock_skew_seconds: int = 30,
         cache_ttl_seconds: int = 300,
         server_issuer: str | None = None,
+        max_token_lifetime_seconds: int | None = None,
     ) -> None:
         self.issuer = issuer.rstrip("/")
         self.server_issuer = (server_issuer or issuer).rstrip("/")
         self.audience = audience
         self.clock_skew_seconds = clock_skew_seconds
         self.cache_ttl_seconds = cache_ttl_seconds
+        self.max_token_lifetime_seconds = max_token_lifetime_seconds
         self._jwks: dict[str, Any] | None = None
         self._expires_at = 0.0
 
@@ -74,7 +77,7 @@ class TokenValidator:
             raise AuthenticationError("Invalid JWKS response")
         self._jwks = payload
         self._expires_at = now + self.cache_ttl_seconds
-        return payload
+        return cast(dict[str, Any], payload)
 
     async def validate(self, token: str) -> AccessTokenClaims:
         if not token or token.count(".") != 2:
@@ -105,11 +108,17 @@ class TokenValidator:
             raise AuthenticationError("Invalid access token") from exc
         if claims.get("typ") not in (None, "Bearer"):
             raise AuthenticationError("Unexpected token type")
+        if (
+            self.max_token_lifetime_seconds is not None
+            and int(claims["exp"]) - int(claims["iat"]) > self.max_token_lifetime_seconds
+        ):
+            raise AuthenticationError("Access token lifetime exceeds policy")
         scopes = claims.get("scope")
         scope_tuple = tuple(scopes.split()) if isinstance(scopes, str) else ()
         return AccessTokenClaims(
             subject=str(claims["sub"]),
             issuer=str(claims["iss"]),
+            issued_at=int(claims["iat"]),
             audience=str(claims["aud"]),
             email=claims.get("email") if isinstance(claims.get("email"), str) else None,
             email_verified=bool(claims.get("email_verified", False)),

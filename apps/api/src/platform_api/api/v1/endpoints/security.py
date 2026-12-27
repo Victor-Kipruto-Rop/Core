@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from secrets import token_urlsafe
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,12 +14,14 @@ from ....core.workspace_context import (
     require_workspace_permission,
 )
 from ....database.session import get_db_session
+from ....models.audit import AuditLog
 from ....models.auth import (
     ApiKey,
     ApiKeyPermission,
     CredentialVersion,
     Permission,
     Role,
+    RolePermission,
     ServiceAccount,
     ServiceAccountPermission,
 )
@@ -34,9 +36,21 @@ async def list_roles(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     result = await session.execute(
-        select(Role).where(Role.workspace_id.is_(None)).order_by(Role.key)
+        select(Role)
+        .where(Role.workspace_id.is_(None), Role.is_system_role.is_(True))
+        .order_by(Role.key)
     )
     rows = list(result.scalars())
+    grants: dict[UUID, list[str]] = {role.id: [] for role in rows}
+    if grants:
+        result = await session.execute(
+            select(RolePermission.role_id, Permission.key)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(RolePermission.role_id.in_(grants))
+            .order_by(Permission.key)
+        )
+        for role_id, permission_key in result.all():
+            grants[role_id].append(permission_key)
     return {
         "data": [
             {
@@ -45,6 +59,7 @@ async def list_roles(
                 "name": row.name,
                 "description": row.description,
                 "is_system_role": row.is_system_role,
+                "permission_keys": grants[row.id],
             }
             for row in rows
         ],
@@ -74,11 +89,32 @@ async def list_permissions(
     }
 
 
+def _api_key_audit(context: WorkspaceContext, row: ApiKey, action: str) -> AuditLog:
+    return AuditLog(
+        workspace_id=context.workspace.id,
+        actor_id=context.membership.user_id if context.membership else None,
+        actor_type=context.principal.principal_type,
+        action=action,
+        resource_type="api_key",
+        resource_id=row.id,
+        outcome="success",
+        request_id=context.correlation_id,
+        change_summary="API key created" if action == "api_key.created" else "API key revoked",
+        metadata_={},
+        created_at=datetime.now(UTC),
+    )
+
+
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     permission_keys: list[str] = Field(min_length=1, max_length=len(PERMISSIONS))
     service_account_id: UUID | None = None
     expires_at: datetime | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("permission_keys")
     @classmethod
@@ -103,10 +139,12 @@ async def list_api_keys(
     rows = list(
         (
             await session.execute(
-                select(ApiKey).where(
+                select(ApiKey)
+                .where(
                     ApiKey.workspace_id == context.workspace.id,
                     ApiKey.status != "revoked",
                 )
+                .order_by(ApiKey.created_at.desc(), ApiKey.id)
             )
         ).scalars()
     )
@@ -120,13 +158,18 @@ async def list_api_keys(
         )
         for key_id, permission_key in grants.all():
             permissions_by_key[key_id].append(permission_key)
+    now = datetime.now(UTC)
     return {
         "data": [
             {
                 "id": str(row.id),
                 "name": row.name,
                 "key_prefix": row.key_prefix,
-                "status": row.status,
+                "status": (
+                    "expired"
+                    if row.status == "active" and row.expires_at and row.expires_at <= now
+                    else row.status
+                ),
                 "permission_keys": permissions_by_key[row.id],
                 "expires_at": row.expires_at.isoformat() if row.expires_at else None,
                 "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
@@ -142,7 +185,10 @@ async def create_api_key(
     payload: ApiKeyCreate,
     context: WorkspaceContext = Depends(require_workspace_permission("api_keys.create")),
     session: AsyncSession = Depends(get_db_session),
+    *,
+    response: Response,
 ) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
     requested_permissions = set(payload.permission_keys)
     known_permissions = {key for key, *_ in PERMISSIONS}
     if unknown_permissions := requested_permissions - known_permissions:
@@ -217,6 +263,7 @@ async def create_api_key(
                 created_at=datetime.now(UTC),
             )
         )
+    session.add(_api_key_audit(context, row, "api_key.created"))
     await session.commit()
     await session.refresh(row)
     return {
@@ -239,22 +286,52 @@ async def revoke_api_key(
     session: AsyncSession = Depends(get_db_session),
 ) -> None:
     row = await session.scalar(
-        select(ApiKey).where(
+        select(ApiKey)
+        .where(
             ApiKey.id == key_id,
             ApiKey.workspace_id == context.workspace.id,
         )
+        .with_for_update()
     )
     if row is None:
         raise HTTPException(status_code=404, detail="API key not found")
+    if row.status == "revoked":
+        return
     row.status = "revoked"
     row.revoked_at = datetime.now(UTC)
+    session.add(_api_key_audit(context, row, "api_key.revoked"))
     await session.commit()
+
+
+def _service_account_audit(context: WorkspaceContext, row: ServiceAccount, action: str) -> AuditLog:
+    return AuditLog(
+        workspace_id=context.workspace.id,
+        actor_id=context.membership.user_id if context.membership else None,
+        actor_type=context.principal.principal_type,
+        action=action,
+        resource_type="service_account",
+        resource_id=row.id,
+        outcome="success",
+        request_id=context.correlation_id,
+        change_summary=(
+            "Service account created"
+            if action == "service_account.created"
+            else "Service account disabled"
+        ),
+        metadata_={},
+        created_at=datetime.now(UTC),
+    )
 
 
 class ServiceAccountCreate(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
     permission_keys: list[str] = Field(min_length=1, max_length=len(PERMISSIONS))
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("permission_keys")
     @classmethod
@@ -350,6 +427,7 @@ async def create_service_account(
                 created_at=datetime.now(UTC),
             )
         )
+    session.add(_service_account_audit(context, row, "service_account.created"))
     await session.commit()
     await session.refresh(row)
     return {
@@ -384,6 +462,7 @@ async def disable_service_account(
         return
     row.status = "disabled"
     row.disabled_at = datetime.now(UTC)
+    session.add(_service_account_audit(context, row, "service_account.disabled"))
     await session.commit()
 
 
@@ -429,7 +508,10 @@ async def create_credential(
     payload: CredentialCreate,
     context: WorkspaceContext = Depends(require_workspace_permission("credentials.create")),
     session: AsyncSession = Depends(get_db_session),
+    *,
+    response: Response,
 ) -> dict[str, object]:
+    response.headers["Cache-Control"] = "no-store"
     row = Credential(
         workspace_id=context.workspace.id,
         name=payload.name,
@@ -459,6 +541,21 @@ async def create_credential(
             created_at=datetime.now(UTC),
         )
     )
+    session.add(
+        AuditLog(
+            workspace_id=context.workspace.id,
+            actor_id=context.membership.user_id if context.membership else None,
+            actor_type=context.principal.principal_type,
+            action="credential.created",
+            resource_type="credential",
+            resource_id=row.id,
+            outcome="success",
+            request_id=context.correlation_id,
+            change_summary="Credential stored",
+            metadata_={},
+            created_at=datetime.now(UTC),
+        )
+    )
     await session.commit()
     await session.refresh(row)
     return {
@@ -467,7 +564,6 @@ async def create_credential(
             "name": row.name,
             "credential_type": row.credential_type,
             "status": row.status,
-            "secret_reference": row.secret_reference,
         },
         "meta": {"request_id": context.correlation_id},
     }

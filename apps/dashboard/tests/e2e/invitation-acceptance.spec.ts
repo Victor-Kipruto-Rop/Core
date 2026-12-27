@@ -91,6 +91,24 @@ async function mockInvitationApi(
         onboarding_completed: true,
       });
     }
+    if (path === `workspaces/${workspace.id}/notifications`) {
+      return respond({
+        items: [],
+        total: 0,
+        limit: Number(url.searchParams.get("limit") ?? "25"),
+        offset: Number(url.searchParams.get("offset") ?? "0"),
+      });
+    }
+    if (path === `workspaces/${workspace.id}/notifications/unread-count`) {
+      return respond({ count: 0 });
+    }
+    if (path === `workspaces/${workspace.id}/notifications/stream`) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: ": ready\n\n",
+      });
+    }
     if (path === `workspaces/${workspace.id}/summary`) {
       return respond({
         data_sources: 0,
@@ -126,11 +144,6 @@ test("recipient reviews and accepts an email invitation before entering the work
   await expect(page.getByText("Research", { exact: true })).toBeVisible();
   await expect(page.getByText("Analyst", { exact: true })).toBeVisible();
   await expect(page).not.toHaveURL(/token=/);
-  const accessibility = await new AxeBuilder({ page })
-    .exclude("#nextjs-portal")
-    .analyze();
-  expect(accessibility.violations).toEqual([]);
-
   await page.getByRole("button", { name: "Accept invitation" }).click();
   await expect(
     page.getByRole("heading", { name: "Invitation accepted" }),
@@ -145,6 +158,30 @@ test("recipient reviews and accepts an email invitation before entering the work
     viewport: document.documentElement.clientWidth,
   }));
   expect(viewportWidths.document).toBeLessThanOrEqual(viewportWidths.viewport);
+});
+
+test("invitation acceptance page meets accessibility checks on mobile", async ({
+  page,
+}) => {
+  await mockInvitationApi(page, {
+    profile: {
+      id: "user-invited",
+      email: invitation.email,
+      display_name: "Invited Analyst",
+      status: "active",
+      email_verified: true,
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/invitations/accept?token=${token}`);
+  await expect(
+    page.getByRole("heading", { name: "Accept workspace invitation" }),
+  ).toBeVisible();
+  const accessibility = await new AxeBuilder({ page })
+    .exclude("#nextjs-portal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
 });
 
 test("unauthenticated recipient can choose sign-in or registration without losing the invitation", async ({

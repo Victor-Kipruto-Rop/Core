@@ -3,10 +3,17 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  ArrowUpRight,
+  Database,
+  Plug2,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DataTable } from "@/components/ui/data-table";
@@ -18,7 +25,7 @@ import {
   LoadingState,
 } from "@/components/ui/feedback";
 import { errorMessage } from "@/lib/api/errors";
-import { Page, PageHeader } from "@/components/ui/page";
+import { Page } from "@/components/ui/page";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
   api,
@@ -31,7 +38,16 @@ import { formatDate } from "@/lib/format";
 import { notify } from "@/lib/notifications";
 import { queryKeys } from "@/lib/query-keys";
 import { useWorkspaceScope } from "../workspaces/hooks";
+import { workspaceOnboardingPath } from "../workspaces/workspace-entry-paths";
 import { SourceOperationsDrawer } from "./source-operations-drawer";
+import {
+  isStorageConnector,
+  StorageCredentialCreator,
+  StorageSourceFields,
+  validateStorageConfiguration,
+  type CredentialDraft,
+} from "./storage-source-fields";
+import "./source-registry.css";
 
 const sourceSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters.").max(255),
@@ -66,6 +82,7 @@ export function SourceFormFields({
   defaultSyncMode = "full_refresh",
   requireConnectionTest = false,
   canUseCredentials = true,
+  onCreateCredential,
   onCancel,
   onSubmit,
 }: {
@@ -76,9 +93,11 @@ export function SourceFormFields({
   defaultSyncMode?: SourceForm["sync_mode"];
   requireConnectionTest?: boolean;
   canUseCredentials?: boolean;
+  onCreateCredential?: (draft: CredentialDraft) => Promise<string>;
   onCancel: () => void;
   onSubmit: (values: SourceForm) => void;
 }) {
+  const credentialHelp = useId();
   const form = useForm<SourceForm>({
     resolver: zodResolver(sourceSchema),
     defaultValues: {
@@ -118,14 +137,36 @@ export function SourceFormFields({
     selectedConnector?.capabilities.files === true &&
     (selectedConnector.category === "file" ||
       selectedConnector.category === "document");
-  const isObjectStorageConnector =
-    selectedConnector?.capabilities.files === true &&
-    selectedConnector.category === "cloud_storage";
+  const connectorKey = selectedConnector?.key;
+  const storageConnector = isStorageConnector(connectorKey)
+    ? connectorKey
+    : undefined;
+  const configuration = form.watch("configuration");
+  const [addedCredentialId, setAddedCredentialId] = useState("");
+  const submitForm = (values: SourceForm) => {
+    if (storageConnector) {
+      const issue = validateStorageConfiguration(storageConnector, values);
+      if (issue) {
+        form.setError("configuration", { type: "manual", message: issue });
+        return;
+      }
+      if (storageConnector === "google-drive") {
+        const config = JSON.parse(values.configuration) as {
+          mime_types?: string[];
+        };
+        if (Array.isArray(config.mime_types))
+          config.mime_types = config.mime_types.filter(Boolean);
+        onSubmit({ ...values, configuration: JSON.stringify(config) });
+        return;
+      }
+    }
+    onSubmit(values);
+  };
 
   return (
     <form
       className="form-stack"
-      onSubmit={form.handleSubmit(onSubmit)}
+      onSubmit={form.handleSubmit(submitForm)}
       noValidate
     >
       <label className="form-field">
@@ -150,6 +191,13 @@ export function SourceFormFields({
             const nextConnector = connectors.find(
               (connector) => connector.id === event.target.value,
             );
+            if (
+              nextConnector?.key !== selectedConnector?.key &&
+              (isStorageConnector(nextConnector?.key) || storageConnector)
+            ) {
+              form.setValue("configuration", "{}");
+              form.clearErrors("configuration");
+            }
             const nextModes = connectorSyncModes(nextConnector);
             const selectedMode = form.getValues("sync_mode");
             if (!nextModes.some((mode) => mode === selectedMode)) {
@@ -197,10 +245,21 @@ export function SourceFormFields({
       <label className="form-field">
         <span>Workspace credential</span>
         <select
+          aria-label="Workspace credential"
+          aria-describedby={credentialHelp}
           disabled={Boolean(source) || !canUseCredentials}
           {...form.register("credential_id")}
+          value={form.watch("credential_id") ?? ""}
         >
           <option value="">No credential</option>
+          {addedCredentialId &&
+            !credentials.some(
+              (credential) => credential.id === addedCredentialId,
+            ) && (
+              <option value={addedCredentialId}>
+                Newly saved workspace credential
+              </option>
+            )}
           {canUseCredentials &&
             credentials
               .filter((credential) => credential.status === "active")
@@ -210,12 +269,26 @@ export function SourceFormFields({
                 </option>
               ))}
         </select>
-        <small>
+        <small id={credentialHelp}>
           {canUseCredentials
             ? "Credentials are encrypted by the API and are never shown again after creation."
             : "Your workspace role cannot attach stored credentials to a source."}
         </small>
       </label>
+      {storageConnector &&
+        !source &&
+        canUseCredentials &&
+        onCreateCredential && (
+          <StorageCredentialCreator
+            key={`credential:${storageConnector}`}
+            connector={storageConnector}
+            onCreate={onCreateCredential}
+            onSelect={(id) => {
+              setAddedCredentialId(id);
+              form.setValue("credential_id", id, { shouldDirty: true });
+            }}
+          />
+        )}
       <label className="form-field">
         <span>Description</span>
         <textarea rows={3} {...form.register("description")} />
@@ -253,38 +326,44 @@ export function SourceFormFields({
           </small>
         )}
       </label>
-      <label className="form-field">
-        <span>Connector configuration (JSON)</span>
-        <textarea
-          className="code-input"
-          spellCheck={false}
-          rows={7}
-          {...form.register("configuration")}
+      {storageConnector ? (
+        <StorageSourceFields
+          key={`configuration:${storageConnector}`}
+          connector={storageConnector}
+          value={configuration}
+          onChange={(value) => {
+            form.setValue("configuration", value, { shouldDirty: true });
+            form.clearErrors("configuration");
+          }}
+          error={form.formState.errors.configuration?.message}
         />
-        <small>
-          Connector-specific settings are sent to the backend. Never include a
-          password, token, API key or webhook secret; secrets belong in a
-          workspace credential.
-        </small>
-        {isFileConnector && (
+      ) : (
+        <label className="form-field">
+          <span>Connector configuration (JSON)</span>
+          <textarea
+            className="code-input"
+            spellCheck={false}
+            rows={7}
+            {...form.register("configuration")}
+          />
           <small>
-            File connectors read a path relative to the API configured file
-            root. The dashboard has no file upload endpoint.
-          </small>
-        )}
-        {isObjectStorageConnector && (
-          <small>
-            S3-compatible connectors read from a configured bucket and prefix;
-            the dashboard does not upload objects. Keep access keys in a
+            Connector-specific settings are sent to the backend. Never include a
+            password, token, API key or webhook secret; secrets belong in a
             workspace credential.
           </small>
-        )}
-        {form.formState.errors.configuration && (
-          <small role="alert">
-            {form.formState.errors.configuration.message}
-          </small>
-        )}
-      </label>
+          {isFileConnector && (
+            <small>
+              File connectors read a path relative to the API configured file
+              root. The dashboard has no file upload endpoint.
+            </small>
+          )}
+          {form.formState.errors.configuration && (
+            <small role="alert">
+              {form.formState.errors.configuration.message}
+            </small>
+          )}
+        </label>
+      )}
       <div className="form-actions">
         <button
           className="button button-secondary"
@@ -311,7 +390,13 @@ export function SourceFormFields({
   );
 }
 
-export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
+export function DataSourcesPage({
+  workspaceSlug,
+  onboardingEntry = false,
+}: {
+  workspaceSlug: string;
+  onboardingEntry?: boolean;
+}) {
   const { workspace, permissions, accessQuery } =
     useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
@@ -319,8 +404,9 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
   const searchParams = useSearchParams();
   const searchFromUrl = searchParams.get("search") ?? "";
   const onboardingMode =
-    searchParams.get("onboarding") === "1" &&
-    accessQuery.data?.role === "owner";
+    onboardingEntry &&
+    accessQuery.data?.role === "owner" &&
+    accessQuery.data.onboarding_completed === false;
   const canCreateSources = permissions.has("data_sources.create");
   const canUseCredentials =
     permissions.has("credentials.use") &&
@@ -496,7 +582,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           queryKey: queryKeys.access(workspace.id),
         }),
       ]);
-      router.replace(`/w/${encodeURIComponent(workspaceSlug)}/onboarding`);
+      router.replace(workspaceOnboardingPath(workspaceSlug));
     } catch (error) {
       setOnboardingError(
         `Connection test passed, but setup could not be updated: ${errorMessage(error)}`,
@@ -565,16 +651,24 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
         accessorKey: "name",
         header: "Source",
         cell: ({ row }) => (
-          <div className="table-primary-cell">
-            <strong>{row.original.name}</strong>
-            <span>{row.original.description || "No description"}</span>
+          <div className="source-registry-cell">
+            <span className="source-registry-icon">
+              <Database aria-hidden="true" size={16} />
+            </span>
+            <div className="table-primary-cell">
+              <strong>{row.original.name}</strong>
+              {row.original.description && (
+                <span>{row.original.description}</span>
+              )}
+            </div>
           </div>
         ),
       },
       {
         id: "connector",
         accessorFn: (row) =>
-          connectorNames.get(row.connector_id) ?? "Unregistered connector",
+          connectorNames.get(row.connector_id) ??
+          "Connector details unavailable",
         header: "Connector",
       },
       {
@@ -648,35 +742,50 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
       </Page>
     );
   return (
-    <Page>
-      <PageHeader
-        title="Data sources"
-        description="Configure workspace connectors, run supported ingestion operations and inspect their results."
-        actions={
-          <>
-            <button
-              className="button button-secondary"
-              disabled={sourcesQuery.isFetching}
-              onClick={() => void sourcesQuery.refetch()}
-              type="button"
-            >
-              <RefreshCw aria-hidden="true" size={15} /> Refresh
-            </button>
-            {permissions.has("data_sources.create") && (
+    <Page className="source-registry-page">
+      <header className="source-registry-hero">
+        <div>
+          <p className="source-registry-kicker">
+            <Plug2 aria-hidden="true" size={14} /> Data engineering
+          </p>
+          <h1>Data sources</h1>
+          <p className="source-registry-intro">
+            Register what Core can ingest. Open a source’s operations to test a
+            connection, import supported data, or check prior runs.
+          </p>
+          <div className="source-hero-actions">
+            {canCreateSources && (
               <button
-                className="button button-primary"
+                className="source-registry-primary"
                 onClick={() => {
                   setEditing(undefined);
                   setFormDrawerOpen(true);
                 }}
                 type="button"
               >
-                <Plus aria-hidden="true" size={16} /> New data source
+                <Plus aria-hidden="true" size={17} /> New data source
               </button>
             )}
-          </>
-        }
-      />
+            {permissions.has("connectors.read") && (
+              <Link
+                className="source-registry-secondary"
+                href={`/w/${encodeURIComponent(workspaceSlug)}/connectors`}
+              >
+                Browse connectors <ArrowUpRight aria-hidden="true" size={14} />
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="source-registry-scope">
+          <span>Workspace</span>
+          <strong>{workspace.name}</strong>
+          <p>
+            {canCreateSources
+              ? "You can register new sources here."
+              : "Source registration requires create permission."}
+          </p>
+        </div>
+      </header>
       {onboardingMode && (
         <section className="inline-alert" aria-label="Workspace setup">
           <p>
@@ -685,7 +794,7 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           </p>
           <Link
             className="text-button"
-            href={`/w/${encodeURIComponent(workspaceSlug)}/onboarding`}
+            href={workspaceOnboardingPath(workspaceSlug)}
           >
             Back to workspace setup
           </Link>
@@ -708,45 +817,62 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           onRetry={() => void connectorsQuery.refetch()}
         />
       )}
-      {sourcesQuery.isPending ? (
-        <LoadingState label="Loading data sources" />
-      ) : sourcesQuery.isError ? (
-        <ErrorState
-          error={sourcesQuery.error}
-          onRetry={() => void sourcesQuery.refetch()}
-        />
-      ) : sourcesQuery.data.data.length === 0 && !debouncedSearch ? (
-        <EmptyState
-          title="No data sources yet"
-          description="Create a source with an executable connector. Planned connectors cannot be used for ingestion."
-          action={
-            permissions.has("data_sources.create") ? (
-              <button
-                className="button button-primary"
-                onClick={() => setFormDrawerOpen(true)}
-                type="button"
-              >
-                <Plus aria-hidden="true" size={16} /> Create data source
-              </button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <DataTable
-          columns={columns}
-          data={sourcesQuery.data.data}
-          emptyDescription="No data sources match the current search."
-          searchPlaceholder="Search source names"
-          serverPagination={{
-            page,
-            pageSize: sourcesQuery.data.pagination.page_size,
-            totalItems: sourcesQuery.data.pagination.total_items,
-            totalPages: sourcesQuery.data.pagination.total_pages,
-            onPageChange: setPage,
-          }}
-          serverSearch={{ value: search, onChange: setSearch }}
-        />
-      )}
+      <section
+        className="source-registry-panel"
+        aria-labelledby="source-registry-list"
+      >
+        <div className="source-registry-panel-title">
+          <div>
+            <p className="source-registry-panel-kicker">Inventory</p>
+            <h2 id="source-registry-list">Source registry</h2>
+            {!sourcesQuery.isPending && !sourcesQuery.isError && (
+              <p role="status">
+                {sourcesQuery.data.pagination.total_items.toLocaleString()}{" "}
+                {debouncedSearch ? "matching sources" : "registered sources"}
+              </p>
+            )}
+          </div>
+          <button
+            className="button button-secondary"
+            disabled={sourcesQuery.isFetching}
+            onClick={() => {
+              void sourcesQuery.refetch();
+              void connectorsQuery.refetch();
+            }}
+            type="button"
+          >
+            <RefreshCw aria-hidden="true" size={15} /> Refresh
+          </button>
+        </div>
+        {sourcesQuery.isPending ? (
+          <LoadingState label="Loading data sources" />
+        ) : sourcesQuery.isError ? (
+          <ErrorState
+            error={sourcesQuery.error}
+            onRetry={() => void sourcesQuery.refetch()}
+          />
+        ) : sourcesQuery.data.data.length === 0 && !debouncedSearch ? (
+          <EmptyState
+            title="No data sources yet"
+            description="Create a source with an executable connector. Planned connectors cannot be used for ingestion."
+          />
+        ) : (
+          <DataTable
+            columns={columns}
+            data={sourcesQuery.data.data}
+            emptyDescription="No data sources match the current search."
+            searchPlaceholder="Search source names"
+            serverPagination={{
+              page,
+              pageSize: sourcesQuery.data.pagination.page_size,
+              totalItems: sourcesQuery.data.pagination.total_items,
+              totalPages: sourcesQuery.data.pagination.total_pages,
+              onPageChange: setPage,
+            }}
+            serverSearch={{ value: search, onChange: setSearch }}
+          />
+        )}
+      </section>
       <Drawer
         description="Set connector options and keep credentials in workspace credential storage."
         onOpenChange={(open) => {
@@ -786,6 +912,21 @@ export function DataSourcesPage({ workspaceSlug }: { workspaceSlug: string }) {
           <SourceFormFields
             connectors={connectorsQuery.data}
             credentials={credentialsQuery.data ?? []}
+            onCreateCredential={
+              permissions.has("credentials.create") && canUseCredentials
+                ? async (draft) => {
+                    const stored = await api.createCredential(
+                      workspace.id,
+                      draft,
+                    );
+                    queryClient.setQueryData<CredentialMetadata[]>(
+                      queryKeys.credentialMetadata(workspace.id),
+                      (current) => [...(current ?? []), stored],
+                    );
+                    return stored.id;
+                  }
+                : undefined
+            }
             defaultSyncMode={
               setupQuery.data?.preferences.default_sync_mode ?? "full_refresh"
             }
