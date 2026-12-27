@@ -128,7 +128,10 @@ class S3Connector(BaseConnector[S3Config]):
             "MaxKeys": max_keys or self.config.page_size,
         }
         token = checkpoint.get("continuation_token")
-        if token:
+        if token is not None:
+            if not isinstance(token, str) or not token:
+                client.close()
+                raise ConnectorError("INVALID_CHECKPOINT", "S3 continuation token is invalid.")
             kwargs["ContinuationToken"] = token
 
         async def list_once() -> Mapping[str, Any]:
@@ -158,9 +161,28 @@ class S3Connector(BaseConnector[S3Config]):
             }
             for item in objects
         ]
+        if len(records) > kwargs["MaxKeys"]:
+            raise ConnectorError(
+                "S3_INVALID_PAGE", "Object listing exceeded the requested page size."
+            )
+        for record in records:
+            key = record["key"]
+            if not isinstance(key, str) or not key or not key.startswith(self.config.prefix):
+                raise ConnectorError(
+                    "S3_PREFIX_MISMATCH",
+                    "Object listing returned a key outside the configured prefix.",
+                )
         next_checkpoint: dict[str, object] = {}
-        if response.get("IsTruncated") and response.get("NextContinuationToken"):
-            next_checkpoint["continuation_token"] = response["NextContinuationToken"]
+        if response.get("IsTruncated"):
+            next_token = response.get("NextContinuationToken")
+            if not isinstance(next_token, str) or not next_token:
+                raise ConnectorError(
+                    "S3_INVALID_PAGE",
+                    "Truncated object listing did not provide a continuation token.",
+                )
+            if next_token == token:
+                raise ConnectorError("PAGINATION_LOOP", "S3 repeated a continuation token.")
+            next_checkpoint["continuation_token"] = next_token
         return records, next_checkpoint, bool(next_checkpoint)
 
     async def test_connection(self) -> ConnectorResult:
@@ -210,14 +232,24 @@ class S3Connector(BaseConnector[S3Config]):
         await self._validate_endpoint()
         client = self._client()
         checkpoint = dict(context.checkpoint)
+        initial_token = checkpoint.get("continuation_token")
+        seen_tokens: set[str] = {initial_token} if isinstance(initial_token, str) else set()
         emitted = 0
         try:
             while context.limit is None or emitted < context.limit:
                 if context.cancellation_requested:
                     raise ConnectorError("CANCELLED", "The ingestion run was cancelled.")
                 records, next_checkpoint, has_more = await self._list(checkpoint, max_keys=1)
+                next_token = next_checkpoint.get("continuation_token")
+                if isinstance(next_token, str):
+                    if next_token in seen_tokens:
+                        raise ConnectorError("PAGINATION_LOOP", "S3 repeated a continuation token.")
+                    seen_tokens.add(next_token)
                 if not records:
-                    return
+                    if not has_more:
+                        return
+                    checkpoint = next_checkpoint
+                    continue
                 materialized: list[Mapping[str, object]] = []
                 for record in records:
                     object_key = str(record["key"])
@@ -252,7 +284,11 @@ class S3Connector(BaseConnector[S3Config]):
                         {**record, "content_base64": base64.b64encode(body).decode("ascii")}
                     )
                 emitted += len(materialized)
-                yield ConnectorResult(tuple(materialized), next_checkpoint, has_more)
+                yield ConnectorResult(
+                    tuple(materialized),
+                    next_checkpoint,
+                    has_more and (context.limit is None or emitted < context.limit),
+                )
                 if not has_more:
                     return
                 checkpoint = next_checkpoint

@@ -208,7 +208,7 @@ async def process_due_schedules(now: datetime | None = None) -> dict[str, int]:
                 )
                 if occurrence is not None:
                     counters["skipped"] += 1
-            schedule.skipped_occurrences += len(skip_times)
+                    schedule.skipped_occurrences += 1
             for occurrence_time in dispatch_times:
                 occurrence = await _record_occurrence(
                     session, schedule, occurrence_time, status="queued"
@@ -219,6 +219,7 @@ async def process_due_schedules(now: datetime | None = None) -> dict[str, int]:
                     occurrence.status = "skipped"
                     occurrence.detail = "Skipped because a pipeline run was active."
                     counters["skipped"] += 1
+                    schedule.skipped_occurrences += 1
                     continue
                 if active is not None and schedule.overlap_policy == "allow":
                     run = await _create_run(session, schedule, occurrence)
@@ -618,6 +619,10 @@ async def _persist_reconciled_run_metrics(
 def _due_occurrences(schedule: PipelineSchedule, now: datetime) -> tuple[list[datetime], bool]:
     if schedule.next_run_at is None or schedule.cron_expression is None:
         return [], False
+    # Missed occurrences are eligible only through the inclusive end window,
+    # even if Beat resumes much later (including the overflow/coalescing path).
+    if schedule.end_at is not None:
+        now = min(now, schedule.end_at.astimezone(UTC))
     due: list[datetime] = []
     cursor = schedule.next_run_at.astimezone(UTC)
     for _ in range(MAX_MISFIRE_SCAN):

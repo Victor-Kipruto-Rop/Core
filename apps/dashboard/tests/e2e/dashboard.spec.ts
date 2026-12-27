@@ -294,7 +294,10 @@ test("visual pipeline builder saves a real pipeline version through the API", as
   );
   let savedDefinition: unknown;
   let draft = {
-    definition: { schema_version: 1, nodes: [], edges: [] } as Record<string, unknown>,
+    definition: { schema_version: 1, nodes: [], edges: [] } as Record<
+      string,
+      unknown
+    >,
     revision: 0,
     updated_at: null as string | null,
   };
@@ -315,7 +318,10 @@ test("visual pipeline builder saves a real pipeline version through the API", as
             expected_revision: number;
           };
           if (update.expected_revision !== draft.revision) {
-            return route.fulfill({ status: 409, json: { error: { code: "RESOURCE_CONFLICT" } } });
+            return route.fulfill({
+              status: 409,
+              json: { error: { code: "RESOURCE_CONFLICT" } },
+            });
           }
           draft = {
             definition: update.definition,
@@ -365,8 +371,16 @@ test("visual pipeline builder saves a real pipeline version through the API", as
       expect.objectContaining({
         schema_version: 1,
         nodes: expect.arrayContaining([
-          expect.objectContaining({ id: "start", type: "control.start", config: {} }),
-          expect.objectContaining({ id: "end", type: "control.end", config: {} }),
+          expect.objectContaining({
+            id: "start",
+            type: "control.start",
+            config: {},
+          }),
+          expect.objectContaining({
+            id: "end",
+            type: "control.end",
+            config: {},
+          }),
           expect.objectContaining({
             id: expect.any(String),
             type: "event.emit",
@@ -640,7 +654,9 @@ test("accepts a pending invitation and completes workspace onboarding", async ({
         offset: Number(url.searchParams.get("offset") ?? "0"),
       });
     }
-    if (path === `workspaces/${invitedWorkspace.id}/notifications/unread-count`) {
+    if (
+      path === `workspaces/${invitedWorkspace.id}/notifications/unread-count`
+    ) {
       return respond({ count: 0 });
     }
     if (path === `workspaces/${invitedWorkspace.id}/notifications/stream`) {

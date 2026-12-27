@@ -9,6 +9,7 @@
 - [Frontend testing](../frontend/testing.md)
 
 - [Release gate](RELEASE_GATE.md)
+- [Private staging preparation](PRIVATE_STAGING.md)
 - [Backup and restore](BACKUP_AND_RESTORE.md)
 - [Disaster recovery](DISASTER_RECOVERY.md)
 - [Incident response](INCIDENT_RESPONSE.md)

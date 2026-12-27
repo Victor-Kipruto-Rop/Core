@@ -11,7 +11,9 @@
     "brand:check": "node scripts/check-branding.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test --config playwright.config.ts"
+    "test:e2e": "playwright test --config playwright.config.ts",
+    "test:staging-auth-config": "vitest run scripts/staging-auth-config.test.mjs",
+    "test:staging-auth": "node scripts/verify-private-staging-auth.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.12",
