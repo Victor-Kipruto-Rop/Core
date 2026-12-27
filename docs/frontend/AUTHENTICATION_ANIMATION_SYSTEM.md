@@ -1,5 +1,7 @@
 # Authentication Animation System
 
+> Historical architecture visualization. The December 27 single-column redesign no longer renders the decorative network or its motion control on either authentication interface. Theme selection, bounded transitions and reduced-motion handling remain.
+
 The diagram uses native SVG and CSS animations. It does not depend on a motion library.
 
 ## Values

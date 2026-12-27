@@ -2,10 +2,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AuthenticationErrorPage from "./page";
 
-vi.mock("@/components/auth/data-network", () => ({
-  DataNetwork: () => <div aria-hidden="true" />,
-}));
-
 vi.mock("@/components/auth/theme-selector", () => ({
   ThemeSelector: () => <button aria-label="Theme" type="button" />,
 }));
