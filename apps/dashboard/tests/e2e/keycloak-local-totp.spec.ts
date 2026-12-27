@@ -6,6 +6,8 @@ import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { expectSingleColumn } from "./auth-layout-assertions";
+
 test.use({ trace: "off", screenshot: "off" });
 
 const execFileAsync = promisify(execFile);
@@ -77,6 +79,7 @@ async function captureMfaMatrix(page: Page, stage: string, mask?: Locator) {
         "opacity",
         "1",
       );
+      await expectSingleColumn(page);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
       );
@@ -201,6 +204,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await page.getByRole("link", { name: "Use a setup key instead" }).click();
     const form = page.locator("#kc-totp-settings-form");
     await expect(form).toBeVisible();
+    await expectSingleColumn(page);
     if (captureMatrix) {
       await captureMfaMatrix(
         page,
@@ -238,6 +242,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await form.getByRole("button", { name: "Complete setup" }).click();
     const recoveryForm = page.locator("#kc-recovery-codes-settings-form");
     await expect(recoveryForm).toBeVisible({ timeout: 10_000 });
+    await expectSingleColumn(page);
     if (captureMatrix) {
       await captureMfaMatrix(
         page,
@@ -344,6 +349,7 @@ test("a disposable local user signs in with TOTP and a recovery code", async ({
     await page.locator('input[name="password"]').fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.locator("#kc-otp-login-form")).toBeVisible();
+    await expectSingleColumn(page);
     if (captureMatrix) await captureMfaMatrix(page, "totp-challenge");
     await expect
       .poll(() => Math.floor(Date.now() / 30_000), { timeout: 35_000 })

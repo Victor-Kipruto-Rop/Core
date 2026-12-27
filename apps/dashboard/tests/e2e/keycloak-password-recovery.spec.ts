@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expectSingleColumn } from "./auth-layout-assertions";
 
 test.use({ trace: "off", screenshot: "off" });
 
@@ -314,6 +315,7 @@ test("password recovery uses an email link once and requires a fresh sign-in", a
 
     await page.goto(link);
     await expect(page.locator("#kc-passwd-update-form")).toBeVisible();
+    await expectSingleColumn(page);
     await expect(
       page.getByText(
         "Use at least 12 characters with an uppercase letter, a lowercase letter, and a digit.",

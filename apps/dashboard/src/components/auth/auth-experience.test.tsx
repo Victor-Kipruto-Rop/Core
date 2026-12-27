@@ -2,10 +2,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthExperience, type AuthErrorCode } from "./auth-experience";
 
-vi.mock("./data-network", () => ({
-  DataNetwork: () => <div aria-hidden="true" />,
-}));
-
 vi.mock("./theme-selector", () => ({
   ThemeSelector: () => <button aria-label="Theme" type="button" />,
 }));
@@ -64,8 +60,25 @@ const recoveryCases: Array<{
   },
 ];
 
-describe("authentication recovery", () => {
+describe("authentication layout and recovery", () => {
   afterEach(() => cleanup());
+
+  it("uses one form column with the theme control and legal navigation", () => {
+    const { container } = render(<AuthExperience />);
+    expect(container.querySelectorAll(".auth-panel")).toHaveLength(1);
+    expect(container.querySelector(".auth-visual")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Theme" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/api/auth/login?returnTo=%2F",
+    );
+    expect(
+      screen.getByRole("link", { name: "Create workspace account" }),
+    ).toHaveAttribute("href", "/api/auth/register");
+    expect(
+      screen.getByRole("navigation", { name: "Legal" }),
+    ).toBeInTheDocument();
+  });
 
   it.each(recoveryCases)(
     "$error offers a safe sign-in recovery and preserves the workspace path",

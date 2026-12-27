@@ -36,21 +36,17 @@
   <script>
     (() => {
       let preference = "dark";
-      let motionPreference = "playing";
       try {
         const cookieTheme = document.cookie.match(/(?:^|; )core-theme=(dark|light|system)(?:;|$)/)?.[1];
         preference = cookieTheme || localStorage.getItem("core-auth-theme") || "dark";
-        const cookieMotion = document.cookie.match(/(?:^|; )core-auth-motion=(paused|playing)(?:;|$)/)?.[1];
-        motionPreference = cookieMotion || localStorage.getItem("core-auth-motion") || "playing";
       } catch {
-        const cookieMotion = document.cookie.match(/(?:^|; )core-auth-motion=(paused|playing)(?:;|$)/)?.[1];
-        motionPreference = cookieMotion || "playing";
+        const cookieTheme = document.cookie.match(/(?:^|; )core-theme=(dark|light|system)(?:;|$)/)?.[1];
+        preference = cookieTheme || "dark";
       }
       const resolved = preference === "system"
         ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
         : preference;
       document.documentElement.dataset.themePreference = preference;
-      document.documentElement.dataset.motionPreference = motionPreference;
       document.documentElement.classList.add(resolved);
     })();
   </script>
@@ -164,27 +160,6 @@
         </nav>
       </footer>
     </section>
-
-    <aside class="core-auth-visual" aria-label="${brand.name} architecture">
-      <div class="core-network-toolbar">
-        <span class="core-security-badge">
-          <span aria-hidden="true"></span>
-          OIDC + PKCE Secured
-        </span>
-        <button aria-pressed="false" class="core-motion-toggle" data-motion-toggle type="button">
-          <span aria-hidden="true" data-motion-icon>Ⅱ</span>
-          <span data-motion-label>Pause motion</span>
-        </button>
-      </div>
-      <div class="core-network-wrap">
-        <#include "components/data-network.ftl">
-      </div>
-      <div class="core-visual-copy">
-        <p class="core-visual-eyebrow">${brand.name?upper_case} · ${brand.descriptor?upper_case}</p>
-        <h2>${brand.motto}</h2>
-        <p>${brand.marketingMessage}</p>
-      </div>
-    </aside>
   </div>
 </body>
 </html>

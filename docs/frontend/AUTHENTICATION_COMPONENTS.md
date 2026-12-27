@@ -2,8 +2,8 @@
 
 ## Dashboard
 
-- `AuthExperience`: 401 sign-in entry and split-screen layout.
-- `DataNetwork`: SVG architecture and motion control.
+- `AuthExperience`: 401 sign-in entry and borderless single-column layout.
+- `DataNetwork`: retained illustration component, no longer rendered in authentication.
 - `ThemeSelector`: synchronized system/dark/light control.
 - `WorkspaceCreateForm`: actual workspace creation behavior.
 
@@ -20,7 +20,9 @@ Provider-owned pages:
 - `login-verify-email.ftl`
 - `login-otp.ftl`
 - `login-config-totp.ftl`
-- `login-recovery-authn-code.ftl`
+- `login-recovery-authn-code-config.ftl`
+- `login-recovery-authn-code-input.ftl`
+- `select-authenticator.ftl`
 - `login-page-expired.ftl`
 - `error.ftl`
 - `info.ftl`

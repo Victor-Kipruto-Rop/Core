@@ -78,3 +78,10 @@ rendered with the verified Compose binary; the Docker Build workflow now
 targets every custom build service (seven images) and retains the critical
 vulnerability gate. Actual builds/scans, authorized provider access, hosted
 checks, authenticated staging and the remaining release gates are not complete.
+
+## Authentication layout follow-up — 2026-12-27
+
+The independently reviewed authentication-only branch changes Next.js and the
+shared Keycloak layout to one borderless column. The existing pilot release
+candidate is unchanged; integration and release gates remain separate. See
+[verification evidence](../frontend/AUTHENTICATION_SINGLE_COLUMN_VERIFICATION.md).

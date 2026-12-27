@@ -74,3 +74,10 @@ authorized GitHub callback and production SMTP remain unverified. See the
   subject. The opt-in `session-inventory.integration.test.ts` uses disposable
   Redis only (`CORE_TEST_SESSION_INVENTORY=1` with an explicitly isolated
   `REDIS_URL`); live identity-provider acceptance remains a separate gate.
+
+- December 27 authentication design follow-up (separate branch): all themed
+  authentication pages share an unframed, centered single content column. The
+  dashboard entry/recovery and Keycloak provider layouts share the same 440px
+  bound. No provider actions, field semantics, credential or session policies
+  changed. See [local verification](../frontend/AUTHENTICATION_SINGLE_COLUMN_VERIFICATION.md).
+  Existing staging and production acceptance gates are unchanged.
