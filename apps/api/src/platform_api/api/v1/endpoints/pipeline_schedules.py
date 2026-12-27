@@ -347,6 +347,12 @@ async def update_schedule(
     )
     if any(field in values and values[field] is None for field in non_nullable):
         raise ConflictError("Required schedule fields cannot be null.")
+    # A non-timing edit must not erase unaccounted occurrences while Beat is down.
+    was_enabled = schedule.enabled
+    timing_changed = any(
+        field in values and values[field] != getattr(schedule, field)
+        for field in ("cron_expression", "timezone", "start_at", "end_at")
+    )
     for field, value in values.items():
         setattr(schedule, field, value)
     expression = schedule.cron_expression
@@ -359,12 +365,12 @@ async def update_schedule(
         raise ConflictError(str(exc)) from exc
     if schedule.enabled:
         await _validate_published_pipeline(session, pipeline)
-        anchor = max(
-            datetime.now(UTC),
-            schedule.start_at.astimezone(UTC) if schedule.start_at else datetime.now(UTC),
-        )
-        next_run_at = next_occurrence(expression, schedule.timezone, anchor)
-        schedule.next_run_at = next_run_at
+        next_run_at = schedule.next_run_at
+        if not was_enabled or timing_changed or next_run_at is None:
+            now = datetime.now(UTC)
+            anchor = max(now, schedule.start_at.astimezone(UTC) if schedule.start_at else now)
+            next_run_at = next_occurrence(expression, schedule.timezone, anchor)
+            schedule.next_run_at = next_run_at
         if schedule.end_at and next_run_at > schedule.end_at.astimezone(UTC):
             raise ConflictError("The schedule has no occurrence before its end date.")
     else:
@@ -381,6 +387,7 @@ async def update_schedule(
         for occurrence in pending:
             occurrence.status = "skipped"
             occurrence.detail = "Skipped because the schedule was disabled."
+        schedule.skipped_occurrences += len(pending)
     session.add(
         AuditLog(
             workspace_id=workspace_id,
