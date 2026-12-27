@@ -16,6 +16,7 @@ from ....database.session import get_db_session
 from ....models.audit import AuditLog, OutboxEvent
 from ....models.dataset import Dataset, DatasetVersion
 from ....models.processing import ProcessingRun, QuarantineRecord
+from ....notifications.engine import enqueue_notification_event
 from ....processing.contracts import QualityRule, TransformationContract
 from ....processing.profiling import profile_records
 from ....processing.runtime import process_records
@@ -282,6 +283,21 @@ async def create_processing_run(
                 available_at=datetime.now(UTC),
             )
         )
+        enqueue_notification_event(
+            session,
+            workspace_id=workspace_id,
+            event_type="catalog.profile_completed",
+            aggregate_type="processing_run",
+            aggregate_id=run.id,
+        )
+        if result.quarantined_record_count > 0:
+            enqueue_notification_event(
+                session,
+                workspace_id=workspace_id,
+                event_type="quality.degraded",
+                aggregate_type="processing_run",
+                aggregate_id=run.id,
+            )
         await session.commit()
     except Exception as exc:
         await session.rollback()

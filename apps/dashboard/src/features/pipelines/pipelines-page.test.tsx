@@ -21,6 +21,7 @@ const fixtures = vi.hoisted(() => ({
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: fixtures.push }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("../workspaces/hooks", () => ({
   useWorkspaceScope: () => ({

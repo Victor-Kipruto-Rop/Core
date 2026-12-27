@@ -42,6 +42,8 @@ def context(
             name="Research",
             slug="research",
             status="active",
+            workspace_type="individual",
+            organization_profile=None,
             deleted_at=None,
             settings={},
         ),
@@ -138,7 +140,7 @@ async def test_workspace_settings_updates_preserve_the_internal_setup_state(
         "platform_api.api.v1.endpoints.workspaces.WorkspaceRepository",
         lambda _session: repository,
     )
-    session = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
+    session = SimpleNamespace(add=Mock(), commit=AsyncMock(), refresh=AsyncMock())
 
     await update_workspace(
         workspace_id,
@@ -149,7 +151,12 @@ async def test_workspace_settings_updates_preserve_the_internal_setup_state(
             }
         ),
         request(),
-        SimpleNamespace(),
+        SimpleNamespace(
+            workspace=workspace,
+            membership=SimpleNamespace(user_id=uuid4()),
+            principal=SimpleNamespace(principal_type="user"),
+            correlation_id="test-correlation",
+        ),
         session,
     )
 
@@ -174,13 +181,15 @@ async def test_workspace_readiness_reports_missing_required_owner_setup_steps() 
     response = await get_workspace_onboarding_readiness(
         workspace_context.workspace.id,
         workspace_context,
-        SimpleNamespace(),
+        SimpleNamespace(scalar=AsyncMock(return_value=None)),
     )
 
     assert response["data"]["ready"] is False
     assert {issue["step"] for issue in response["data"]["blockers"]} == {
         "preferences",
         "team",
+        "project",
+        "infrastructure",
         "source",
     }
 
@@ -320,19 +329,20 @@ async def test_workspace_readiness_allows_completed_required_and_skipped_optiona
     )
     workspace_context = context(membership, role="owner")
     workspace_context.workspace.settings = {
+        "onboarding": {"infrastructure_provider": "minio"},
         "workspace_setup": {
             "preferences": {"default_sync_mode": "full_refresh"},
             "preferences_completed": True,
             "team_status": "skipped",
             "source_status": "skipped",
             "source_id": None,
-        }
+        },
     }
 
     response = await get_workspace_onboarding_readiness(
         workspace_context.workspace.id,
         workspace_context,
-        SimpleNamespace(),
+        SimpleNamespace(scalar=AsyncMock(return_value=uuid4())),
     )
 
     assert response["data"] == {"ready": True, "blockers": []}
@@ -348,7 +358,11 @@ async def test_workspace_owner_cannot_complete_until_readiness_passes() -> None:
         onboarding_completed_at=None,
     )
     workspace_context = context(membership, role="owner")
-    session = SimpleNamespace(add=Mock(), commit=AsyncMock())
+    session = SimpleNamespace(
+        add=Mock(),
+        commit=AsyncMock(),
+        scalar=AsyncMock(return_value=None),
+    )
 
     with pytest.raises(HTTPException) as error:
         await complete_workspace_onboarding(

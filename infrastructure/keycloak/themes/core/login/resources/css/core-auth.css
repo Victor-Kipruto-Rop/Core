@@ -166,12 +166,14 @@ a {
 
 .core-auth-panel {
   display: flex;
+  width: 100%;
   min-width: 0;
   min-height: 100vh;
   min-height: 100dvh;
   flex-direction: column;
   justify-content: space-between;
-  padding: clamp(28px, 4vw, 58px);
+  margin-inline: auto;
+  padding: clamp(24px, 4vw, 40px);
   padding-top: clamp(20px, 2.5vw, 36px);
   transition:
     background-color 220ms ease,
@@ -288,6 +290,7 @@ a {
   box-shadow: none;
   overflow-wrap: anywhere;
   animation: core-enter 220ms cubic-bezier(0.2, 0, 0, 1) both;
+  text-align: center;
 }
 
 .core-auth-eyebrow,
@@ -809,13 +812,14 @@ a {
 
 .core-auth-error {
   width: min(100%, 400px);
+  margin-inline: auto;
 }
 
 .core-auth-error-icon {
   display: grid;
   width: 48px;
   height: 48px;
-  margin-bottom: 16px;
+  margin: 0 auto 16px;
   place-items: center;
   color: var(--auth-text);
   border: 0;
@@ -874,6 +878,7 @@ a {
   display: flex;
   min-height: 44px;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   color: var(--auth-input-helper);
   font-size: 14px;
@@ -1114,7 +1119,7 @@ a {
 
 .core-recovery-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -1129,6 +1134,7 @@ a {
   background: var(--auth-surface);
   color: var(--auth-text);
   overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .core-recovery-list code {
@@ -1139,6 +1145,7 @@ a {
 .core-recovery-actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin: 14px 0 4px;
 }
@@ -1775,11 +1782,6 @@ a {
 }
 
 @media (max-width: 900px) {
-  .core-auth-shell {
-    display: flex;
-    flex-direction: column;
-  }
-
   .core-auth-panel {
     min-height: 100dvh;
     padding: 28px clamp(24px, 7vw, 64px);
@@ -1844,10 +1846,6 @@ a {
 
   .core-auth-title {
     font-size: 30px;
-  }
-
-  .core-auth-visual {
-    display: none;
   }
 
   .core-auth-footer {

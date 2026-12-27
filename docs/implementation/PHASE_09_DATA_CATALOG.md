@@ -100,10 +100,11 @@ Verification evidence:
   verified test principals; OIDC token validation remains covered by the
   authentication phase.
 
-Alembic is at `a6b7c8d9e0f1`. The additive governance/glossary migration is
-applied. `alembic check` still reports pre-existing Dagster-owned tables
-(`runs`, `snapshots`, `run_tags`, and others) absent from Core ORM metadata; it
-reports no catalog table/index drift. Those unrelated tables were not altered.
+Alembic revision `a6b7c8d9e0f1` includes the additive governance/glossary
+migration. Dagster-owned storage tables (`runs`, `snapshots`, `run_tags`, and
+others) are now excluded from Core schema comparison; the current persistent
+database check reports no new upgrade operations. Those unrelated tables were
+not altered, and no catalog table/index drift was detected.
 Classification suggestions inspect field names only and are not guarantees
 that unmatched fields are safe.
 

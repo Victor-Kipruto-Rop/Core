@@ -24,6 +24,7 @@ from ..models.ingestion import (
     SourceStream,
 )
 from ..models.pipeline import Checkpoint
+from ..notifications.engine import enqueue_notification_event
 from ..storage.keys import bronze_batch_key
 from .base import (
     BaseConnector,
@@ -205,6 +206,13 @@ async def persist_schema(
                         changes=changes,
                     )
                 )
+                enqueue_notification_event(
+                    session,
+                    workspace_id=workspace_id,
+                    event_type="catalog.schema_drift",
+                    aggregate_type="source_stream",
+                    aggregate_id=source_stream.id,
+                )
             elif schema["fields"]:
                 session.add(
                     SchemaChangeEvent(
@@ -319,6 +327,13 @@ async def execute_sync(
         if run.status == "succeeded":
             source.status = "active"
             source.last_successful_sync_at = run.completed_at
+            enqueue_notification_event(
+                session,
+                workspace_id=workspace_id,
+                event_type="ingestion.completed",
+                aggregate_type="ingestion_run",
+                aggregate_id=run.id,
+            )
         await session.commit()
     except ConnectorError as exc:
         await session.rollback()
@@ -328,6 +343,14 @@ async def execute_sync(
         run.error_summary = exc.message
         run.error_retryable = exc.retryable
         run.completed_at = datetime.now(UTC)
+        if run.status == "failed":
+            enqueue_notification_event(
+                session,
+                workspace_id=workspace_id,
+                event_type="ingestion.failed",
+                aggregate_type="ingestion_run",
+                aggregate_id=run.id,
+            )
         await session.commit()
     except Exception:
         await session.rollback()
@@ -337,6 +360,13 @@ async def execute_sync(
         run.error_summary = "An unexpected ingestion error occurred."
         run.error_retryable = False
         run.completed_at = datetime.now(UTC)
+        enqueue_notification_event(
+            session,
+            workspace_id=workspace_id,
+            event_type="ingestion.failed",
+            aggregate_type="ingestion_run",
+            aggregate_id=run.id,
+        )
         await session.commit()
     return run
 

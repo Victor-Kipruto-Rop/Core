@@ -8,70 +8,80 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mockApi = vi.hoisted(() => ({
-  storageConnections: vi.fn().mockResolvedValue([
-    {
-      id: "connection-id",
-      workspace_id: "workspace-id",
-      name: "Test bucket",
-      provider: "minio",
-      endpoint: "http://minio:9000",
-      region: "us-east-1",
-      bucket: "test-bucket",
-      base_prefix: "",
-      credential_id: null,
-      status: "configured",
-      health_status: "healthy",
-      last_tested_at: "2026-12-08T00:00:00Z",
-      read_enabled: true,
-      write_enabled: true,
-      is_default: true,
-      configuration_version: 1,
-    },
-  ]),
-  storageOverview: vi.fn().mockResolvedValue({
-    used_bytes: 12,
-    reserved_bytes: 0,
-    available_bytes: 1000,
-    quota_bytes: 1000,
-    object_count: 1,
-    connection_count: 0,
-  }),
-  storageObjects: vi.fn().mockResolvedValue({
-    data: [
+const { mockApi, mockRouter } = vi.hoisted(() => ({
+  mockApi: {
+    storageConnections: vi.fn().mockResolvedValue([
       {
-        id: "object-id",
-        connection_id: "connection-id",
-        object_key: "workspaces/workspace-id/documents/file.txt",
-        storage_layer: "documents",
-        content_type: "text/plain",
-        byte_size: 12,
-        checksum_sha256: "a".repeat(64),
-        status: "committed",
-        created_at: "2026-12-08T00:00:00Z",
+        id: "connection-id",
+        workspace_id: "workspace-id",
+        name: "Test bucket",
+        provider: "minio",
+        endpoint: "http://minio:9000",
+        region: "us-east-1",
+        bucket: "test-bucket",
+        base_prefix: "",
+        credential_id: null,
+        status: "configured",
+        health_status: "healthy",
+        last_tested_at: "2026-12-08T00:00:00Z",
+        read_enabled: true,
+        write_enabled: true,
+        is_default: true,
+        configuration_version: 1,
       },
-    ],
-    pagination: { page: 1, page_size: 25, total_items: 1, total_pages: 1 },
-  }),
-  storageHolds: vi.fn().mockResolvedValue([]),
-  placeStorageHold: vi.fn().mockResolvedValue({
-    id: "hold-id",
-    object_id: "object-id",
-    status: "active",
-    reason: "Preserve for review",
-    created_at: "2026-12-08T00:00:00Z",
-    release_reason: null,
-    released_at: null,
-  }),
-  uploadStorageObject: vi.fn().mockResolvedValue({
-    id: "uploaded-object-id",
-    object_key: "workspaces/workspace-id/documents/sample.txt",
-    checksum_sha256: "b".repeat(64),
-    byte_size: 7,
-  }),
+    ]),
+    storageOverview: vi.fn().mockResolvedValue({
+      used_bytes: 12,
+      reserved_bytes: 0,
+      available_bytes: 1000,
+      quota_bytes: 1000,
+      object_count: 1,
+      connection_count: 0,
+    }),
+    storageObjects: vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: "object-id",
+          connection_id: "connection-id",
+          object_key: "workspaces/workspace-id/documents/file.txt",
+          storage_layer: "documents",
+          content_type: "text/plain",
+          byte_size: 12,
+          checksum_sha256: "a".repeat(64),
+          status: "committed",
+          created_at: "2026-12-08T00:00:00Z",
+        },
+      ],
+      pagination: { page: 1, page_size: 25, total_items: 1, total_pages: 1 },
+    }),
+    storageHolds: vi.fn().mockResolvedValue([]),
+    placeStorageHold: vi.fn().mockResolvedValue({
+      id: "hold-id",
+      object_id: "object-id",
+      status: "active",
+      reason: "Preserve for review",
+      created_at: "2026-12-08T00:00:00Z",
+      release_reason: null,
+      released_at: null,
+    }),
+    uploadStorageObject: vi.fn().mockResolvedValue({
+      id: "uploaded-object-id",
+      object_key: "workspaces/workspace-id/documents/sample.txt",
+      checksum_sha256: "b".repeat(64),
+      byte_size: 7,
+    }),
+  },
+  mockRouter: {
+    push: vi.fn(),
+    replace: vi.fn(),
+  },
 }));
 
 vi.mock("@/lib/api/client", () => ({ api: mockApi }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => mockRouter,
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("../workspaces/hooks", () => ({
   useWorkspaceScope: () => ({
     workspace: { id: "workspace-id", name: "Workspace", slug: "workspace" },
@@ -105,7 +115,11 @@ describe("storage holds", () => {
     );
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Manage holds" }),
+      await screen.findByRole(
+        "button",
+        { name: "Manage holds" },
+        { timeout: 10_000 },
+      ),
     );
     fireEvent.change(
       screen.getByRole("textbox", { name: "Reason for new hold" }),

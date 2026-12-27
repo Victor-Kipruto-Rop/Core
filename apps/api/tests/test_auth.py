@@ -5,10 +5,18 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from platform_api.api.v1.endpoints.auth import auth_me, provision_identity
+from platform_api.api.v1.endpoints import auth as auth_endpoint
+from platform_api.api.v1.endpoints.auth import (
+    DeleteAccountRequest,
+    auth_me,
+    delete_account,
+    provision_identity,
+)
 from platform_api.api.v1.endpoints.workspaces import create_workspace
 from platform_api.core.auth import ROLE_PERMISSIONS, Principal, generate_api_key
+from platform_api.models.identity_deletion import IdentityDeletionJob
 from platform_api.schemas.workspaces import WorkspaceCreate
+from pydantic import SecretStr
 
 
 def test_default_roles_are_denied_when_permission_is_missing() -> None:
@@ -224,5 +232,201 @@ async def test_provision_identity_rejects_non_user_principals() -> None:
             principal,
             SimpleNamespace(),
         )
+
+    assert error.value.status_code == 403
+
+
+async def test_delete_account_anonymizes_profile_and_queues_identity_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        auth_endpoint,
+        "get_settings",
+        lambda: SimpleNamespace(
+            oidc_issuer="https://identity.example.test",
+            oidc_server_issuer="https://identity.example.test",
+            keycloak_deletion_client_id="core-delete",
+            keycloak_deletion_client_secret=SecretStr("test-secret"),
+        ),
+    )
+    user = SimpleNamespace(
+        id=uuid4(),
+        external_identity_id="identity-1",
+        identity_issuer="https://identity.example.test",
+        email="member@example.test",
+        email_verified=True,
+        display_name="Member",
+        status="active",
+        disabled_at=None,
+        last_login_at=datetime.now(UTC),
+        profile_metadata={"phone": "+15555550123"},
+    )
+    membership = SimpleNamespace(
+        workspace_id=uuid4(),
+        status="active",
+        suspended_at=None,
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[user, None]),
+        scalars=AsyncMock(return_value=SimpleNamespace(all=Mock(return_value=[membership]))),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+    principal = Principal(
+        "identity-1",
+        "user",
+        "identity-1",
+        "https://identity.example.test",
+        "member@example.test",
+        "Member",
+        email_verified=True,
+    )
+
+    result = await delete_account(
+        DeleteAccountRequest(confirmation="DELETE"),
+        SimpleNamespace(state=SimpleNamespace(correlation_id="request-1")),
+        principal,
+        session,
+    )
+
+    assert user.status == "deleted"
+    assert user.disabled_at is not None
+    assert user.email == f"deleted+{user.id}@users.invalid"
+    assert user.email_verified is False
+    assert user.display_name == "Deleted account"
+    assert user.profile_metadata == {}
+    assert membership.status == "removed"
+    assert membership.suspended_at is not None
+    assert result["data"] == {"deletion_status": "pending"}
+    assert session.add.call_count == 2
+    assert session.add.call_args_list[0].args[0].action == "account.deletion_requested"
+    job = session.add.call_args_list[1].args[0]
+    assert isinstance(job, IdentityDeletionJob)
+    assert job.external_subject == "identity-1"
+    assert job.status == "pending"
+    session.commit.assert_awaited_once()
+
+
+async def test_delete_account_requires_workspace_ownership_transfer() -> None:
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[user, uuid4()]),
+        scalars=AsyncMock(),
+        commit=AsyncMock(),
+    )
+    principal = Principal(
+        "identity-1",
+        "user",
+        "identity-1",
+        "https://identity.example.test",
+        "member@example.test",
+        "Member",
+        email_verified=True,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await delete_account(
+            DeleteAccountRequest(confirmation="DELETE"),
+            SimpleNamespace(state=SimpleNamespace(correlation_id="request-1")),
+            principal,
+            session,
+        )
+
+    assert error.value.status_code == 409
+    assert error.value.detail["code"] == "ACCOUNT_OWNS_WORKSPACE"
+    session.scalars.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+async def test_delete_account_requires_identity_deletion_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        auth_endpoint,
+        "get_settings",
+        lambda: SimpleNamespace(
+            oidc_issuer="https://identity.example.test",
+            oidc_server_issuer="https://identity.example.test",
+            keycloak_deletion_client_id=None,
+            keycloak_deletion_client_secret=None,
+        ),
+    )
+    session = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[SimpleNamespace(id=uuid4()), None]),
+        scalars=AsyncMock(),
+        add=Mock(),
+        commit=AsyncMock(),
+    )
+    principal = Principal(
+        "identity-1",
+        "user",
+        "identity-1",
+        "https://identity.example.test",
+        "member@example.test",
+        "Member",
+        email_verified=True,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await delete_account(
+            DeleteAccountRequest(confirmation="DELETE"),
+            SimpleNamespace(state=SimpleNamespace(correlation_id="request-1")),
+            principal,
+            session,
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "IDENTITY_DELETION_UNAVAILABLE"
+    session.scalars.assert_not_awaited()
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
+
+
+async def test_deleted_application_account_cannot_use_protected_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from platform_api import core
+
+    class FakeValidator:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        async def validate(self, _token: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                subject="identity-1",
+                issuer="https://identity.example.test",
+                issued_at=1700000000,
+                email="member@example.test",
+                name="Member",
+                email_verified=True,
+            )
+
+    monkeypatch.setattr(
+        core.auth,
+        "get_settings",
+        lambda: SimpleNamespace(
+            oidc_issuer="https://identity.example.test",
+            oidc_audience="data-platform-api",
+            oidc_clock_skew_seconds=30,
+            oidc_access_token_max_lifetime_seconds=300,
+            oidc_jwks_cache_ttl=300,
+            oidc_server_issuer=None,
+            app_env="production",
+            app_debug=False,
+        ),
+    )
+    monkeypatch.setattr(core.auth, "TokenValidator", FakeValidator)
+    monkeypatch.setattr(core.auth, "reject_revoked_token", AsyncMock())
+    session = SimpleNamespace(
+        scalar=AsyncMock(
+            return_value=SimpleNamespace(
+                status="deleted",
+                disabled_at=datetime.now(UTC),
+            )
+        )
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await core.auth.get_principal(SimpleNamespace(), "Bearer valid-token", None, session)
 
     assert error.value.status_code == 403

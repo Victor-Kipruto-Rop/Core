@@ -356,6 +356,7 @@ async def test_list_workspaces_supports_api_key_and_user_paths() -> None:
         name="Analytics",
         slug="analytics",
         status="active",
+        workspace_type="individual",
         settings={},
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),

@@ -9,6 +9,9 @@
 
 ## Keycloak
 
+Keycloak-hosted credential and MFA pages are separate provider-owned pages and
+are not rendered inside `apps/dashboard`.
+
 Shared layout: `template.ftl`.
 
 Provider-owned pages:

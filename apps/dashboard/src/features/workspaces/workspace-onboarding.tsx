@@ -78,14 +78,7 @@ export function WorkspaceOnboarding({ slug }: { slug: string }) {
   }
 
   if (accessQuery.data?.role === "owner") {
-    return (
-      <WorkspaceProvisioningWizard
-        slug={slug}
-        workspaceDescription={workspace.description}
-        workspaceId={workspace.id}
-        workspaceName={workspace.name}
-      />
-    );
+    return <WorkspaceProvisioningWizard slug={slug} workspace={workspace} />;
   }
 
   return (

@@ -26,6 +26,7 @@ celery_app = Celery(
         "platform_api.tasks.notifications",
         "platform_api.tasks.vector_indexing",
         "platform_api.tasks.vector_migration",
+        "platform_api.tasks.identity_deletion",
     ],
 )
 celery_app.conf.update(  # pyright: ignore[reportUnknownMemberType]
@@ -52,6 +53,14 @@ celery_app.conf.update(  # pyright: ignore[reportUnknownMemberType]
             "task": "platform_api.tasks.notifications.deliver_notifications",
             "schedule": 10.0,
         },
+        "evaluate-notification-alert-rules": {
+            "task": "platform_api.tasks.notifications.evaluate_alert_rules",
+            "schedule": 30.0,
+        },
+        "escalate-notification-alerts": {
+            "task": "platform_api.tasks.notifications.escalate_alerts",
+            "schedule": 30.0,
+        },
         "reconcile-vector-indexes": {
             "task": "platform_api.tasks.vector_indexing.reconcile_vector_indexes",
             "schedule": 900.0,
@@ -59,6 +68,10 @@ celery_app.conf.update(  # pyright: ignore[reportUnknownMemberType]
         "reconcile-vector-model-migrations": {
             "task": "platform_api.tasks.vector_migration.reconcile_vector_model_migrations",
             "schedule": 300.0,
+        },
+        "delete-upstream-identities": {
+            "task": "platform_api.tasks.identity_deletion.process_due",
+            "schedule": 30.0,
         },
     },
 )

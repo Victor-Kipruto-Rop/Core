@@ -23,13 +23,15 @@ sequenceDiagram
   Keycloak-->>Next: Access, refresh, and ID tokens
   Next->>Next: Verify ID-token signature, issuer, audience, expiry, nonce, and email status
   Next->>API: POST /api/v1/auth/provision with bearer access token
-  API->>API: Validate access token
+    API->>API: Validate access token and maximum lifetime
+    API->>Redis: Check subject logout cutoff
+    Redis-->>API: Token is still active
   API->>DB: Synchronize identity and resolve active memberships, roles, and permissions
   DB-->>API: User and authorized workspace contexts
   API-->>Next: User profile and workspace permission context
   Next->>Redis: Store access/refresh tokens under hashed opaque session ID, TTL 30 minutes
   Redis-->>Next: Session stored
-  Next-->>Browser: Set HttpOnly session cookie; redirect to safe return path
+  Next-->>Browser: Set HttpOnly session cookie, then redirect to safe return path
 
   opt Protected dashboard API request
     Browser->>Next: Request with opaque session cookie
@@ -45,5 +47,14 @@ sequenceDiagram
     Next-->>Browser: Response
   end
 
+  opt Direct API logout with bearer token
+    Browser->>API: POST /api/v1/auth/logout
+    API->>API: Require a user identity and validate issuer
+    API->>Redis: Record subject token cutoff with bounded TTL
+    API->>Keycloak: Service-client user logout for all provider sessions
+    Keycloak-->>API: Revocation result
+    API-->>Browser: Success only after provider confirms revocation
+  end
+
   Note over Browser,Redis: Browser receives only a random HttpOnly session ID, never OIDC tokens or PKCE secrets.
-  Note over Next,Redis: Redis failures fail closed; no dashboard session is issued without transaction consumption, identity provisioning, and session persistence.
+  Note over Next,Redis: Redis failures fail closed, and no dashboard session is issued without transaction consumption, identity provisioning, and session persistence.

@@ -12,8 +12,8 @@ The authentication experience uses centralized semantic tokens in both Next.js a
 | Input border | `#3f3f46` | `#d4d4d8` |
 | Primary text | `#fafafa` | `#09090b` |
 | Secondary text | `#a1a1aa` | `#52525b` |
-| Muted text | `#8b8b94` | `#71717a` |
-| Error | `#fca5a5` | `#b91c1c` |
+| Muted text     | `#8b8b94` | `#71717a` |
+| Error          | `#fca5a5` | `#b91c1c` |
 
 ## Layout
 

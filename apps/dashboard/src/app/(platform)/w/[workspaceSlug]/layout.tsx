@@ -1,6 +1,6 @@
-import { requireDashboardSession } from "@/lib/auth/server-route-guard";
 import type { Metadata } from "next";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { requireDashboardSession } from "@/lib/auth/server-route-guard";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },

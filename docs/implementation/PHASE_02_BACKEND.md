@@ -8,4 +8,4 @@
 - Testing: Real database integration, API contract and failure-state tests.
 - Acceptance: Production-safe configuration and real metadata operations.
 - Definition of done: Implemented and verified before status can advance.
-- Status: Implemented; completion is Blocked only by live MinIO verification.
+- Status: Implemented and locally accepted. Staging configuration is guarded against development defaults; no external staging deployment is claimed.

@@ -1,6 +1,8 @@
-import { requireDashboardSession } from "@/lib/auth/server-route-guard";
 import type { Metadata } from "next";
 import { MonitoringPage } from "@/features/monitoring/monitoring-page";
+import { requireDashboardSession } from "@/lib/auth/server-route-guard";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "Platform monitoring" };
 

@@ -17,6 +17,12 @@ from ..models.auth import (
     ServiceAccount,
     ServiceAccountPermission,
 )
+from ..models.core import User
+from .token_revocation import (
+    TokenRevocationUnavailable,
+    TokenRevoked,
+    reject_revoked_token,
+)
 
 PERMISSIONS = [
     ("workspace.read", "Read workspace", "workspace", "read"),
@@ -29,6 +35,21 @@ PERMISSIONS = [
         "workspace",
         "transfer_ownership",
     ),
+    ("projects.read", "Read projects", "projects", "read"),
+    ("projects.create", "Create projects", "projects", "create"),
+    ("projects.update", "Update projects", "projects", "update"),
+    ("projects.archive", "Archive projects", "projects", "archive"),
+    ("projects.delete", "Delete projects", "projects", "delete"),
+    ("projects.members.manage", "Manage project access", "projects", "members_manage"),
+    ("environments.read", "Read project environments", "environments", "read"),
+    ("environments.manage", "Manage project environments", "environments", "manage"),
+    (
+        "environment_variables.manage",
+        "Manage environment variables",
+        "environment_variables",
+        "manage",
+    ),
+    ("project_resources.manage", "Manage project resource limits", "project_resources", "manage"),
     ("members.read", "Read members", "members", "read"),
     ("members.invite", "Invite members", "members", "invite"),
     ("members.update", "Update members", "members", "update"),
@@ -95,10 +116,23 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
             )
             and key != "storage.holds.manage"
         )
-        or key in {"workspace.read", "audit_logs.read"}
+        or key
+        in {
+            "workspace.read",
+            "audit_logs.read",
+            "projects.read",
+            "projects.create",
+            "projects.update",
+            "environments.read",
+            "environments.manage",
+            "environment_variables.manage",
+            "project_resources.manage",
+        }
     ),
     "analyst": (
         "workspace.read",
+        "projects.read",
+        "environments.read",
         "storage.connections.read",
         "datasets.read",
         "pipelines.read",
@@ -108,6 +142,8 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
     ),
     "ai_developer": (
         "workspace.read",
+        "projects.read",
+        "environments.read",
         "storage.connections.read",
         "datasets.read",
         "pipelines.read",
@@ -116,6 +152,8 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
     ),
     "viewer": (
         "workspace.read",
+        "projects.read",
+        "environments.read",
         "storage.connections.read",
         "datasets.read",
         "pipelines.read",
@@ -166,11 +204,28 @@ async def get_principal(
             settings.oidc_clock_skew_seconds,
             settings.oidc_jwks_cache_ttl,
             server_issuer=settings.oidc_server_issuer,
+            max_token_lifetime_seconds=settings.oidc_access_token_max_lifetime_seconds,
         )
         try:
             claims = await validator.validate(token)
         except AuthenticationError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
+        try:
+            await reject_revoked_token(claims.issuer, claims.subject, claims.issued_at)
+        except TokenRevoked as exc:
+            raise HTTPException(status_code=401, detail="Session has ended") from exc
+        except TokenRevocationUnavailable as exc:
+            raise HTTPException(
+                status_code=503, detail="Session validation is unavailable"
+            ) from exc
+        account = await session.scalar(
+            select(User).where(
+                User.external_identity_id == claims.subject,
+                User.identity_issuer == claims.issuer,
+            )
+        )
+        if account is not None and (account.disabled_at is not None or account.status != "active"):
+            raise HTTPException(status_code=403, detail="Application account is disabled")
         return Principal(
             principal_id=claims.subject,
             principal_type="user",

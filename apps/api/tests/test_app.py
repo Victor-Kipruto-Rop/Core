@@ -2,7 +2,11 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from platform_api import main
+from platform_api.api.v1.endpoints import status
 from platform_api.main import create_app
+from platform_api.monitoring.backends import MonitoringBackendUnavailable
+from platform_shared import Settings
 
 
 @pytest.fixture
@@ -35,6 +39,64 @@ async def test_version_endpoint(client: AsyncClient) -> None:
     response = await client.get("/api/v1/version")
     assert response.status_code == 200
     assert response.json()["version"] == "0.1.0"
+
+
+async def test_public_status_reads_bypass_production_auth_without_opening_other_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        app_env="production",
+        api_cors_origins=["https://status.example.test"],
+        api_base_url="https://api.example.test",
+        dashboard_public_url="https://dashboard.example.test",
+        oidc_issuer="https://identity.example.test",
+        s3_endpoint_url="https://storage.example.test",
+        qdrant_url="https://vector.example.test",
+        postgres_password="secure-test-password",
+        s3_access_key="test-access-key",
+        s3_secret_key="secure-test-secret",
+        smtp_host="smtp.example.test",
+        smtp_use_tls=True,
+        smtp_username="test-user",
+        smtp_password="test-password",
+        smtp_from="no-reply@example.test",
+        api_key_digest_secret="d" * 32,
+        credential_encryption_provider="aws_kms",
+        credential_kms_key_id="test-key",
+    )
+
+    class UnavailableBackend:
+        async def prometheus_query(self, _query: str) -> list[dict[str, object]]:
+            raise MonitoringBackendUnavailable("prometheus")
+
+        async def prometheus_query_range(
+            self,
+            _query: str,
+            _start: int,
+            _end: int,
+            _step: int,
+        ) -> list[dict[str, object]]:
+            raise MonitoringBackendUnavailable("prometheus")
+
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(status, "get_settings", lambda: settings)
+    monkeypatch.setattr(status, "MonitoringBackends", lambda _settings: UnavailableBackend())
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()),
+        base_url="http://testserver",
+    ) as api_client:
+        public_responses = [
+            await api_client.get("/api/v1/status"),
+            await api_client.get("/api/v1/status/summary"),
+            await api_client.get("/api/v1/status/services/core-api/uptime"),
+        ]
+        protected_response = await api_client.get("/api/v1/version")
+        status_like_response = await api_client.get("/api/v1/status-private")
+
+    assert [response.status_code for response in public_responses] == [503, 503, 503]
+    assert protected_response.status_code == 401
+    assert status_like_response.status_code == 401
 
 
 async def test_openapi_and_documentation_routes(client: AsyncClient) -> None:

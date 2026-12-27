@@ -51,6 +51,150 @@ def test_configure_provider_creates_a_broker_without_trusting_email(
     assert config["clientSecret"] == "google-secret"
 
 
+def test_configure_smtp_updates_realm_and_preserves_other_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+    realm = {
+        "realm": "data-platform",
+        "enabled": True,
+        "smtpServer": {"host": "old-mail"},
+    }
+
+    def request_json(url: str, **kwargs: object) -> object:
+        calls.append((url, kwargs))
+        return realm if kwargs.get("method", "GET") == "GET" else None
+
+    monkeypatch.setattr(providers, "request_json", request_json)
+
+    result = providers.configure_smtp(
+        "http://localhost:8080",
+        "data-platform",
+        "admin-token",
+        host="smtp.example.test",
+        port="587",
+        sender="no-reply@example.test",
+        display_name="Core",
+        username="smtp-user",
+        password="smtp-password",
+        use_tls=True,
+    )
+
+    assert result == "updated"
+    assert realm["enabled"] is True
+    assert realm["smtpServer"] == {
+        "host": "smtp.example.test",
+        "port": "587",
+        "from": "no-reply@example.test",
+        "fromDisplayName": "Core",
+        "ssl": "false",
+        "starttls": "true",
+        "auth": "true",
+        "user": "smtp-user",
+        "password": "smtp-password",
+    }
+    assert calls[1][1]["method"] == "PUT"
+
+
+@pytest.mark.parametrize(
+    ("username", "password", "port", "message"),
+    [
+        (
+            "smtp-user",
+            None,
+            "1025",
+            "must be set together",
+        ),
+        (
+            None,
+            None,
+            "70000",
+            "between 1 and 65535",
+        ),
+    ],
+)
+def test_configure_smtp_rejects_invalid_settings(
+    username: str | None,
+    password: str | None,
+    port: str,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        providers.configure_smtp(
+            "http://localhost:8080",
+            "data-platform",
+            "admin-token",
+            host="mailpit",
+            port=port,
+            sender="no-reply@data-platform.local",
+            display_name="Core",
+            username=username,
+            password=password,
+            use_tls=False,
+        )
+
+
+def test_configure_dashboard_client_adds_production_callback_origins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+    client = {
+        "id": "dashboard-client-id",
+        "clientId": "data-platform-dashboard",
+        "baseUrl": "http://localhost:3000",
+        "redirectUris": ["http://localhost:3000/*"],
+        "webOrigins": ["http://localhost:3000"],
+        "attributes": {
+            "post.logout.redirect.uris": "http://localhost:3000/*",
+            "pkce.code.challenge.method": "S256",
+        },
+    }
+
+    def request_json(url: str, **kwargs: object) -> object:
+        calls.append((url, kwargs))
+        return [client] if kwargs.get("method", "GET") == "GET" else None
+
+    monkeypatch.setattr(providers, "request_json", request_json)
+
+    result = providers.configure_dashboard_client(
+        "http://localhost:8080",
+        "data-platform",
+        "admin-token",
+        ["http://localhost:3000", "https://dashboard.example.test"],
+    )
+
+    assert result == "updated"
+    payload = calls[1][1]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["baseUrl"] == "http://localhost:3000"
+    assert payload["redirectUris"] == [
+        "http://localhost:3000/*",
+        "http://localhost:3000/api/auth/callback",
+        "https://dashboard.example.test/api/auth/callback",
+    ]
+    assert payload["webOrigins"] == [
+        "http://localhost:3000",
+        "https://dashboard.example.test",
+    ]
+    attributes = payload["attributes"]
+    assert isinstance(attributes, dict)
+    assert attributes["pkce.code.challenge.method"] == "S256"
+    assert attributes["post.logout.redirect.uris"] == (
+        "http://localhost:3000/*##https://dashboard.example.test/*"
+    )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["http://dashboard.example.test", "https://dashboard.example.test/app"],
+)
+def test_configure_dashboard_client_rejects_insecure_or_path_origins(
+    origin: str,
+) -> None:
+    with pytest.raises(ValueError):
+        providers.normalize_dashboard_origin(origin)
+
+
 def test_configure_provider_updates_existing_alias_and_replaces_masked_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

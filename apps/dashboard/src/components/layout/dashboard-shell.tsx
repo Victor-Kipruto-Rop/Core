@@ -29,7 +29,7 @@ import {
 } from "@/features/workspaces/workspace-entry-paths";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Workspace } from "@/lib/api/client";
+import { api, type Workspace, type ProjectEnvironmentName } from "@/lib/api/client";
 import {
   activeNavigationPath,
   dashboardNavigation,
@@ -42,7 +42,9 @@ import { BrandLogo } from "@/components/branding/brand-logo";
 import { BRAND } from "@/lib/branding/brand-config";
 import { queryKeys } from "@/lib/query-keys";
 import { NotificationBell } from "@/features/notifications/notification-bell";
+import { useActiveProjectContext } from "@/features/workspaces/active-project";
 import { AccessDenied, ErrorState, LoadingState } from "../ui/feedback";
+import { FoundationReadiness } from "../../features/overview/foundation-readiness";
 
 function routeFor(slug: string, path: string) {
   return `/w/${encodeURIComponent(slug)}/${path}`;
@@ -154,7 +156,7 @@ function BreadcrumbTrail({
     }),
   ];
   return (
-    <nav aria-label="Breadcrumb" className="top-breadcrumbs">
+    <nav aria-label="Workspace breadcrumb" className="top-breadcrumbs">
       {items.map((item, index) => (
         <span key={`${item.label}-${index}`}>
           {index > 0 && <span aria-hidden="true">/</span>}
@@ -181,7 +183,11 @@ function ThemeButton() {
       onClick={() => setTheme(dark ? "light" : "dark")}
       type="button"
     >
-      {dark ? <Sun size={17} /> : <Moon size={17} />}
+      {dark ? (
+        <Sun aria-hidden="true" size={17} />
+      ) : (
+        <Moon aria-hidden="true" size={17} />
+      )}
     </button>
   );
 }
@@ -315,7 +321,7 @@ function CommandPalette({
               <CommandMenu.Input
                 autoFocus
                 onValueChange={setSearch}
-                placeholder="Search pages, resources, and workspaces..."
+                placeholder="Search pages, resources, and workspaces…"
                 value={search}
               />
               <kbd>ESC</kbd>
@@ -491,6 +497,146 @@ function WorkspaceSelect({
   );
 }
 
+function ProjectContextSwitcher({
+  workspaceId,
+  workspaceSlug,
+  enabled,
+}: {
+  workspaceId: string;
+  workspaceSlug: string;
+  enabled: boolean;
+}) {
+  const { projectId, environment, setProjectId, setEnvironment } =
+    useActiveProjectContext(workspaceId);
+  const projectsQuery = useQuery({
+    queryKey: ["workspace", workspaceId, "projects"],
+    queryFn: ({ signal }) => api.projects(workspaceId, signal),
+    enabled,
+    retry: false,
+  });
+  const projects = useMemo(
+    () => projectsQuery.data ?? [],
+    [projectsQuery.data],
+  );
+  const selectedProject = projects.find((project) => project.id === projectId);
+  const environmentsQuery = useQuery({
+    queryKey: ["workspace", workspaceId, "project", projectId, "environments"],
+    queryFn: () => api.projectEnvironments(workspaceId, projectId),
+    enabled: Boolean(enabled && selectedProject),
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (!enabled || projectsQuery.isPending || projectsQuery.isError) return;
+    const activeProject = projects.find(
+      (project) => project.id === projectId && project.status === "active",
+    );
+    if (activeProject) return;
+    const firstActiveProject = projects.find(
+      (project) => project.status === "active",
+    );
+    setProjectId(firstActiveProject?.id ?? "");
+  }, [
+    enabled,
+    projectId,
+    projects,
+    projectsQuery.isError,
+    projectsQuery.isPending,
+    setProjectId,
+  ]);
+
+  useEffect(() => {
+    const environments = environmentsQuery.data ?? [];
+    if (
+      environmentsQuery.isPending ||
+      environmentsQuery.isError ||
+      environments.some((item) => item.name === environment)
+    ) {
+      return;
+    }
+    setEnvironment("development");
+  }, [
+    environment,
+    environmentsQuery.data,
+    environmentsQuery.isError,
+    environmentsQuery.isPending,
+    setEnvironment,
+  ]);
+
+  if (!enabled) return null;
+  if (projectsQuery.isError) {
+    return (
+      <span className="project-context-error" role="alert">
+        Project context unavailable
+      </span>
+    );
+  }
+  if (projectsQuery.isPending) {
+    return (
+      <span className="project-context-loading" role="status">
+        Loading projects
+      </span>
+    );
+  }
+  if (projects.length === 0) {
+    return (
+      <Link
+        className="project-context-empty"
+        href={routeFor(workspaceSlug, "projects")}
+      >
+        Create a project
+      </Link>
+    );
+  }
+
+  const environmentNames: ProjectEnvironmentName[] = [
+    "development",
+    "staging",
+    "production",
+  ];
+  return (
+    <div className="project-context-controls">
+      <label>
+        <span className="sr-only">Active project</span>
+        <select
+          aria-label="Active project context"
+          disabled={projectsQuery.isPending}
+          onChange={(event) => setProjectId(event.target.value)}
+          value={selectedProject?.id ?? ""}
+        >
+          {projects.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {environmentsQuery.isError && (
+        <span className="project-context-error" role="alert">
+          Environment context unavailable
+        </span>
+      )}
+      <label className="project-environment-select">
+        <span className="sr-only">Active environment</span>
+        <select
+          aria-label="Active environment context"
+          disabled={!selectedProject}
+          onChange={(event) =>
+            setEnvironment(event.target.value as ProjectEnvironmentName)
+          }
+          value={environment}
+        >
+          {environmentNames.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 function Sidebar({
   slug,
   workspaces,
@@ -521,7 +667,11 @@ function Sidebar({
       className={`sidebar ${collapsed && !mobile ? "sidebar-collapsed" : ""} ${mobile ? "sidebar-mobile" : ""}`}
     >
       <Link
-        aria-label={`${BRAND.name} - Workspace overview`}
+        aria-label={
+          collapsed && !mobile
+            ? `${BRAND.name} - Workspace overview`
+            : undefined
+        }
         className="sidebar-brand"
         href={routeFor(slug, "overview")}
         onClick={onNavigate}
@@ -598,9 +748,9 @@ function Sidebar({
             type="button"
           >
             {collapsed ? (
-              <PanelLeftOpen size={17} />
+              <PanelLeftOpen aria-hidden="true" size={17} />
             ) : (
-              <PanelLeftClose size={17} />
+              <PanelLeftClose aria-hidden="true" size={17} />
             )}
             {!collapsed && <span>Collapse sidebar</span>}
           </button>
@@ -711,6 +861,7 @@ export function DashboardShell({
   if (workspaceQuery.isError) {
     return (
       <div className="page-content">
+        <FoundationReadiness />
         <ErrorState
           error={workspaceQuery.error}
           onRetry={() => void workspaceQuery.refetch()}
@@ -740,6 +891,7 @@ export function DashboardShell({
     }
     return (
       <div className="page-content">
+        <FoundationReadiness />
         <ErrorState
           error={accessQuery.error}
           onRetry={() => void accessQuery.refetch()}
@@ -778,7 +930,7 @@ export function DashboardShell({
             onClick={() => setMobileOpen(true)}
             type="button"
           >
-            <Menu size={19} />
+            <Menu aria-hidden="true" size={19} />
           </button>
           <BreadcrumbTrail
             pathname={pathname}
@@ -789,7 +941,7 @@ export function DashboardShell({
           <span className="live-header-badge">Live workspace</span>
           <div className="header-controls">
             <button
-              aria-label="Open command palette"
+              aria-label="Search pages and resources K"
               aria-keyshortcuts="Control+K Meta+K"
               className="command-trigger"
               onClick={() => setPaletteOpen(true)}
@@ -797,10 +949,15 @@ export function DashboardShell({
             >
               <Search aria-hidden="true" size={16} />
               <span>Search pages and resources</span>
-              <kbd>
-                <Command size={11} /> K
+              <kbd aria-hidden="true">
+                <Command aria-hidden="true" size={11} /> K
               </kbd>
             </button>
+            <ProjectContextSwitcher
+              enabled={permissions.has("projects.read")}
+              workspaceId={workspace.id}
+              workspaceSlug={workspaceSlug}
+            />
             <ThemeButton />
             <NotificationBell
               workspaceId={workspace.id}
@@ -811,12 +968,12 @@ export function DashboardShell({
               aria-label="Frontend guide"
               href="/help"
             >
-              <HelpCircle size={17} />
+              <HelpCircle aria-hidden="true" size={17} />
             </Link>
             <DropdownMenu.Root>
               <DropdownMenu.Trigger
-                aria-label="Account menu"
                 className="avatar-button"
+                title="Account menu"
               >
                 <span>{accountName.slice(0, 1).toUpperCase()}</span>
                 <span className="avatar-name">{accountName}</span>
@@ -886,7 +1043,7 @@ export function DashboardShell({
                 aria-label="Close navigation"
                 className="icon-button"
               >
-                <X size={18} />
+                <X aria-hidden="true" size={18} />
               </Dialog.Close>
             </div>
             <Sidebar

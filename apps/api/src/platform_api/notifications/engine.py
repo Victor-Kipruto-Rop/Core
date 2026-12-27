@@ -160,6 +160,14 @@ EVENT_REGISTRY: dict[str, NotificationTemplate] = {
         body="A dataset schema changed since its last profile.",
         resource="data-catalog",
     ),
+    "catalog.profile_completed": NotificationTemplate(
+        category="catalog",
+        severity="informational",
+        priority=3,
+        title="Dataset profile updated",
+        body="A dataset profile is available in the catalog.",
+        resource="data-catalog",
+    ),
     "catalog.freshness_violation": NotificationTemplate(
         category="catalog",
         severity="warning",
@@ -202,6 +210,31 @@ EVENT_REGISTRY: dict[str, NotificationTemplate] = {
         resource="monitoring/alerts",
     ),
 }
+
+
+def enqueue_notification_event(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    event_type: str,
+    aggregate_type: str,
+    aggregate_id: UUID,
+) -> OutboxEvent:
+    """Queue a registered event in the caller's transaction without record data."""
+    if event_type not in EVENT_REGISTRY:
+        raise ValueError("Notification event is not registered")
+    event = OutboxEvent(
+        workspace_id=workspace_id,
+        event_type=event_type,
+        aggregate_type=aggregate_type,
+        aggregate_id=aggregate_id,
+        payload={},
+        status="pending",
+        attempt_count=0,
+        available_at=datetime.now(UTC),
+    )
+    session.add(event)
+    return event
 
 
 async def materialize_outbox_notification(session: AsyncSession, event: OutboxEvent) -> int:

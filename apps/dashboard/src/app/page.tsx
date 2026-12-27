@@ -10,6 +10,7 @@ import { api } from "@/lib/api/client";
 import { ApiError, errorMessage } from "@/lib/api/errors";
 import { BrandLogo } from "@/components/branding/brand-logo";
 import { AuthExperience } from "@/components/auth/auth-experience";
+import { FoundationReadiness } from "@/features/overview/foundation-readiness";
 import { PendingWorkspaceInvitations } from "@/features/invitations/pending-workspace-invitations";
 import { workspaceLaunchPath } from "@/features/workspaces/workspace-entry-paths";
 import { queryKeys } from "@/lib/query-keys";
@@ -104,6 +105,7 @@ export default function Home() {
           <p className="entry-description">
             {errorMessage(identityQuery.error)}
           </p>
+          <FoundationReadiness />
           <Link
             className="entry-secondary-link entry-session-action"
             href="/demo"

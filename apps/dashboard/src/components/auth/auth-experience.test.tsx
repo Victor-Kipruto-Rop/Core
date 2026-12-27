@@ -14,6 +14,11 @@ const recoveryCases: Array<{
   action: string;
 }> = [
   {
+    error: "configuration_error",
+    heading: "Sign-in couldn't be started",
+    action: "Try again",
+  },
+  {
     error: "expired_session",
     heading: "Your sign-in session has expired",
     action: "Back to sign in",
@@ -41,6 +46,11 @@ const recoveryCases: Array<{
   {
     error: "account_disabled",
     heading: "Account unavailable",
+    action: "Back to sign in",
+  },
+  {
+    error: "account_conflict",
+    heading: "We couldn't finish account setup",
     action: "Back to sign in",
   },
   {
@@ -88,12 +98,27 @@ describe("authentication layout and recovery", () => {
       expect(
         screen.getByRole("heading", { name: heading }),
       ).toBeInTheDocument();
+      expect(document.querySelector(".auth-shell")).toHaveClass("auth-shell");
+      expect(document.querySelector(".auth-shell")?.children).toHaveLength(1);
+      expect(
+        screen.queryByRole("complementary", { name: "Core architecture" }),
+      ).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: action })).toHaveAttribute(
         "href",
         `/api/auth/login?returnTo=${encodeURIComponent(returnTo)}`,
       );
     },
   );
+
+  it("renders sign-in in the same single-column authentication shell", () => {
+    render(<AuthExperience />);
+
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    expect(document.querySelector(".auth-shell")?.children).toHaveLength(1);
+    expect(
+      screen.queryByRole("complementary", { name: "Core architecture" }),
+    ).not.toBeInTheDocument();
+  });
 
   it("explains how to resend verification and contact support for a restricted account", () => {
     const { rerender } = render(
