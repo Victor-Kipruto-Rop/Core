@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Section } from "@/components/ui/page";
 
 export function AccountDeletion() {
@@ -85,7 +86,7 @@ export function AccountDeletion() {
           {signOutUrl ? (
             <a href={signOutUrl}>Finish signing out</a>
           ) : (
-            <a href="/">Return to sign-in</a>
+            <Link href="/">Return to sign-in</Link>
           )}
         </div>
       ) : (
