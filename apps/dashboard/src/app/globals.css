@@ -3255,7 +3255,8 @@ kbd {
       ellipse at 50% 0%,
       color-mix(in srgb, var(--color-foreground) 3%, transparent),
       transparent 65%
-    ), var(--color-background);
+    ),
+    var(--color-background);
   color: var(--color-foreground);
 }
 

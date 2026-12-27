@@ -52,11 +52,17 @@ export default async function WorkspaceSection({
   if (section === "api-keys")
     return <ApiKeysPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
   if (section === "credentials")
-    return <CredentialsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
+    return (
+      <CredentialsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />
+    );
   if (section === "service-accounts")
-    return <ServiceAccountsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
+    return (
+      <ServiceAccountsPage key={workspaceSlug} workspaceSlug={workspaceSlug} />
+    );
   if (section === "usage")
-    return <EmbeddingUsagePage key={workspaceSlug} workspaceSlug={workspaceSlug} />;
+    return (
+      <EmbeddingUsagePage key={workspaceSlug} workspaceSlug={workspaceSlug} />
+    );
   const options = await searchParams;
   if (section === "ai-evaluations")
     return <AIEvaluations workspaceSlug={workspaceSlug} />;

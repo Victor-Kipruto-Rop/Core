@@ -83,7 +83,8 @@ export function RAGWorkspacePage({
   retrievalHref?: string;
   initialConversationId?: string;
 }) {
-  const { workspace, permissions, accessQuery } = useWorkspaceScope(workspaceSlug);
+  const { workspace, permissions, accessQuery } =
+    useWorkspaceScope(workspaceSlug);
   const queryClient = useQueryClient();
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
