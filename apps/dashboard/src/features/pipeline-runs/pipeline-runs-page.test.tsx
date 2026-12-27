@@ -87,9 +87,7 @@ describe("pipeline run history", () => {
       new Error("Execution history unavailable"),
     );
     show();
-    expect(
-      await screen.findByRole("alert"),
-    ).toBeVisible();
+    expect(await screen.findByRole("alert")).toBeVisible();
     expect(screen.queryByText("0")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(screen.getByText("34")).toBeVisible());

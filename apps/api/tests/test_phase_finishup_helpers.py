@@ -251,6 +251,7 @@ def test_pipeline_version_contract_accepts_definition(definition: dict[str, obje
 def test_schedule_and_backfill_helpers_cover_empty_due_lists() -> None:
     schedule = SimpleNamespace(
         next_run_at=datetime(2026, 1, 1, tzinfo=UTC),
+        end_at=None,
         cron_expression="*/5 * * * *",
         timezone="UTC",
         misfire_policy="skip",

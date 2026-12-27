@@ -270,13 +270,25 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/members`,
       { signal },
     ).then((response) => response.data),
-  updateWorkspaceMember: async (workspaceId: string, memberId: string, payload: { role_key?: string; status?: "active" | "suspended" }) =>
-    request<Pick<WorkspaceMember, "id" | "role_key" | "status" | "authorization_version">>(
+  updateWorkspaceMember: async (
+    workspaceId: string,
+    memberId: string,
+    payload: { role_key?: string; status?: "active" | "suspended" },
+  ) =>
+    request<
+      Pick<
+        WorkspaceMember,
+        "id" | "role_key" | "status" | "authorization_version"
+      >
+    >(
       `workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
       { method: "PATCH", body: JSON.stringify(payload) },
     ),
   removeWorkspaceMember: async (workspaceId: string, memberId: string) =>
-    request<void>(`workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`, { method: "DELETE" }),
+    request<void>(
+      `workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      { method: "DELETE" },
+    ),
   createInvitation: async (
     workspaceId: string,
     payload: InvitationCreatePayload,
@@ -303,7 +315,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateWorkspaceProfile: async (workspaceId: string, payload: { name: string; description: string | null }) =>
+  updateWorkspaceProfile: async (
+    workspaceId: string,
+    payload: { name: string; description: string | null },
+  ) =>
     request<Workspace>(`workspaces/${encodeURIComponent(workspaceId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -324,10 +339,13 @@ export const api = {
     workspaceId: string,
     payload: { provider: WorkspaceAIProvider; api_key: string },
   ) =>
-    request<string[]>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai/models`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    request<string[]>(
+      `workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai/models`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
   connectWorkspaceAI: async (
     workspaceId: string,
     payload: {
@@ -337,10 +355,13 @@ export const api = {
       authorize_test_inference: true;
     },
   ) =>
-    request<WorkspaceAIConnection>(`workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
+    request<WorkspaceAIConnection>(
+      `workspaces/${encodeURIComponent(workspaceId)}/onboarding/ai`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
   updateWorkspaceOnboardingPreferences: async (
     workspaceId: string,
     preferences: WorkspaceOnboardingPreferences,
@@ -708,13 +729,20 @@ export const api = {
     ).then((response) => response.data),
   createWorkspaceApiKey: async (
     workspaceId: string,
-    input: { name: string; permission_keys: string[]; expires_at?: string; service_account_id?: string },
+    input: {
+      name: string;
+      permission_keys: string[];
+      expires_at?: string;
+      service_account_id?: string;
+    },
     signal: AbortSignal,
   ) =>
-    (await request<{ id: string; key: string }>(
-      `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
-      { method: "POST", body: JSON.stringify(input), signal },
-    )).data,
+    (
+      await request<{ id: string; key: string }>(
+        `workspaces/${encodeURIComponent(workspaceId)}/api-keys`,
+        { method: "POST", body: JSON.stringify(input), signal },
+      )
+    ).data,
   revokeWorkspaceApiKey: async (workspaceId: string, id: string) =>
     request<void>(
       `workspaces/${encodeURIComponent(workspaceId)}/api-keys/${encodeURIComponent(id)}`,
@@ -729,10 +757,12 @@ export const api = {
     workspaceId: string,
     input: { name: string; description?: string; permission_keys: string[] },
   ) =>
-    (await request<{ id: string }>(
-      `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
-      { method: "POST", body: JSON.stringify(input) },
-    )).data,
+    (
+      await request<{ id: string }>(
+        `workspaces/${encodeURIComponent(workspaceId)}/service-accounts`,
+        { method: "POST", body: JSON.stringify(input) },
+      )
+    ).data,
   disableWorkspaceServiceAccount: async (workspaceId: string, id: string) =>
     request<void>(
       `workspaces/${encodeURIComponent(workspaceId)}/service-accounts/${encodeURIComponent(id)}`,
@@ -1335,8 +1365,10 @@ export const api = {
     });
     if (options.search) query.set("search", options.search);
     if (options.status) query.set("status", options.status);
-    if (options.classification) query.set("classification", options.classification);
-    if (options.businessDomain) query.set("business_domain", options.businessDomain);
+    if (options.classification)
+      query.set("classification", options.classification);
+    if (options.businessDomain)
+      query.set("business_domain", options.businessDomain);
     return request<Dataset[], DatasetPage>(
       `workspaces/${encodeURIComponent(workspaceId)}/datasets?${query}`,
       { signal: options.signal },
@@ -1475,7 +1507,11 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/glossary-terms/${encodeURIComponent(termId)}`,
       { method: "DELETE" },
     ),
-  knowledgeBases: async (workspaceId: string, signal?: AbortSignal, offset = 0) =>
+  knowledgeBases: async (
+    workspaceId: string,
+    signal?: AbortSignal,
+    offset = 0,
+  ) =>
     request<KnowledgeBasePage, KnowledgeBasePage>(
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases${offset ? `?limit=25&offset=${offset}` : ""}`,
       { signal },
@@ -1534,16 +1570,25 @@ export const api = {
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs`,
       { signal },
     ),
-  retryKnowledgeBaseJob: async (workspaceId: string, kbId: string, jobId: string) =>
-    request<{ job_id: string; status: string }, { job_id: string; status: string }>(
+  retryKnowledgeBaseJob: async (
+    workspaceId: string,
+    kbId: string,
+    jobId: string,
+  ) =>
+    request<
+      { job_id: string; status: string },
+      { job_id: string; status: string }
+    >(
       `workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(kbId)}/jobs/${encodeURIComponent(jobId)}/retry`,
       { method: "POST" },
     ),
   workspaceEmbeddingUsage: async (workspaceId: string, signal?: AbortSignal) =>
-    (await request<WorkspaceEmbeddingUsage>(
-      `workspaces/${encodeURIComponent(workspaceId)}/embedding-usage`,
-      { signal },
-    )).data,
+    (
+      await request<WorkspaceEmbeddingUsage>(
+        `workspaces/${encodeURIComponent(workspaceId)}/embedding-usage`,
+        { signal },
+      )
+    ).data,
   knowledgeBaseUsage: async (
     workspaceId: string,
     kbId: string,
@@ -1767,7 +1812,12 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
       180_000,
     ),
-  auditLogs: async (workspaceId: string, page = 1, signal?: AbortSignal, filters: AuditLogFilters = {}) => {
+  auditLogs: async (
+    workspaceId: string,
+    page = 1,
+    signal?: AbortSignal,
+    filters: AuditLogFilters = {},
+  ) => {
     const query = new URLSearchParams({ page: String(page), page_size: "25" });
     if (filters.action) query.set("action", filters.action);
     if (filters.outcome) query.set("outcome", filters.outcome);
@@ -2019,7 +2069,11 @@ export type MonitoringRun = {
   records_extracted: number;
   records_processed: number;
   records_failed: number;
-  measured_records?: { extracted: number; processed: number; failed: number } | null;
+  measured_records?: {
+    extracted: number;
+    processed: number;
+    failed: number;
+  } | null;
 };
 
 export type MonitoringLog = {
@@ -2033,7 +2087,11 @@ export type MonitoringLog = {
 export type MonitoringLogsResponse = Envelope<MonitoringLog[]> & {
   meta?: {
     request_id?: string;
-    telemetry_state?: "available" | "partial" | "unverified_entries" | "no_recent_entries";
+    telemetry_state?:
+      | "available"
+      | "partial"
+      | "unverified_entries"
+      | "no_recent_entries";
     limit?: number;
   };
 };
@@ -2047,7 +2105,11 @@ export type MonitoringTrace = {
 export type MonitoringTracesResponse = Envelope<MonitoringTrace[]> & {
   meta?: {
     request_id?: string;
-    telemetry_state?: "available" | "partial" | "unverified_entries" | "no_recent_entries";
+    telemetry_state?:
+      | "available"
+      | "partial"
+      | "unverified_entries"
+      | "no_recent_entries";
     limit?: number;
   };
 };
@@ -2083,7 +2145,10 @@ export type PlatformMonitoringInfrastructure = {
   observed_at: string;
   telemetry_state: string;
   metrics: Record<string, number | null>;
-  metric_states?: Record<string, "measured" | "no_series" | "multiple_series" | "invalid_sample">;
+  metric_states?: Record<
+    string,
+    "measured" | "no_series" | "multiple_series" | "invalid_sample"
+  >;
 };
 
 export type PlatformMonitoringSlo = {
@@ -2885,7 +2950,11 @@ export type QuarantineRecord = {
   created_at: string;
 };
 
-export type AuditLogFilters = { action?: string; outcome?: string; requestId?: string };
+export type AuditLogFilters = {
+  action?: string;
+  outcome?: string;
+  requestId?: string;
+};
 
 export type AuditLog = {
   id: string;

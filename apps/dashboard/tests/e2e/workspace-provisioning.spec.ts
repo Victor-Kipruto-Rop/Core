@@ -290,7 +290,9 @@ test("owner can resume setup, test a source, verify readiness and enter the work
   await page.goto("/w/analytics/settings");
   await page.getByRole("link", { name: "Manage AI provider" }).click();
   await page.waitForURL("**/onboarding/analytics/ai");
-  await expect(page.getByRole("heading", { name: "Workspace AI settings" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Workspace AI settings" }),
+  ).toBeVisible();
   await expect(page.getByLabel("Provider API key")).toBeVisible();
   await page.getByRole("link", { name: "Back to workspace" }).click();
   await page.waitForURL("**/w/analytics/settings");
