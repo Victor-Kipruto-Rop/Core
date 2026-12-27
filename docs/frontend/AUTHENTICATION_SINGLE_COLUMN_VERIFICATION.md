@@ -1,6 +1,6 @@
 # Authentication single-column verification — 2026-12-27
 
-Scope: Next.js entry, verification and error screens; the 12 checked-in
+Scope: Next.js entry, verification and error screens; the 13 checked-in
 Keycloak page templates import the shared registration layout. This is a
 visual-only follow-up to pilot candidate
 `9616ba5cc89374a9e39ff8903a0ea8d4d3392b2e`. Provider validation and
@@ -39,5 +39,12 @@ the release Docker topology or the custom password-recovery provider (the
 local JRE lacks javac). This is not a full login-to-dashboard or production
 identity test, full password-reset/MFA security regression test, or actual
 Google/GitHub callback. It does not replace the required Docker fixture,
-image-scan, hosted CI or authenticated staging gates. No change to PR #55,
-main or any live environment.
+image-scan, hosted CI or authenticated staging gates. No main or live environment deployment occurred during the test. The auth
+draft was later merged into release candidate #55 at
+`6fb690a4a4fd797bfbb2349686b1a68db0551e09` with the same tested tree;
+full release checks on that revision remain open.
+
+Subsequent screenshot capture reached the real provider information and
+expired-session templates in a disposable realm. All 13 themed page templates
+were captured, including the manual enrollment variant. This remains visual
+acceptance rather than end-to-end production identity verification.
