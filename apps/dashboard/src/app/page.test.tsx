@@ -125,7 +125,9 @@ describe("workspace entry page", () => {
     renderHome();
 
     await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith("/workspaces/open/analytics"),
+      expect(mockRouter.replace).toHaveBeenCalledWith(
+        "/workspaces/open/analytics",
+      ),
     );
   });
 

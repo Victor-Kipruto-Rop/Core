@@ -29,7 +29,11 @@ import {
 } from "@/features/workspaces/workspace-entry-paths";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useState } from "react";
-import { api, type Workspace, type ProjectEnvironmentName } from "@/lib/api/client";
+import {
+  api,
+  type Workspace,
+  type ProjectEnvironmentName,
+} from "@/lib/api/client";
 import {
   activeNavigationPath,
   dashboardNavigation,

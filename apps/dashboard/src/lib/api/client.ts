@@ -328,7 +328,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
-  updateWorkspace: async (workspaceId: string, payload: WorkspaceUpdatePayload) =>
+  updateWorkspace: async (
+    workspaceId: string,
+    payload: WorkspaceUpdatePayload,
+  ) =>
     request<Workspace>(`workspaces/${encodeURIComponent(workspaceId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),

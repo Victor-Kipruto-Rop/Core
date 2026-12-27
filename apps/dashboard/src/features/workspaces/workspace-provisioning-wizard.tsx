@@ -15,7 +15,10 @@ import {
 import { errorMessage } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/query-keys";
 import { WorkspaceAIStep } from "./workspace-ai-step";
-import { workspaceSourceSetupPath, workspaceOverviewPath } from "./workspace-entry-paths";
+import {
+  workspaceSourceSetupPath,
+  workspaceOverviewPath,
+} from "./workspace-entry-paths";
 
 type InfrastructureProvider = "minio" | "aws_s3" | "cloudflare_r2";
 type SetupStep =
@@ -91,7 +94,12 @@ function firstIncompleteStep(
   hasDestination: boolean,
   hasPipeline: boolean,
 ): SetupStep {
-  if (state.ai_connection_enabled && !state.ai_connection && !state.preferences_completed) return "ai";
+  if (
+    state.ai_connection_enabled &&
+    !state.ai_connection &&
+    !state.preferences_completed
+  )
+    return "ai";
   if (!profileComplete) return "profile";
   if (!state.preferences_completed) return "preferences";
   if (state.team_status === "not_started") return "team";
@@ -328,7 +336,9 @@ export function WorkspaceProvisioningWizard({
   const completeMutation = useMutation({
     mutationFn: () => api.completeWorkspaceOnboarding(workspaceId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({queryKey: queryKeys.access(workspaceId)});
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.access(workspaceId),
+      });
       router.replace(workspaceOverviewPath(slug));
     },
   });
@@ -399,7 +409,8 @@ export function WorkspaceProvisioningWizard({
     hasPipeline,
   );
   const isComplete = (stepId: SetupStep) => {
-    if (stepId === "ai") return Boolean(state.ai_connection) || state.preferences_completed;
+    if (stepId === "ai")
+      return Boolean(state.ai_connection) || state.preferences_completed;
     if (stepId === "profile") return isProfileComplete(workspace);
     if (stepId === "preferences") return state.preferences_completed;
     if (stepId === "team") return state.team_status !== "not_started";
@@ -420,11 +431,12 @@ export function WorkspaceProvisioningWizard({
       : ""
   }`;
   const pipelineHref = `/onboarding/${encodeURIComponent(slug)}/pipelines?onboarding=1`;
-  const activeSteps = setupSteps.filter((item) => item.id !== "ai" || state.ai_connection_enabled);
+  const activeSteps = setupSteps.filter(
+    (item) => item.id !== "ai" || state.ai_connection_enabled,
+  );
   const completedSteps = activeSteps.filter((item) =>
     isComplete(item.id),
   ).length;
-
 
   return (
     <main className="workspace-setup-page" id="main-content">
@@ -495,7 +507,14 @@ export function WorkspaceProvisioningWizard({
             workspaceId={workspaceId}
             onSkip={() =>
               setSelectedStep(
-                firstIncompleteStep({...state, ai_connection_enabled: false}, config, isProfileComplete(workspace), Boolean(savedProject), hasDestination, hasPipeline),
+                firstIncompleteStep(
+                  { ...state, ai_connection_enabled: false },
+                  config,
+                  isProfileComplete(workspace),
+                  Boolean(savedProject),
+                  hasDestination,
+                  hasPipeline,
+                ),
               )
             }
             onComplete={(connection) => {
@@ -508,7 +527,14 @@ export function WorkspaceProvisioningWizard({
                 queryKey: queryKeys.workspaceReadiness(workspaceId),
               });
               setSelectedStep(
-                firstIncompleteStep({...state, ai_connection: connection}, config, isProfileComplete(workspace), Boolean(savedProject), hasDestination, hasPipeline),
+                firstIncompleteStep(
+                  { ...state, ai_connection: connection },
+                  config,
+                  isProfileComplete(workspace),
+                  Boolean(savedProject),
+                  hasDestination,
+                  hasPipeline,
+                ),
               );
             }}
           />

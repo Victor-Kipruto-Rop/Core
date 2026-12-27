@@ -179,7 +179,8 @@ function PipelineRegistry({
       setDebouncedSearch("");
       setPage(1);
       await refreshRegistry();
-      if (onboardingMode) router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      if (onboardingMode)
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
     },
     onError: (error) => notify.fromError(error),
   });
@@ -201,8 +202,12 @@ function PipelineRegistry({
       notify.success("Pipeline created from template.");
       setTemplateDrawerOpen(false);
       await refreshRegistry();
-      if (onboardingMode) router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
-      else router.push(`${base}/pipelines/${encodeURIComponent(result.data.pipeline.id)}`);
+      if (onboardingMode)
+        router.replace(`/onboarding/${encodeURIComponent(workspaceSlug)}`);
+      else
+        router.push(
+          `${base}/pipelines/${encodeURIComponent(result.data.pipeline.id)}`,
+        );
     },
     onError: (error) => notify.fromError(error),
   });
