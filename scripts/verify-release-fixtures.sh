@@ -68,7 +68,7 @@ try:
         RUN_PHASE13_RAG_ACCEPTANCE=1, RUN_MONITORING_RBAC_ACCEPTANCE=1,
         RUN_CATALOG_RBAC_ACCEPTANCE=1,
     )
-    values["PHASE14_TEST_DATABASE_URL"] = values["DATABASE_URL"]
+    values["PHASE14_TEST_DATABASE_URL"] = values["DATABASE_URL"].rsplit("/", 1)[0] + "/phase14_test"
     pathlib.Path(sys.argv[1]).write_text("".join(f"{k}={v}\n" for k, v in values.items()))
 finally:
     for sock in sockets:
@@ -96,9 +96,12 @@ trap cleanup EXIT
 "${dc[@]}" config --quiet
 started=1
 "${dc[@]}" up -d --build --wait --wait-timeout 300 postgres redis mysql mongodb minio qdrant
+# Phase14 acceptance requires a separate disposable database with this exact name.
+"${dc[@]}" exec -T postgres createdb -U core_fixture phase14_test
 run=("${clean[@]}" bash -c 'set -a; source "$1"; set +a; shift; exec "$@"' _ "$envfile")
 "${run[@]}" uv run --locked alembic upgrade head
 "${run[@]}" uv run --locked alembic check
+"${run[@]}" bash -c 'export DATABASE_URL="$PHASE14_TEST_DATABASE_URL"; uv run --locked alembic upgrade head && uv run --locked alembic check'
 "${run[@]}" uv run --locked pytest
 echo "Fixture suite passed at reviewed commit $2."
 echo "Hosted verification, image scans, and real staging checks are separate release gates."
