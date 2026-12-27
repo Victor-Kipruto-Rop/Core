@@ -656,6 +656,8 @@ async def test_start_indexing_creates_and_queues_a_job(
     send_task.assert_called_once_with(
         "platform_api.tasks.vector_indexing.index_document",
         args=[str(job.id)],
+        ignore_result=True,
+        retry=False,
     )
 
 
@@ -978,7 +980,7 @@ async def test_start_indexing_returns_an_existing_active_job() -> None:
     owner_id = uuid4()
     storage_object = SimpleNamespace(id=uuid4(), byte_size=1024)
     document = SimpleNamespace(id=uuid4(), owner_user_id=owner_id)
-    active_job = SimpleNamespace(id=uuid4(), status="embedding")
+    active_job = SimpleNamespace(id=uuid4(), status="embedding", error_type=None)
     context = cast(
         WorkspaceContext,
         SimpleNamespace(membership=SimpleNamespace(user_id=owner_id), permissions=frozenset()),
@@ -1001,7 +1003,7 @@ async def test_start_indexing_returns_an_existing_active_job() -> None:
         session,
     )
 
-    assert response == {"job_id": active_job.id, "status": "embedding"}
+    assert response == {"job_id": active_job.id, "status": "embedding", "error_type": None}
     session.commit.assert_not_awaited()
 
 

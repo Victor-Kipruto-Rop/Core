@@ -140,7 +140,12 @@ async def test_workspace_settings_updates_preserve_the_internal_setup_state(
         "platform_api.api.v1.endpoints.workspaces.WorkspaceRepository",
         lambda _session: repository,
     )
-    session = SimpleNamespace(add=Mock(), commit=AsyncMock(), refresh=AsyncMock())
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=workspace),
+        add=Mock(),
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+    )
 
     await update_workspace(
         workspace_id,

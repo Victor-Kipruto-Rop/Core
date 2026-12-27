@@ -35,13 +35,16 @@ def make_context(role: str = "owner") -> SimpleNamespace:
         slug="research",
         status="active",
         deleted_at=None,
+        workspace_type="individual",
+        organization_profile=None,
         settings={
+            "onboarding": {"infrastructure_provider": "minio"},
             "workspace_setup": {
                 "ai_workspace_only": True,
                 "preferences_completed": True,
                 "team_status": "skipped",
                 "source_status": "skipped",
-            }
+            },
         },
     )
     return SimpleNamespace(
@@ -200,7 +203,7 @@ async def test_owner_readiness_passes_and_inference_fails_closed_without_workspa
     response = await workspaces.get_workspace_onboarding_readiness(
         context.workspace.id,
         context,
-        Mock(),
+        SimpleNamespace(scalar=AsyncMock(return_value=uuid4())),
     )
     assert response["data"] == {"ready": True, "blockers": []}
     with pytest.raises(ProviderConnectionError):

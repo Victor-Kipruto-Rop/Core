@@ -164,6 +164,7 @@ async def test_platform_slo_distinguishes_measured_and_insufficient_samples(
                 [{"value": ["123", "200"]}],
             ],
             [[], [], []],
+            [[], [], [{"value": ["123", "10"]}]],
         ]
     )
 
@@ -188,12 +189,15 @@ async def test_platform_slo_distinguishes_measured_and_insufficient_samples(
     principal = Principal("admin", "user", "admin-subject", "issuer", None, None)
 
     measured = await monitoring.platform_slo(request, "1h", principal)
+    no_series = await monitoring.platform_slo(request, "1h", principal)
     insufficient = await monitoring.platform_slo(request, "1h", principal)
 
     assert measured["data"]["telemetry_state"] == "measured"
     assert measured["data"]["availability"]["measured"] == 0.998
     assert measured["data"]["availability"]["met"] is False
     assert measured["data"]["latency_p95"]["met"] is False
+    assert no_series["data"]["telemetry_state"] == "no_request_series"
+    assert no_series["data"]["availability"]["measured"] is None
     assert insufficient["data"]["telemetry_state"] == "insufficient_samples"
     assert insufficient["data"]["availability"]["measured"] is None
 
@@ -218,9 +222,9 @@ async def test_workspace_summary_aggregates_status_and_metric_rows() -> None:
         result(rows=[("succeeded", 2), ("failed", 1), ("running", 1)]),
         result(rows=[("completed", 3), ("failed", 1)]),
         result(rows=[("succeeded", 2)]),
-        result(one=(100, 90, 10, 250.0)),
-        result(one=(80, 4)),
-        result(one=(100, 95, 5)),
+        result(one=(100, 90, 10, 250.0, 2)),
+        result(one=(80, 4, 3)),
+        result(one=(100, 95, 5, 2, 95, 5)),
         result(one=(3, 4096)),
         result(scalar=2),
         result(scalar=7),
@@ -249,6 +253,7 @@ async def test_workspace_summary_aggregates_status_and_metric_rows() -> None:
     )
 
     assert response["data"]["pipeline"]["run_count"] == 4
+    assert response["data"]["pipeline"]["runs_with_metrics"] == 2
     assert response["data"]["pipeline"]["success_rate"] == pytest.approx(2 / 3)
     assert response["data"]["pipeline"]["average_execution_ms"] == 250.0
     assert response["data"]["ingestion"]["batches_written"] == 4
@@ -296,7 +301,7 @@ async def test_workspace_services_and_pipeline_monitoring_serialize_optional_tim
         records_processed=3,
         records_failed=1,
     )
-    pipeline_result = SimpleNamespace(all=Mock(return_value=[(run, "Orders pipeline")]))
+    pipeline_result = SimpleNamespace(all=Mock(return_value=[(run, "Orders pipeline", None)]))
     session = cast(
         AsyncSession,
         SimpleNamespace(
@@ -330,7 +335,15 @@ async def test_workspace_services_and_pipeline_monitoring_serialize_optional_tim
 async def test_workspace_traces_reports_tempo_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    traces = [{"trace_id": "trace-1", "service": "api"}]
+    traces = [
+        {
+            "traceID": "a" * 32,
+            "rootServiceName": "api",
+            "rootTraceName": "request",
+            "startTimeUnixNano": "123456789",
+            "durationMs": 30,
+        }
+    ]
 
     class Backend:
         async def tempo_search(
